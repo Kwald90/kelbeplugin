@@ -7,14 +7,25 @@
 //   #/tickets/batch?jobId=    the super signs several of the job's drafts at once
 //   #/tickets/settings        the agreement text, location, stale days, notices, T&M billing source
 // The server numbers tickets (T-1001...) on the first sync; until then the screen shows "T-pending a3f9".
+// Flow (docs/ux/flow-guide.md): the list has the job row, segments and rows by day with "New ticket" in
+// the action bar; a ticket is a pushed screen with its state as a status card, the work, labour,
+// material and equipment as grouped cards, office actions as rows and "Get it signed" in the action bar.
 import { newTicket, prefillLabour, ticketProblems, ticketLabel, ticketToChangeOrder, staleDrafts, batchCandidates, agreementTextFor, PRICING_BASES, TICKET_KINDS,
   MAX_PHOTOS, PHOTO_MAX_BYTES, MAX_BATCH, ticketSummary } from '../lib/tickets.js';
 import { buildSignature, signatureSheet, emailAcceptanceSheet, SIGNING_NOTICE, queueSignatureFirst } from '../lib/esign.js';
 import { jobBillingMode } from '../lib/tm.js';
-import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
-import { focusNote } from '../lib/job-focus-ui.js';
+import { jobFocus, onJobFocus } from '../lib/job-focus.js';
+import { jobScope, group, more, dangerRow, dayLabel, groupBy, matches, loadKitCss } from './fielddocs/kit.js';
 
 const STATUS_TABS = ['all', 'draft', 'signed', 'refused', 'priced', 'billed', 'void'];
+// The list's segments. A link with ?status=<one status> (Today, a job) still opens on exactly that status.
+const SEGMENTS = [
+  { id: 'all', label: 'All', has: () => true },
+  { id: 'draft', label: 'Drafts', has: (s) => s === 'draft' },
+  { id: 'signed', label: 'Signed', has: (s) => s === 'signed' || s === 'refused' },
+  { id: 'done', label: 'Done', has: (s) => ['priced', 'billed', 'void'].includes(s) },
+];
+const STATUS_TILE = { draft: 'amber', signed: 'green', refused: 'red', priced: 'blue', billed: 'teal', void: 'gray' };
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/tickets.css"]')) return;
@@ -30,7 +41,7 @@ export default {
   group: 'work',
   perm: 'jobs',
   render(root, ctx) {
-    loadCss();
+    loadCss(); loadKitCss();
     const [sub] = ctx.params;
     if (sub === 'new') { createNew(ctx); return; }
     if (sub === 'batch') return batchView(root, ctx);
@@ -47,44 +58,68 @@ const today = (ui) => ui.today();
 function listView(root, ctx) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
-  let tab = ctx.query.status || 'all';
+  const qs = ctx.query.status;
+  let only = STATUS_TABS.includes(qs) && qs !== 'all' ? qs : null; // one exact status, from a link
+  let seg = 'all';
+  let q = '';
   // Opens on the "Working on" job (lib/job-focus.js) unless a link names one.
-  let jobId = ctx.query.jobId || jobFocus(store, auth);
-  const host = h('div', { class: 'stack' });
+  let jobId = ctx.query.jobId ?? jobFocus(store, auth);
+  const body = h('div', { class: 'tk-list' });
+  const newTicketHref = () => { const j = jobId || jobFocus(store, auth); return `#/tickets/new${j ? `?jobId=${j}` : ''}`; };
   const draw = () => {
-    ui.clear(host);
+    ui.clear(body);
     const all = store.list('fieldTickets').sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
     const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
-    const stale = office(auth) ? staleDrafts(all, { asOf: today(ui), days: store.settings().tickets?.draftStaleDays ?? 3 }) : [];
-    const rows = all.filter((t) => (tab === 'all' || t.status === tab) && (!jobId || t.jobId === jobId));
-    const jobPick = h('select', { class: 'input tk-jobpick', 'aria-label': 'Job', onChange: (e) => { jobId = e.target.value; draw(); } },
-      h('option', { value: '' }, 'All jobs'), rankJobs([...jobs.values()].sort((a, b) => String(b.number).localeCompare(String(a.number)))).map((j) => h('option', { value: j.id, selected: j.id === jobId }, `${j.number} · ${j.title}`)));
-    h(host, null,
-      focusNote(ctx, jobId, () => { jobId = ''; draw(); }),
-      stale.length ? h('div', { class: 'card tk-stale', dataset: { stale: String(stale.length) } },
-        h('strong', null, `${stale.length} unsigned ticket${stale.length === 1 ? '' : 's'} older than ${store.settings().tickets?.draftStaleDays ?? 3} days`),
-        h('p', { class: 'muted' }, 'Nothing is sent on its own. Open one to send it to the general contractor as written notice of the extra work.'),
-        h('div', { class: 'list' }, stale.slice(0, 10).map((t) => h('a', { class: 'list-row click', href: `#/tickets/${t.id}` }, h('span', { class: 'grow' }, `${ticketLabel(t)} · ${jobs.get(t.jobId)?.number || ''} · ${t.title || 'Untitled'}`), ui.fmtDate(t.date))))) : null,
-      h('div', { class: 'row' }, ui.tabs(STATUS_TABS.map((s) => ({ id: s, label: s === 'all' ? `All ${all.length}` : `${s} ${all.filter((t) => t.status === s).length}` })), tab, (t) => { tab = t; draw(); }),
-        h('span', { class: 'grow' }), jobPick),
-      ui.table({
-        columns: [
-          { key: 'n', label: 'Ticket', render: (t) => h('span', { class: 'mono' }, ticketLabel(t)), sort: (t) => t.number || '' },
-          { key: 'd', label: 'Day', render: (t) => ui.fmtDate(t.date), sort: (t) => t.date || '' },
-          { key: 'j', label: 'Job', render: (t) => jobs.get(t.jobId)?.number || '—', sort: (t) => jobs.get(t.jobId)?.number || '' },
-          { key: 'w', label: 'Work', render: (t) => t.title || '—' },
-          { key: 'k', label: 'Kind', render: (t) => (t.kind === 'tm' ? 'T&M' : 'Extra') },
-          { key: 's', label: 'Status', render: (t) => h('span', { class: 'row-inline' }, ui.statusBadge(t.status), t.notice ? ui.badge('notice sent', 'info') : null), sort: (t) => t.status },
-        ],
-        rows, onRowClick: (t) => nav(`#/tickets/${t.id}`),
-        empty: ui.empty({ icon: 'pen', title: all.length ? 'Nothing here' : 'No field tickets yet', text: 'Extra work and T&M signed on site, on the phone, even offline.',
-          action: ui.button('New ticket', { variant: 'primary', icon: 'plus', href: '#/tickets/new' }) }),
+    const days = store.settings().tickets?.draftStaleDays ?? 3;
+    const stale = office(auth) ? staleDrafts(all, { asOf: today(ui), days }) : [];
+    const forJob = all.filter((t) => !jobId || t.jobId === jobId);
+    const needle = q.trim().toLowerCase();
+    const has = SEGMENTS.find((s) => s.id === seg)?.has || (() => true);
+    const rows = forJob.filter((t) => (only ? t.status === only : has(t.status)))
+      .filter((t) => matches(needle, ticketLabel(t), t.title, t.description, t.requestedBy, jobs.get(t.jobId)?.number, jobs.get(t.jobId)?.title));
+
+    body.append(jobScope(ctx, { jobId, allowNone: false, onPick: (id) => { jobId = id; draw(); } }));
+    if (stale.length) {
+      body.append(ui.statusCard({
+        tone: 'warning', icon: 'alert', eyebrow: 'Unsigned', dataset: { stale: String(stale.length) },
+        title: `${stale.length} unsigned ticket${stale.length === 1 ? '' : 's'} older than ${days} days`,
+        meta: 'Nothing is sent on its own. Open one to send it to the general contractor as written notice of the extra work.',
       }));
+      body.append(ui.listGroup({ header: 'Stale drafts', className: 'fd-list tk-stale' }, stale.slice(0, 10).map((t) => ui.listRow({
+        icon: 'alert', tone: 'orange', title: `${ticketLabel(t)} · ${t.title || 'Untitled'}`, subtitle: [jobs.get(t.jobId)?.number, dayLabel(ui, t.date)].filter(Boolean).join(' · '), href: `#/tickets/${t.id}`,
+      }))));
+    }
+    if (only) {
+      body.append(h('div', { class: 'focus-note', role: 'status' }, ui.icon('filter', 16),
+        h('span', { class: 'grow' }, 'Showing ', h('strong', null, only), ' tickets'),
+        h('button', { type: 'button', class: 'btn sm ghost focus-note-all', onClick: () => { only = null; draw(); } }, 'Show all')));
+    } else {
+      body.append(ui.segmented(SEGMENTS.map((s) => ({ id: s.id, label: s.label, count: forJob.filter((t) => s.has(t.status)).length })), seg,
+        (id) => { seg = id; draw(); }, { label: 'Which tickets', className: 'fd-seg' }));
+    }
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'pen', title: needle ? 'No tickets match' : all.length ? 'Nothing here' : 'No field tickets yet',
+        text: needle ? 'Try a ticket number, a job or a word from the work.' : 'Extra work and T&M signed on site, on the phone, even offline.',
+        action: needle || ctx.readOnly ? null : ui.button('New ticket', { variant: 'primary', icon: 'plus', href: newTicketHref() }) }));
+      return;
+    }
+    const showJob = !jobId;
+    for (const [day, list] of groupBy(rows, (t) => t.date || '')) {
+      body.append(ui.listGroup({ header: dayLabel(ui, day), className: 'fd-list' }, list.map((t) => ui.listRow({
+        icon: 'pen', tone: STATUS_TILE[t.status] || 'gray',
+        title: `${ticketLabel(t)} · ${t.title || 'Untitled'}`,
+        subtitle: [showJob ? jobs.get(t.jobId)?.number || 'No job' : null, t.kind === 'tm' ? 'T&M' : 'Extra work', t.requestedBy ? `for ${t.requestedBy}` : null, t.notice ? 'notice sent' : null].filter(Boolean).join(' · '),
+        badge: ui.statusBadge(t.status),
+        href: `#/tickets/${t.id}`, dataset: { ticket: t.id },
+      }))));
+    }
   };
   root.append(ui.page({
-    title: 'Field tickets', subtitle: 'Extra work and T&M signed on site',
-    actions: [office(auth) ? ui.button('Settings', { icon: 'settings', href: '#/tickets/settings' }) : null, ui.button('New ticket', { variant: 'primary', icon: 'plus', onClick: () => nav(`#/tickets/new${jobId || jobFocus(store, auth) ? `?jobId=${jobId || jobFocus(store, auth)}` : ''}`) })].filter(Boolean),
-  }, host));
+    title: 'Field tickets', className: 'is-reading tk-page',
+    trailing: office(auth) ? [ui.navButton({ icon: 'settings', label: 'Ticket settings', href: '#/tickets/settings' })] : [],
+    search: ui.searchField({ placeholder: 'Ticket, job, work done', label: 'Search tickets', onInput: (v) => { q = v; draw(); } }),
+  }, body,
+  ctx.readOnly ? null : ui.actionBar({ label: 'New ticket', icon: 'plus', onClick: () => nav(newTicketHref()), dataset: { primary: 'new-ticket' } })));
   draw();
   const offs = ['fieldTickets', 'jobs'].map((c) => store.on(c, draw));
   offs.push(onJobFocus((id) => { jobId = id; draw(); }));
@@ -143,7 +178,9 @@ function detailView(root, ctx, id) {
       field({ label: 'Day', name: 'date', type: 'date', value: t.date }, (v) => write({ date: v })),
       field({ label: 'Who asked for it', name: 'requestedBy', value: t.requestedBy || '', placeholder: 'e.g. Pat, site super' }, (v) => write({ requestedBy: v })),
       field({ label: 'Work done', name: 'title', value: t.title || '', span: true, placeholder: 'Short title, e.g. Moved two pot lights' }, (v) => write({ title: v })),
-      field({ label: 'Details', name: 'description', type: 'textarea', value: t.description || '', span: true, rows: 3 }, (v) => write({ description: v })),
+      field({ label: 'Details', name: 'description', type: 'textarea', value: t.description || '', span: true, rows: 3 }, (v) => write({ description: v })));
+    // How the work is priced: set once per job, so it sits behind a disclosure.
+    const pricing = h('div', { class: 'form-grid' },
       field({ label: 'Pricing', name: 'pricingBasis', type: 'select', value: t.pricingBasis || 'contract-rates', options: PRICING_BASES.map((p) => ({ value: p.id, label: p.label })) }, (v) => {
         write({ pricingBasis: v, agreementText: agreementTextFor(settings, { pricingBasis: v, rateSheetRef: t.rateSheetRef }) }); draw();
       }),
@@ -158,11 +195,18 @@ function detailView(root, ctx, id) {
       const save = () => write({ [key]: list });
       const drawRows = () => {
         ui.clear(box);
+        // Signed or someone else's ticket: plain lines (what, then how much), no greyed-out inputs.
+        if (!editable) {
+          list.forEach((r) => box.append(h('div', { class: 'tk-line' }, h('span', { class: 'grow' }, r[cols[0].key] || '—'),
+            h('span', { class: 'tk-line-qty num' }, cols.slice(1).map((c) => (c.key === 'hours' ? `${r[c.key] ?? 0} h` : r[c.key] ?? '')).filter((x) => x !== '').join(' ')))));
+          if (!list.length) box.append(h('p', { class: 'fd-hint' }, 'None.'));
+          return;
+        }
         list.forEach((r, i) => box.append(h('div', { class: 'tk-row' },
-          cols.map((c) => h('input', { class: ['input', c.num ? 'num' : null], type: c.num ? 'number' : 'text', step: c.step || null, min: c.num ? '0' : null, value: r[c.key] ?? '', placeholder: c.label, 'aria-label': c.label, disabled: !editable,
+          cols.map((c) => h('input', { class: ['input', c.num ? 'num' : null], type: c.num ? 'number' : 'text', inputmode: c.num ? 'decimal' : null, step: c.step || null, min: c.num ? '0' : null, value: r[c.key] ?? '', placeholder: c.label, 'aria-label': c.label, disabled: !editable,
             onInput: (e) => { r[c.key] = c.num ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value; save(); } })),
           editable ? ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Remove', onClick: () => { list.splice(i, 1); save(); drawRows(); } }) : null)));
-        if (!list.length) box.append(h('p', { class: 'muted' }, 'None.'));
+        if (!list.length) box.append(h('p', { class: 'fd-hint' }, editable ? 'None yet.' : 'None.'));
       };
       drawRows();
       return { box, add: (r) => { list.push(r || { ...blank }); save(); drawRows(); } };
@@ -236,7 +280,8 @@ function detailView(root, ctx, id) {
       const photos = (store.get('fieldTickets', id)?.photos || []);
       photos.forEach((p, i) => photoHost.append(h('figure', { class: 'tk-photo' }, h('img', { src: p.dataUrl, alt: `Photo ${i + 1}` }),
         editable ? h('button', { type: 'button', class: 'tk-photo-x', 'aria-label': `Remove photo ${i + 1}`, onClick: () => { write({ photos: photos.filter((_, j) => j !== i) }); drawPhotos(); } }, '×') : null)));
-      if (editable && photos.length < MAX_PHOTOS) photoHost.append(ui.button('Add photo', { size: 'sm', icon: 'camera', onClick: addPhoto }));
+      if (editable && photos.length < MAX_PHOTOS) photoHost.append(ui.button('Add photo', { icon: 'image', onClick: addPhoto }));
+      if (!editable && !photos.length) photoHost.append(h('p', { class: 'fd-hint' }, 'No photos.'));
     };
     const addPhoto = async () => {
       const { pickImages, downscaleImage } = await import('../lib/safety-capture.js');
@@ -337,39 +382,65 @@ function detailView(root, ctx, id) {
     const unposted = (t.materials || []).some((m) => m.itemId && m.fromLocationId && !m.stockMoveId);
     const sig = t.signatureId ? store.get('signatures', t.signatureId) : null;
     const isOffice = office(auth);
+    const canPrice = isOffice && job && jobBillingMode(job) !== 'tm' && job.kind !== 'service' && ['signed', 'refused'].includes(t.status);
+    const deleteDraft = async () => { if (await ui.confirmDialog('Delete this draft?', { okLabel: 'Delete' })) { store.remove('fieldTickets', id); nav('#/tickets'); } };
+
+    // The ticket's state on top: draft (get it signed), signed (by whom, with the signature), refused,
+    // priced, billed or void.
+    const CARD = {
+      draft: ['accent', 'Draft', editable ? 'Get it signed on site' : 'Waiting for a signature'],
+      signed: ['success', 'Signed', sig ? `Signed by ${sig.signerName}${sig.signerTitle ? `, ${sig.signerTitle}` : ''}` : 'Signed'],
+      refused: ['danger', 'Refused', `Refused by ${t.refusal?.by || 'the customer'}`],
+      priced: ['info', 'Priced', 'Priced as a change order'],
+      billed: ['success', 'Billed', 'On an invoice'],
+      void: ['neutral', 'Void', 'Kept on record'],
+    }[t.status] || ['neutral', t.status, t.status];
+    const card = ui.statusCard({
+      tone: CARD[0], icon: 'pen', eyebrow: `${t.kind === 'tm' ? 'T&M' : 'Extra work'} · ${CARD[1]}`, title: CARD[2], dataset: { ticketStatus: t.status },
+      meta: [
+        sig ? `${ui.fmtDateTime(sig.signedAt)}${sig.method === 'email-reply' ? ' · accepted by email' : ''}${sig.loc ? ' · location recorded' : ''}` : null,
+        t.refusal ? `${ui.fmtDateTime(t.refusal.at)}${t.refusal.reason ? `: ${t.refusal.reason}` : ''}` : null,
+        t.notice ? `Written notice ${t.notice.kind === 'unsigned' ? '(unsigned) ' : ''}queued ${ui.fmtDateTime(t.notice.queuedAt)} to ${t.notice.to}` : null,
+      ].filter(Boolean).concat([[t.number ? null : 'The number is given when it syncs.', draft && editable ? 'Super isn’t here? Leave it as a draft and get it signed later, or sign several together.' : null].filter(Boolean).join(' ')]).filter(Boolean).join(' · '),
+      children: sig ? h('div', { class: 'tk-signed', dataset: { signedBy: sig.signerName } }, sig.dataUrl ? h('img', { src: sig.dataUrl, alt: `Signature of ${sig.signerName}` }) : null,
+        sig.status === 'unverified' ? ui.badge('unverified: check it', 'warning') : null) : null,
+    });
+
+    // Add buttons under each list of rows: 44pt, in one wrapping row.
+    const adds = (...btns) => (editable ? h('div', { class: 'fd-actions tk-adds' }, btns.filter(Boolean)) : null);
+    // Office actions: rows, the destructive ones last and red.
+    const officeRows = [
+      isOffice && draft ? ui.listRow({ icon: 'mail', tone: 'blue', title: 'Customer accepted by email', subtitle: 'Record the reply as the signature', onClick: byEmail }) : null,
+      isOffice && ['draft', 'refused'].includes(t.status) ? ui.listRow({ icon: 'send', tone: 'orange', title: 'Send as written notice', subtitle: 'To the general contractor', onClick: () => send('notice') }) : null,
+      isOffice && sig?.signerEmail ? ui.listRow({ icon: 'send', tone: 'gray', title: 'Send copy now', subtitle: sig.signerEmail, onClick: () => send('copy') }) : null,
+      canPrice ? ui.listRow({ icon: 'dollar-sign', tone: 'green', title: 'Price as change order', subtitle: 'A pending change order on the job', onClick: price }) : null,
+      isOffice && unposted && auth.can('inventory') ? ui.listRow({ icon: 'truck', tone: 'teal', title: 'Move the van stock to the job', onClick: postMoves }) : null,
+    ].filter(Boolean);
+    const dangerRows = [
+      isOffice && t.status !== 'void' && t.status !== 'billed' ? ui.listRow({ title: 'Void ticket', danger: true, onClick: voidIt }) : null,
+      draft && mine && !t.number ? ui.listRow({ title: 'Delete draft', danger: true, onClick: deleteDraft }) : null,
+    ].filter(Boolean);
+
     host.append(ui.page({
-      title: `${ticketLabel(t)}${t.title ? ` · ${t.title}` : ''}`,
-      subtitle: h('span', null, h('a', { href: '#/tickets' }, 'Field tickets'), job ? [' / ', h('a', { href: `#/jobs/${job.id}` }, `${job.number} ${job.title}`)] : null),
-      actions: [ui.button('Print', { icon: 'printer', onClick: () => printTicket(ui, store.get('fieldTickets', id), job, settings) })],
+      title: ticketLabel(t),
+      subtitle: [t.title, job ? `${job.number} ${job.title}` : 'No job yet', dayLabel(ui, t.date)].filter(Boolean).join(' · '),
+      back: { href: '#/tickets', label: 'Tickets' },
+      className: 'is-reading tk-detail fd-pushed',
+      trailing: [ui.navButton({ icon: 'printer', label: 'Print ticket', onClick: () => printTicket(ui, store.get('fieldTickets', id), job, settings) })],
     },
-    h('div', { class: 'doc-layout' },
-      h('div', { class: 'stack' },
-        h('div', { class: 'card' }, head),
-        h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Labour'), editable ? [ui.button('From today\'s time', { size: 'sm', onClick: prefill }), ui.button('Add', { size: 'sm', variant: 'ghost', icon: 'plus', onClick: () => labour.add() })] : null), labour.box),
-        h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Material'), editable ? [ui.button('From the van', { size: 'sm', onClick: vanItem }), ui.button('From requests', { size: 'sm', variant: 'ghost', onClick: fromRequests }), ui.button('Add', { size: 'sm', variant: 'ghost', icon: 'plus', onClick: () => materials.add() })] : null), materials.box),
-        h('div', { class: 'card' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Equipment'), editable ? ui.button('Add', { size: 'sm', variant: 'ghost', icon: 'plus', onClick: fromEquipment }) : null), equipment.box),
-        h('div', { class: 'card' }, h('h3', null, 'Photos'), photoHost),
-        h('div', { class: 'card tk-agree' }, h('h3', null, 'What the customer agrees to'), h('p', null, t.agreementText || ''))),
-      h('aside', { class: 'doc-side stack' },
-        h('div', { class: 'card stack' },
-          h('div', { class: 'row' }, h('strong', { class: 'grow' }, 'Status'), ui.statusBadge(t.status)),
-          t.number ? null : h('p', { class: 'muted' }, 'The number is given when it syncs.'),
-          sig ? h('div', { class: 'tk-signed', dataset: { signedBy: sig.signerName } }, sig.dataUrl ? h('img', { src: sig.dataUrl, alt: `Signature of ${sig.signerName}` }) : null,
-            h('div', null, `Signed by ${sig.signerName}${sig.signerTitle ? `, ${sig.signerTitle}` : ''}`), h('div', { class: 'muted' }, `${ui.fmtDateTime(sig.signedAt)}${sig.method === 'email-reply' ? ' · accepted by email' : ''}${sig.loc ? ' · location recorded' : ''}`),
-            sig.status === 'unverified' ? ui.badge('unverified: check it', 'warning') : null) : null,
-          t.refusal ? h('div', { class: 'tk-refused' }, `Refused by ${t.refusal.by || 'the customer'} ${ui.fmtDateTime(t.refusal.at)}${t.refusal.reason ? `: ${t.refusal.reason}` : ''}`) : null,
-          t.notice ? h('div', { class: 'muted' }, `Written notice ${t.notice.kind === 'unsigned' ? '(unsigned)' : ''} queued ${ui.fmtDateTime(t.notice.queuedAt)} to ${t.notice.to}`) : null,
-          editable ? h('div', { class: 'stack' },
-            ui.button('Get it signed', { variant: 'primary', icon: 'pen', onClick: sign }),
-            h('p', { class: 'muted tk-hint' }, 'Super isn\'t here? Leave it as a draft and get it signed later, or sign several together.')) : null,
-          isOffice && draft ? ui.button('Customer accepted by email', { onClick: byEmail }) : null,
-          isOffice && ['draft', 'refused'].includes(t.status) ? ui.button('Send as written notice', { onClick: () => send('notice') }) : null,
-          isOffice && sig?.signerEmail ? ui.button('Send copy now', { variant: 'ghost', onClick: () => send('copy') }) : null,
-          isOffice && job && jobBillingMode(job) !== 'tm' && job.kind !== 'service' && ['signed', 'refused'].includes(t.status) ? ui.button('Price as change order', { onClick: price }) : null,
-          isOffice && unposted && auth.can('inventory') ? ui.button('Move the van stock to the job', { variant: 'ghost', onClick: postMoves }) : null,
-          isOffice && t.status !== 'void' && !(t.status === 'billed') ? ui.button('Void', { variant: 'ghost danger', onClick: voidIt }) : null,
-          draft && mine && !t.number ? ui.button('Delete draft', { variant: 'ghost danger', onClick: async () => { if (await ui.confirmDialog('Delete this draft?', { okLabel: 'Delete' })) { store.remove('fieldTickets', id); nav('#/tickets'); } } }) : null),
-        h('p', { class: 'muted tk-hint' }, SIGNING_NOTICE)))));
+    card,
+    group(ui, { header: 'The work' }, head),
+    more(ui, `Pricing · ${PRICING_BASES.find((p) => p.id === (t.pricingBasis || 'contract-rates'))?.label || 'Contract rates'}`, pricing),
+    group(ui, { header: `Labour · ${(t.labour || []).reduce((s, l) => s + (Number(l.hours) || 0), 0)} h`, dataset: { section: 'labour' } }, labour.box,
+      adds(ui.button('From today’s time', { icon: 'clock', onClick: prefill }), ui.button('Add', { variant: 'ghost', icon: 'plus', onClick: () => labour.add() }))),
+    group(ui, { header: 'Material', dataset: { section: 'materials' } }, materials.box,
+      adds(ui.button('From the van', { icon: 'truck', onClick: vanItem }), ui.button('From requests', { variant: 'ghost', onClick: fromRequests }), ui.button('Add', { variant: 'ghost', icon: 'plus', onClick: () => materials.add() }))),
+    group(ui, { header: 'Equipment', dataset: { section: 'equipment' } }, equipment.box, adds(ui.button('Add', { variant: 'ghost', icon: 'plus', onClick: fromEquipment }))),
+    group(ui, { header: `Photos · ${(t.photos || []).length} of ${MAX_PHOTOS}` }, photoHost),
+    group(ui, { header: 'What the customer agrees to', footer: SIGNING_NOTICE, className: 'tk-agree' }, h('p', null, t.agreementText || '')),
+    officeRows.length ? ui.listGroup({ header: 'Office' }, officeRows) : null,
+    dangerRows.length ? ui.listGroup({ className: 'fd-danger' }, dangerRows) : null,
+    editable && !ctx.readOnly ? ui.actionBar({ label: 'Get it signed', icon: 'pen', onClick: sign, dataset: { primary: 'sign-ticket' } }) : null));
   };
   root.append(host);
   draw();
@@ -409,20 +480,21 @@ function batchView(root, ctx) {
   const { h } = ui;
   const jobId = ctx.query.jobId || jobFocus(store, auth);
   const job = store.get('jobs', jobId);
-  const host = h('div', { class: 'stack' });
+  const host = h('div');
+  const back = { href: job ? `#/jobs/${job.id}?tab=tickets` : '#/tickets', label: job ? job.number || 'Job' : 'Tickets' };
   if (!job || !(auth.isManager() || office(auth))) {
-    root.append(ui.page({ title: 'Sign several tickets' }, ui.empty({ icon: 'pen', title: job ? 'A foreman or the office signs tickets together' : 'Open this from a job', action: ui.button('All tickets', { href: '#/tickets' }) })));
+    root.append(ui.page({ title: 'Sign several tickets', back, className: 'is-reading fd-pushed' }, ui.empty({ icon: 'pen', title: job ? 'A foreman or the office signs tickets together' : 'Open this from a job', action: ui.button('All tickets', { href: '#/tickets' }) })));
     return;
   }
   const drafts = batchCandidates(store.list('fieldTickets'), jobId);
   const picked = new Set(drafts.map((t) => t.id));
   const draw = () => {
     ui.clear(host);
-    host.append(h('p', { class: 'muted' }, `The super signs once for the tickets picked below (at most ${MAX_BATCH}).`),
-      h('div', { class: 'list' }, drafts.map((t) => h('label', { class: 'list-row' },
-        h('input', { type: 'checkbox', checked: picked.has(t.id), onChange: (e) => { if (e.target.checked) picked.add(t.id); else picked.delete(t.id); } }),
-        h('span', { class: 'grow' }, ticketSummary(t)), ticketProblems(t).length ? ui.badge('incomplete', 'warning') : null))),
-      h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Get them signed', { variant: 'primary', icon: 'pen', onClick: sign })));
+    if (!drafts.length) { host.append(ui.empty({ icon: 'pen', title: 'No drafts to sign on this job', text: 'Draft tickets on the job show here so the super can sign them together.', action: ui.button('All tickets', { href: '#/tickets' }) })); return; }
+    host.append(ui.listGroup({ header: `${picked.size} of ${drafts.length} picked`, footer: `The super signs once for the tickets picked (at most ${MAX_BATCH}).`, className: 'fd-list tk-batch' },
+      drafts.map((t) => h('label', { class: 'tk-batch-row', role: 'listitem' },
+        h('input', { type: 'checkbox', checked: picked.has(t.id), onChange: (e) => { if (e.target.checked) picked.add(t.id); else picked.delete(t.id); draw(); } }),
+        h('span', { class: 'grow' }, ticketSummary(t)), ticketProblems(t).length ? ui.badge('incomplete', 'warning') : null))));
   };
   const sign = () => {
     const tickets = drafts.filter((t) => picked.has(t.id)).map((t) => store.get('fieldTickets', t.id)).filter((t) => t?.status === 'draft');
@@ -445,27 +517,34 @@ function batchView(root, ctx) {
     });
   };
   draw();
-  root.append(ui.page({ title: `Sign several tickets · ${job.number}`, subtitle: h('span', null, h('a', { href: '#/tickets' }, 'Field tickets'), ` / ${job.title}`) }, host));
+  root.append(ui.page({ title: 'Sign several tickets', subtitle: `${job.number} · ${job.title}`, back, className: 'is-reading fd-pushed' }, host,
+    drafts.length ? ui.actionBar({ label: 'Get them signed', icon: 'pen', onClick: sign, dataset: { primary: 'sign-batch' } }) : null));
 }
 
 // ---------- settings (2.4: Field tickets → Settings, office) ----------
 function settingsView(root, ctx) {
   const { store, ui, auth } = ctx;
   const { h } = ui;
-  if (!office(auth)) { root.append(ui.page({ title: 'Ticket settings' }, ui.empty({ icon: 'settings', title: 'Ticket settings are for the office' }))); return; }
+  const back = { href: '#/tickets', label: 'Tickets' };
+  if (!office(auth)) { root.append(ui.page({ title: 'Ticket settings', back, className: 'is-reading fd-pushed' }, ui.empty({ icon: 'settings', title: 'Ticket settings are for the office' }))); return; }
   const s = store.settings().tickets || {};
-  const form = h('form', { class: 'stack', onSubmit: (e) => e.preventDefault() }, ui.formGrid([
-    { label: 'What the customer agrees to', name: 'agreementText', type: 'textarea', span: true, rows: 3, value: s.agreementText || 'I confirm the work listed above was requested and done.' },
-    { label: 'Record the location with each signature', name: 'captureLocation', type: 'checkbox', value: s.captureLocation !== false, hint: 'The signer is told (privacy).' },
-    { label: 'Send written notice when a customer refuses to sign', name: 'noticeOnRefusal', type: 'checkbox', value: s.noticeOnRefusal !== false },
-    { label: 'Unsigned tickets are stale after (days)', name: 'draftStaleDays', type: 'number', step: '1', min: '1', value: s.draftStaleDays ?? 3 },
-    { label: 'T&M invoices bill hours from', name: 'billFrom', type: 'select', value: s.billFrom || 'time', options: [{ value: 'time', label: 'Time entries (tickets reconciled day by day)' }, { value: 'tickets', label: 'Signed ticket hours' }] },
-  ]));
-  root.append(ui.page({ title: 'Ticket settings', subtitle: h('span', null, h('a', { href: '#/tickets' }, 'Field tickets'), ' / settings') },
-    h('div', { class: 'card' }, form,
-      h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Save', { variant: 'primary', onClick: () => {
-        const v = ui.readForm(form);
-        store.saveSettings({ tickets: { ...s, agreementText: String(v.agreementText || '').slice(0, 1500), captureLocation: Boolean(v.captureLocation), noticeOnRefusal: Boolean(v.noticeOnRefusal), draftStaleDays: Number(v.draftStaleDays) || 3, billFrom: v.billFrom === 'tickets' ? 'tickets' : 'time' } });
-        ui.toast('Ticket settings saved', 'success');
-      } })))));
+  const form = h('form', { class: 'stack', onSubmit: (e) => e.preventDefault() },
+    group(ui, { header: 'Agreement', footer: 'Shown to the customer before they sign.' }, ui.formGrid([
+      { label: 'What the customer agrees to', name: 'agreementText', type: 'textarea', span: true, rows: 3, value: s.agreementText || 'I confirm the work listed above was requested and done.' },
+    ])),
+    group(ui, { header: 'Signing' }, ui.formGrid([
+      { label: 'Record the location with each signature', name: 'captureLocation', type: 'checkbox', value: s.captureLocation !== false, hint: 'The signer is told (privacy).', span: true },
+      { label: 'Send written notice when a customer refuses to sign', name: 'noticeOnRefusal', type: 'checkbox', value: s.noticeOnRefusal !== false, span: true },
+      { label: 'Unsigned tickets are stale after (days)', name: 'draftStaleDays', type: 'number', step: '1', min: '1', value: s.draftStaleDays ?? 3 },
+    ])),
+    group(ui, { header: 'Billing' }, ui.formGrid([
+      { label: 'T&M invoices bill hours from', name: 'billFrom', type: 'select', value: s.billFrom || 'time', span: true, options: [{ value: 'time', label: 'Time entries (tickets reconciled day by day)' }, { value: 'tickets', label: 'Signed ticket hours' }] },
+    ])));
+  const saveSettings = () => {
+    const v = ui.readForm(form);
+    store.saveSettings({ tickets: { ...s, agreementText: String(v.agreementText || '').slice(0, 1500), captureLocation: Boolean(v.captureLocation), noticeOnRefusal: Boolean(v.noticeOnRefusal), draftStaleDays: Number(v.draftStaleDays) || 3, billFrom: v.billFrom === 'tickets' ? 'tickets' : 'time' } });
+    ui.toast('Ticket settings saved', 'success');
+  };
+  root.append(ui.page({ title: 'Ticket settings', back, className: 'is-reading fd-pushed tk-settings' }, form,
+    ui.actionBar({ label: 'Save', icon: 'check', onClick: saveSettings, dataset: { primary: 'save-ticket-settings' } })));
 }

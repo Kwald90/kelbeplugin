@@ -2,7 +2,8 @@
 // "stop work", the worker's signature and the foreman's review sign-off.
 import { HAZARDS, PPE, newFlha, copyFlha, isSigned, uncontrolledHazards, hazardLabel, ppeLabel, flhaFor } from '../../lib/safety.js';
 import { signaturePad, signatureOf } from '../../lib/safety-capture.js';
-import { focusOf, me, jobOptions, jobLabel, nameOf, seg, chips, signatureView, backBtn, notifySafety, emptyNoEmployee, ICON_STOP } from './common.js';
+import { focusOf, me, jobOptions, jobLabel, nameOf, seg, chips, signatureView, notifySafety, emptyNoEmployee, ICON_STOP } from './common.js';
+import { group, more } from '../fielddocs/kit.js';
 
 /** #/safety/flha/new?jobId=&copy=<id>  or  #/safety/flha/<id> */
 export function flhaView(root, ctx, id) {
@@ -12,10 +13,10 @@ export function flhaView(root, ctx, id) {
   const manager = auth.isManager();
   let rec = id && id !== 'new' ? store.get('flhas', id) : null;
   if (id && id !== 'new' && !rec) {
-    root.append(ui.page({ title: 'Hazard assessment' }, ui.empty({ icon: 'alert', title: 'Not found', action: ui.button('Safety', { href: '#/safety' }) })));
+    root.append(ui.page({ title: 'Hazard assessment', back: { href: '#/safety', label: 'Safety' } }, ui.empty({ icon: 'alert', title: 'Not found', action: ui.button('Safety', { href: '#/safety' }) })));
     return;
   }
-  if (!rec && !person.id) { root.append(ui.page({ title: 'Hazard assessment' }, emptyNoEmployee(ui))); return; }
+  if (!rec && !person.id) { root.append(ui.page({ title: 'Hazard assessment', back: { href: '#/safety', label: 'Safety' } }, emptyNoEmployee(ui))); return; }
 
   if (!rec) {
     const day = query.date || ui.today();
@@ -64,7 +65,7 @@ function editor(root, ctx, draft, id) {
       detail);
     return row;
   }));
-  const addCustom = ui.button('Add another hazard', { size: 'sm', icon: 'plus', onClick: async () => {
+  const addCustom = ui.button('Add another hazard', { icon: 'plus', onClick: async () => {
     const label = await ui.promptDialog('Describe the hazard', { title: 'Other hazard' });
     if (!label?.trim()) return;
     const hz = { id: 'custom-' + Date.now().toString(36), label: label.trim(), present: true, controls: '' };
@@ -111,18 +112,19 @@ function editor(root, ctx, draft, id) {
   function rerender() { ui.clear(root); editor(root, ctx, { ...collect(), hazards: d.hazards }, id); }
 
   root.append(ui.page({
-    title: 'Field level hazard assessment',
+    title: 'Hazard assessment',
     subtitle: d.copiedFrom ? 'Copied from your last FLHA: re-check every hazard, then sign.' : `${person.name} · ${ui.fmtDate(d.date)}`,
-    actions: [backBtn(ui, '#/safety')],
+    back: { href: '#/safety', label: 'Safety' },
+    className: 'is-reading fd-pushed sf-flha',
   },
-  h('div', { class: 'card stack' }, form),
-  ...ui.section('Hazards', h('p', { class: 'muted sf-small' }, 'Tick each hazard that is present today and write how you control it.'), h('div', { class: 'card' }, hazardRows, h('div', { class: 'sf-pad-top' }, addCustom))),
-  ...ui.section('PPE', h('div', { class: 'card' }, ppeHost)),
-  h('div', { class: 'card sf-gap' }, stop),
-  ...ui.section('Notes', notes),
-  ...ui.section('Sign', h('div', { class: 'card stack' }, pad.el,
-    h('div', { class: 'row sf-actions' }, ui.button('Save draft', { variant: 'ghost', onClick: () => save(false) }), h('span', { class: 'grow' }),
-      ui.button('Sign and submit', { variant: 'primary', icon: 'check', onClick: () => save(true) }))))));
+  group(ui, { header: 'The job' }, form),
+  group(ui, { header: 'Hazards', footer: 'Tap Yes for each hazard present today and write how you control it. The suggestions add the PPE too.' }, hazardRows, h('div', { class: 'fd-actions' }, addCustom)),
+  group(ui, { header: 'PPE' }, ppeHost),
+  group(ui, { className: 'sf-stop-group' }, stop),
+  more(ui, 'Notes', notes),
+  group(ui, { header: 'Sign', footer: 'Signing confirms you checked every hazard above.' }, pad.el),
+  ui.actionBar({ label: 'Sign and submit', icon: 'check', onClick: () => save(true), dataset: { primary: 'sign-flha' } },
+    { label: 'Save draft', variant: 'ghost', onClick: () => save(false) })));
 }
 
 function reader(root, ctx, rec, { manager, mine }) {
@@ -136,39 +138,41 @@ function reader(root, ctx, rec, { manager, mine }) {
   const drawReview = () => {
     ui.clear(reviewHost);
     if (rec.review?.at) {
-      reviewHost.append(h('div', { class: 'card stack' }, h('div', { class: 'row' }, ui.badge('Reviewed', 'success'), h('span', null, `${rec.review.name || nameOf(store, rec.review.by)} · ${ui.fmtDateTime(rec.review.at)}`)),
-        rec.review.note ? h('p', null, rec.review.note) : null, rec.review.signature ? signatureView(ui, rec.review.signature, 'Reviewed') : null));
+      reviewHost.append(group(ui, { header: 'Foreman review' }, h('div', { class: 'fd-meta' }, ui.badge('Reviewed', 'success'), h('span', null, `${rec.review.name || nameOf(store, rec.review.by)} · ${ui.fmtDateTime(rec.review.at)}`)),
+        rec.review.note ? h('p', { class: 'sf-flat' }, rec.review.note) : null, rec.review.signature ? signatureView(ui, rec.review.signature, 'Reviewed') : null));
       return;
     }
-    if (!manager) { reviewHost.append(h('p', { class: 'muted' }, 'Waiting for the foreman\'s review.')); return; }
+    if (!manager) { reviewHost.append(group(ui, { header: 'Foreman review' }, h('p', { class: 'fd-hint' }, 'Waiting for the foreman\'s review.'))); return; }
     const note = h('textarea', { class: 'input', rows: 2, 'aria-label': 'Review note', placeholder: 'Anything to add or change (optional)' });
     const pad = signaturePad({ label: `Foreman: ${person.name}` });
-    reviewHost.append(h('div', { class: 'card stack' }, note, pad.el, h('div', { class: 'row' }, h('span', { class: 'grow' }),
-      ui.button('Sign off review', { variant: 'primary', icon: 'check', onClick: () => {
+    reviewHost.append(group(ui, { header: 'Foreman review', footer: 'Read it with the worker, then sign it off.' }, note, pad.el),
+      ctx.readOnly ? '' : ui.actionBar({ label: 'Sign off review', icon: 'check', dataset: { primary: 'review-flha' }, onClick: () => {
         const review = { by: person.id, name: person.name, at: new Date().toISOString(), note: note.value.trim(), signature: signatureOf(pad, { name: person.name, employeeId: person.id }) };
         rec = store.update('flhas', rec.id, { review }, { summary: `FLHA reviewed by ${person.name}` });
         ui.toast('Review signed off', 'success');
         drawReview();
-      } }))));
+      } }));
   };
   drawReview();
 
   root.append(ui.page({
-    title: `FLHA · ${nameOf(store, rec.employeeId)}`,
-    subtitle: `${ui.fmtDate(rec.date)}${job ? ' · ' + jobLabel(job) : ''}`,
-    actions: [backBtn(ui, '#/safety'), ui.button('Print', { icon: 'printer', onClick: () => print() })],
+    title: nameOf(store, rec.employeeId),
+    subtitle: `FLHA · ${ui.fmtDate(rec.date)}${job ? ' · ' + jobLabel(job) : ''}`,
+    back: { href: '#/safety?tab=flhas', label: 'FLHAs' },
+    className: 'is-reading fd-pushed sf-flha',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print', onClick: () => print() })],
   },
-  rec.stopWork ? h('div', { class: 'sf-stop on card' }, h('div', { class: 'row' }, ui.icon(ICON_STOP, 20), h('strong', null, 'Work stopped')), h('p', null, rec.stopWorkReason || '')) : null,
-  !isSigned(rec) ? h('div', { class: 'card' }, ui.badge('Draft', 'warning'), ' Not signed yet.') : null,
-  h('div', { class: 'card stack' },
-    rec.task ? h('div', null, h('strong', null, 'Task: '), rec.task) : null,
-    rec.location ? h('div', null, h('strong', null, 'Location: '), rec.location) : null,
-    rec.copiedFrom ? h('div', { class: 'muted' }, `Same as a previous day, re-checked ${ui.fmtDateTime(rec.recheckedAt)}`) : null),
-  ...ui.section(`Hazards present (${present.length})`, present.length ? h('div', { class: 'list' }, present.map((x) => h('div', { class: 'list-row sf-hz-read' },
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, hazardLabel(x.id, x.label)), h('div', { class: 'meta sf-pre' }, x.controls || '—'))))) : h('p', { class: 'muted' }, 'No hazards ticked.')),
-  ...ui.section('PPE', h('div', { class: 'sf-chips' }, (rec.ppe || []).map((p) => h('span', { class: 'sf-chip', 'aria-pressed': 'true' }, ppeLabel(p))))),
-  rec.notes ? ui.section('Notes', h('p', { class: 'sf-pre' }, rec.notes)) : null,
-  ...ui.section('Worker signature', signatureView(ui, rec.signature)),
-  ...ui.section('Foreman review', reviewHost),
-  mine && !isSigned(rec) ? ui.button('Edit', { icon: 'edit', onClick: () => nav(`safety/flha/${rec.id}`) }) : null));
+  ui.statusCard(rec.stopWork ? { tone: 'danger', icon: ICON_STOP, eyebrow: 'Stop work', title: 'Work stopped', meta: rec.stopWorkReason || '' }
+    : !isSigned(rec) ? { tone: 'warning', icon: 'pen', eyebrow: 'Draft', title: 'Not signed yet', meta: `${present.length} hazard${present.length === 1 ? '' : 's'} ticked` }
+      : { tone: rec.review?.at ? 'success' : 'info', icon: 'check', eyebrow: rec.review?.at ? 'Signed and reviewed' : 'Signed', title: `${present.length} hazard${present.length === 1 ? '' : 's'} controlled`, meta: rec.copiedFrom ? `Same as a previous day, re-checked ${ui.fmtDateTime(rec.recheckedAt)}` : ui.fmtDateTime(rec.signature?.at) }),
+  rec.task || rec.location ? group(ui, { header: 'The job' },
+    rec.task ? h('p', { class: 'sf-flat' }, h('strong', null, 'Task: '), rec.task) : null,
+    rec.location ? h('p', { class: 'sf-flat' }, h('strong', null, 'Location: '), rec.location) : null) : null,
+  ui.listGroup({ header: `Hazards present · ${present.length}`, className: 'fd-list' }, present.length ? present.map((x) => ui.listRow({
+    icon: 'alert', tone: 'orange', title: hazardLabel(x.id, x.label), subtitle: x.controls || '—', multiline: true })) : ui.listRow({ icon: 'check', tone: 'green', title: 'No hazards ticked' })),
+  group(ui, { header: 'PPE' }, h('div', { class: 'sf-chips' }, (rec.ppe || []).length ? (rec.ppe || []).map((p) => h('span', { class: 'sf-chip', 'aria-pressed': 'true' }, ppeLabel(p))) : h('span', { class: 'fd-hint' }, 'None listed.'))),
+  rec.notes ? group(ui, { header: 'Notes' }, h('p', { class: 'sf-pre sf-flat' }, rec.notes)) : null,
+  group(ui, { header: 'Worker signature' }, signatureView(ui, rec.signature)),
+  reviewHost,
+  mine && !isSigned(rec) ? ui.listGroup({}, ui.listRow({ icon: 'edit', tone: 'gray', title: 'Edit', onClick: () => nav(`safety/flha/${rec.id}`) })) : null));
 }

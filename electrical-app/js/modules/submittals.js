@@ -2,12 +2,14 @@
 // the GC or engineer for review on a job. Each submittal has an auto number per job, a spec section and
 // description, a type, a status through the review cycle, submitted and returned dates, the reviewer and
 // a revision number. The list is filtered by job + status; the register prints. Pure logic: js/lib/submittals.js.
-//   #/submittals             the list (filtered by job + status)
+//   #/submittals             the list (the job row on top picks the job)
 //   #/submittals?jobId=:id   the list for one job
+// Flow (docs/ux/flow-guide.md): the job row, a status card, Open / Drafts / Closed / All, rows
+// that swipe to the next step, "New submittal" in the action bar, the submittal in a sheet.
 import { newSubmittal, submitPatch, reviewPatch, revisePatch, isDraft, isOutstanding, isClosed, filterSubmittals, sortSubmittals, summarize, typeLabel, statusLabel, submittalNo, submittalLabel, TYPES, STATUSES, REVIEW_OUTCOMES } from '../lib/submittals.js';
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
-import { focusNote } from '../lib/job-focus-ui.js';
+import { jobScope, group, more, dangerRow, sheetFoot, dayLabel, matches, loadKitCss } from './fielddocs/kit.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/submittals.css"]')) return;
@@ -23,7 +25,7 @@ export default {
   group: 'work',
   perm: 'jobs',
   render(root, ctx) {
-    loadCss();
+    loadCss(); loadKitCss();
     return listView(root, ctx);
   },
 };
@@ -33,93 +35,117 @@ const statusTone = {
   draft: 'neutral', submitted: 'info', 'under-review': 'warning',
   approved: 'success', 'approved-as-noted': 'success', 'revise-resubmit': 'warning', rejected: 'danger',
 };
+const statusTile = { draft: 'gray', submitted: 'blue', 'under-review': 'orange', approved: 'green', 'approved-as-noted': 'green', 'revise-resubmit': 'orange', rejected: 'red' };
+
+/** The review outcome picker (an alert-style sheet of rows). Resolves to an outcome id or null. */
+function pickOutcome(ui, s) {
+  return new Promise((resolve) => {
+    let picked = null;
+    const r = ui.openSheet({
+      title: 'Record the review', subtitle: submittalLabel(s), dialog: true,
+      body: ui.listGroup({}, REVIEW_OUTCOMES.map((o) => ui.listRow({ title: o.label, icon: 'check', tone: statusTile[o.id] || 'gray', chevron: false, dataset: { outcome: o.id }, onClick: () => { picked = o.id; r.close(); } }))),
+      actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => r.close() })],
+      onClose: () => resolve(picked),
+    });
+  });
+}
+
+/** The next step for a submittal where it is now, or null (approved / rejected: nothing to do). */
+function nextStep(s) {
+  if (isDraft(s)) return { label: 'Submit', title: 'Mark submitted', icon: 'send', tone: 'info', sub: 'Sent to the GC or engineer today' };
+  if (isOutstanding(s)) return { label: 'Review', title: 'Record the review…', icon: 'check', tone: 'success', sub: 'Approved, as noted, revise or rejected' };
+  if (s.status === 'revise-resubmit') return { label: 'Revise', title: 'Start revision', icon: 'undo', tone: 'accent', sub: `Revision ${(Number(s.revision) || 0) + 1}` };
+  return null;
+}
+
+/** Apply the next step. Resolves to [patch, message] or null when nothing changed. */
+async function runStep(ui, s) {
+  if (isDraft(s)) return [submitPatch(s), 'Marked submitted'];
+  if (isOutstanding(s)) {
+    const o = await pickOutcome(ui, s);
+    if (!o) return null;
+    return [reviewPatch(s, o), `Marked ${(REVIEW_OUTCOMES.find((x) => x.id === o)?.label || o).toLowerCase()}`];
+  }
+  if (s.status === 'revise-resubmit') return [revisePatch(s), `Revision ${(Number(s.revision) || 0) + 1} started`];
+  return null;
+}
 
 function listView(root, ctx) {
   const { store, ui, query, auth } = ctx;
   const { h } = ui;
-  // Opens on the "Working on" job (lib/job-focus.js) unless a link names one; "Show all" lifts it here.
+  // Opens on the "Working on" job (lib/job-focus.js) unless a link names one; the job row changes it.
   let jobId = query.jobId || jobFocus(store, auth);
   const newJobId = () => (jobId === '__none' ? null : jobId || jobFocus(store, auth) || null);
   let status = 'outstanding';
-  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
-  const jobById = new Map(jobs.map((j) => [j.id, j]));
+  let q = '';
+  const body = h('div', { class: 'sub-list' });
+  const setJob = (id) => { jobId = id; history.replaceState(null, '', '#/submittals' + (id ? '?jobId=' + id : '')); draw(); };
+  const add = () => editSubmittal(ctx, null, { jobId: newJobId(), onDraw: draw });
+  const step = async (s) => { const r = await runStep(ui, s); if (!r) return; store.update('submittals', s.id, r[0]); ui.toast(`${submittalNo(s)}: ${r[1].toLowerCase()}`, 'success'); draw(); };
 
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
-
-  const jobSelect = h('select', {
-    class: 'input sub-filter', 'aria-label': 'Filter by job',
-    onChange: (e) => { jobId = e.target.value; history.replaceState(null, '', '#/submittals' + (jobId ? '?jobId=' + jobId : '')); draw(); },
-  },
-  h('option', { value: '' }, 'All jobs'),
-  h('option', { value: '__none', selected: jobId === '__none' }, 'Not linked to a job'),
-  jobs.map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
-  const setJob = (id) => { jobId = id; jobSelect.value = id; history.replaceState(null, '', '#/submittals' + (id ? '?jobId=' + id : '')); draw(); };
-
-  // The tabs map to the status groups in the lib; 'outstanding' spans submitted + under-review.
+  // The segments map to the status groups in the lib. 'outstanding' is everything sent and not closed
+  // (submitted, under review, revise and resubmit), the same as summarize() counts it.
   const inGroup = (s, group) => {
     if (group === 'all') return true;
     if (group === 'draft') return isDraft(s);
-    if (group === 'outstanding') return isOutstanding(s);
+    if (group === 'outstanding') return !isDraft(s) && !isClosed(s);
     if (group === 'closed') return isClosed(s);
     return true;
   };
 
   function draw() {
-    ui.clear(host);
+    ui.clear(body);
+    const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
     const all = store.list('submittals');
     const forJob = filterSubmittals(all, { jobId });
-    const shown = sortSubmittals(forJob.filter((s) => inGroup(s, status)));
+    const needle = q.trim().toLowerCase();
+    const shown = sortSubmittals(forJob.filter((s) => inGroup(s, status)))
+      .filter((s) => matches(needle, submittalNo(s), s.specSection, s.description, s.reviewer, typeLabel(s.type), statusLabel(s.status), jobLabel(jobs.get(s.jobId))));
     const sum = summarize(forJob);
+    const toRevise = forJob.filter((s) => s.status === 'revise-resubmit').length;
 
-    h(host, null,
-      focusNote(ctx, jobId, () => setJob('')),
-      h('div', { class: 'grid sub-stats' },
-        ui.stat({ label: 'Out for review', value: String(sum.outstanding), hint: jobId && jobId !== '__none' ? jobLabel(jobById.get(jobId)) : 'All jobs', tone: sum.outstanding ? 'info' : 'neutral' }),
-        ui.stat({ label: 'Drafts', value: String(sum.draft), hint: 'Not sent yet' }),
-        ui.stat({ label: 'Closed', value: String(sum.closed), hint: 'Approved or rejected' }),
-        ui.stat({ label: 'Total', value: String(sum.total) })),
-      h('div', { class: 'row sub-toolbar' },
-        jobSelect,
-        ui.button('Print register', { icon: 'printer', onClick: () => printRegister(ctx, { jobId, jobById }) }),
-        h('span', { class: 'grow' }),
-        ui.button('New submittal', { variant: 'primary', icon: 'plus', onClick: () => editSubmittal(ctx, null, { jobId: newJobId(), onDraw: draw }) })),
-      h('div', { class: 'row sub-tabs' },
-        ui.tabs(
-          [{ id: 'outstanding', label: `Out for review (${sum.outstanding})` }, { id: 'draft', label: `Drafts (${sum.draft})` }, { id: 'closed', label: `Closed (${sum.closed})` }, { id: 'all', label: `All (${sum.total})` }],
-          status, (v) => { status = v; draw(); })),
-      tableHost);
+    body.append(jobScope(ctx, { jobId, onPick: setJob }));
+    body.append(ui.statusCard({
+      tone: toRevise ? 'warning' : sum.outstanding ? 'info' : sum.total ? 'success' : 'neutral', icon: 'file-text', eyebrow: 'Submittals',
+      title: !sum.total ? 'No submittals yet' : sum.outstanding - toRevise ? `${sum.outstanding - toRevise} out for review` : toRevise ? `${toRevise} to revise and resubmit` : sum.draft ? `${sum.draft} draft${sum.draft === 1 ? '' : 's'} to send` : 'Nothing waiting',
+      meta: sum.total ? [`${sum.draft} draft${sum.draft === 1 ? '' : 's'}`, toRevise ? `${toRevise} to revise` : null, `${sum.closed} closed`, `${sum.total} in all`].filter(Boolean).join(' · ') : 'Log shop drawings, product data and samples you send for review.',
+      dataset: { subOut: String(sum.outstanding) },
+    }));
+    body.append(ui.segmented([{ id: 'outstanding', label: 'Open', count: sum.outstanding }, { id: 'draft', label: 'Drafts', count: sum.draft }, { id: 'closed', label: 'Closed', count: sum.closed }, { id: 'all', label: 'All', count: sum.total }],
+      status, (v) => { status = v; draw(); }, { label: 'Which submittals', className: 'fd-seg' }));
 
-    drawTable(shown);
-
-    function drawTable(rows) {
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'number', label: 'No.', render: (s) => submittalNo(s), sort: (s) => Number(s.number) || 0 },
-          { key: 'desc', label: 'Description', render: (s) => h('div', null, h('div', { class: 'sub-desc' }, s.description || '(no description)'), s.specSection ? h('div', { class: 'muted sub-sub' }, `Spec ${s.specSection}`) : null), sort: (s) => (s.description || '').toLowerCase() },
-          { key: 'job', label: 'Job', render: (s) => jobLabel(jobById.get(s.jobId)), sort: (s) => jobById.get(s.jobId)?.number || '' },
-          { key: 'type', label: 'Type', render: (s) => typeLabel(s.type) },
-          { key: 'submitted', label: 'Submitted', render: (s) => (s.submittedDate ? ui.fmtDate(s.submittedDate) : '—'), sort: (s) => s.submittedDate || '' },
-          { key: 'status', label: 'Status', render: (s) => ui.badge(statusLabel(s.status), statusTone[s.status || 'draft'] || 'neutral'), sort: (s) => s.status || 'draft' },
-        ],
-        rows,
-        onRowClick: (s) => editSubmittal(ctx, s.id, { onDraw: draw }),
-        empty: ui.empty({
-          icon: 'file-text',
-          title: all.length ? 'Nothing here' : 'No submittals yet',
-          text: all.length ? 'No submittals match this job and status.' : 'Log the shop drawings, product data and samples you send to the GC or engineer for review — the spec section, the type and the review status — then track approvals and print the register.',
-          action: ui.button('New submittal', { variant: 'primary', icon: 'plus', onClick: () => editSubmittal(ctx, null, { jobId: newJobId(), onDraw: draw }) }),
-        }),
+    if (!shown.length) {
+      body.append(ui.empty({
+        icon: 'file-text',
+        title: needle ? 'No submittals match' : all.length ? 'Nothing here' : 'No submittals yet',
+        text: needle ? 'Try a number, a spec section or a word from the description.' : all.length ? 'No submittals match this job and status.' : 'Log the shop drawings, product data and samples you send to the GC or engineer for review: the spec section, the type and the review status. Then track approvals and print the register.',
+        action: needle || ctx.readOnly ? null : ui.button('New submittal', { variant: 'primary', icon: 'plus', onClick: add }),
       }));
+      return;
     }
+    const showJob = !jobId || jobId === '__none';
+    body.append(ui.listGroup({ header: `${shown.length} submittal${shown.length === 1 ? '' : 's'}`, className: 'fd-list' }, shown.map((s) => {
+      const st = s.status || 'draft';
+      const n = nextStep(s);
+      return ui.listRow({
+        icon: 'file-text', tone: statusTile[st] || 'gray',
+        title: `${submittalNo(s)} · ${s.description || '(no description)'}`,
+        subtitle: [showJob ? jobs.get(s.jobId)?.number : null, s.specSection ? `Spec ${s.specSection}` : null, typeLabel(s.type), s.submittedDate ? `sent ${dayLabel(ui, s.submittedDate)}` : null, Number(s.revision) ? `rev ${s.revision}` : null].filter(Boolean).join(' · '),
+        badge: ui.badge(statusLabel(st), statusTone[st] || 'neutral'),
+        onClick: () => editSubmittal(ctx, s.id, { onDraw: draw }), dataset: { submittal: s.id },
+        swipe: ctx.readOnly || !n ? [] : [{ label: n.label, icon: n.icon, tone: n.tone, onClick: () => step(s) }],
+      });
+    })));
+    if (!ctx.readOnly) body.append(h('p', { class: 'ios-group-footer fd-hint-row' }, 'Tip: swipe a submittal left to send it or record the review.'));
   }
 
   root.append(ui.page({
     title: 'Submittals',
-    subtitle: 'Shop drawings, product data and samples sent for review, with a printable register.',
-    actions: [ui.button('New submittal', { variant: 'primary', icon: 'plus', onClick: () => editSubmittal(ctx, null, { jobId: newJobId(), onDraw: draw }) })],
-  }, host));
+    className: 'is-reading sub-page',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print submittal register', onClick: () => printRegister(ctx, { jobId, jobById: new Map(store.list('jobs').map((j) => [j.id, j])) }) })],
+    search: ui.searchField({ placeholder: 'Number, spec section, description', label: 'Search submittals', onInput: (v) => { q = v; draw(); } }),
+  }, body,
+  ctx.readOnly ? null : ui.actionBar({ label: 'New submittal', icon: 'plus', onClick: add, dataset: { primary: 'new-submittal' } })));
   draw();
   const offStore = store.on('submittals', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus((id) => setJob(id));
@@ -127,30 +153,30 @@ function listView(root, ctx) {
 }
 
 function editSubmittal(ctx, id, { jobId = null, onDraw } = {}) {
-  const { store, ui } = ctx;
+  const { store, ui, auth } = ctx;
   const { h } = ui;
   const all = store.list('submittals');
   const s = id ? store.get('submittals', id) : newSubmittal({ job: jobId ? store.get('jobs', jobId) : null, items: all, by: store.actorId });
   if (!s) { ui.toast('That submittal is gone.', 'error'); return; }
   s.photos = s.photos || [];
-  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
+  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')), { focus: jobFocus(store, auth) });
 
-  const grid = ui.formGrid([
-    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: s.jobId || '', options: [{ value: '', label: '— none —' }, ...ui.recordOptions(jobs, (j) => jobLabel(j), '— none —').slice(1)] },
+  const main = ui.formGrid([
+    { label: 'Description', name: 'description', type: 'textarea', rows: 2, value: s.description, span: true, placeholder: 'What is being submitted, e.g. Panelboards and distribution' },
     { label: 'Spec section', name: 'specSection', value: s.specSection, placeholder: 'e.g. 26 24 16' },
     { label: 'Type', name: 'type', type: 'select', value: s.type || 'shop-drawing', options: TYPES.map((t) => ({ value: t.id, label: t.label })) },
+    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: s.jobId || '', options: [{ value: '', label: '— none —' }, ...jobs.map((j) => ({ value: j.id, label: jobLabel(j) }))], span: true },
+  ]);
+  const review = ui.formGrid([
     { label: 'Status', name: 'status', type: 'select', value: s.status || 'draft', options: STATUSES.map((st) => ({ value: st.id, label: st.label })) },
-    { label: 'Description', name: 'description', type: 'textarea', value: s.description, span: true, placeholder: 'What is being submitted, e.g. Panelboards and distribution' },
+    { label: 'Reviewer', name: 'reviewer', value: s.reviewer, placeholder: 'GC / engineer reviewer' },
     { label: 'Submitted date', name: 'submittedDate', type: 'date', value: s.submittedDate },
     { label: 'Returned date', name: 'returnedDate', type: 'date', value: s.returnedDate },
-    { label: 'Reviewer', name: 'reviewer', value: s.reviewer, placeholder: 'GC / engineer reviewer' },
     { label: 'Revision', name: 'revision', type: 'number', value: s.revision ?? 0, min: 0 },
-    { label: 'Notes', name: 'notes', type: 'textarea', value: s.notes, span: true },
+    { label: 'Notes', name: 'notes', type: 'textarea', rows: 2, value: s.notes, span: true },
   ]);
-
-  const photos = h('div', null,
-    h('h3', { class: 'sub-h3' }, 'Attachments'),
-    photoStrip({ photos: s.photos, max: 8, label: 'Add attachment', toast: ui.toast }));
+  const reviewBox = more(ui, 'Review, dates, revision, notes', review);
+  if (!isDraft(s)) reviewBox.open = true;
 
   const collect = () => {
     const v = ui.readForm(body);
@@ -172,49 +198,39 @@ function editSubmittal(ctx, id, { jobId = null, onDraw } = {}) {
     return rec;
   };
 
-  const body = h('form', { class: 'stack', onSubmit: (e) => e.preventDefault() }, grid, photos);
-
-  // The quick status action for where the submittal is now: send a draft, record the review outcome,
-  // or start a new revision after a revise-and-resubmit.
-  const apply = (patch, msg) => { Object.assign(s, patch); persist(patch); ui.toast(msg, 'success'); sheet.close(); onDraw?.(); };
-  let primaryAction;
-  if (isDraft(s)) {
-    primaryAction = ui.button('Submit', { variant: 'primary', icon: 'send', onClick: () => apply(submitPatch(s), 'Marked submitted') });
-  } else if (isOutstanding(s)) {
-    primaryAction = ui.button('Record review…', { variant: 'primary', icon: 'check', onClick: () => {
-      const r = ui.openSheet({
-        title: 'Record reviewer return', dialog: true,
-        body: h('div', { class: 'list' }, REVIEW_OUTCOMES.map((o) => h('button', { type: 'button', class: 'list-row click', onClick: () => { r.close(); apply(reviewPatch(s, o.id), `Marked ${o.label.toLowerCase()}`); } }, o.label))),
-        actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => r.close() })],
-      });
-    } });
-  } else if (s.status === 'revise-resubmit') {
-    primaryAction = ui.button('Start revision', { variant: 'primary', icon: 'undo', onClick: () => apply(revisePatch(s), `Revision ${(Number(s.revision) || 0) + 1} started`) });
-  } else {
-    primaryAction = null; // approved / approved-as-noted / rejected: no quick next step
-  }
+  // The next step for where the submittal is now (send a draft, record the review outcome, or start a
+  // new revision after a revise-and-resubmit), as the first row rather than a second primary button.
+  const n = nextStep(s);
+  const stepGroup = id && !ctx.readOnly ? ui.listGroup({ className: 'sub-step', header: `${statusLabel(s.status)}${Number(s.revision) ? ` · revision ${s.revision}` : ''}` },
+    n ? ui.listRow({ icon: n.icon, tone: n.tone === 'info' ? 'blue' : n.tone === 'success' ? 'green' : 'amber', title: n.title, subtitle: n.sub, dataset: { subStep: s.status || 'draft' },
+      onClick: async () => { const r = await runStep(ui, s); if (!r) return; Object.assign(s, r[0]); persist(r[0]); ui.toast(r[1], 'success'); sheet.close(); onDraw?.(); } })
+      : ui.listRow({ icon: 'check', tone: statusTile[s.status] || 'gray', title: 'Review recorded', subtitle: s.returnedDate ? `Returned ${ui.fmtDate(s.returnedDate)}` : 'Nothing more to do' })) : null;
 
   const remove = async () => {
-    if (!id) { sheet.close(); return; }
     if (!(await ui.confirmDialog('Delete this submittal?', { okLabel: 'Delete' }))) return;
     store.remove('submittals', id); ui.toast('Submittal deleted'); sheet.close(); onDraw?.();
   };
 
+  const body = h('form', { class: 'stack fd-sheet', onSubmit: (e) => e.preventDefault() },
+    stepGroup,
+    group(ui, {}, main),
+    reviewBox,
+    group(ui, { header: 'Attachments' }, photoStrip({ photos: s.photos, max: 8, label: 'Add attachment', toast: ui.toast })),
+    id && !ctx.readOnly ? dangerRow(ui, 'Delete submittal', remove) : null);
+
   const sheet = ui.openSheet({
-    title: id ? submittalLabel(s) : 'New submittal',
+    title: id ? submittalLabel(s) : `New ${submittalNo(s)}`,
+    subtitle: s.jobId ? jobLabel(store.get('jobs', s.jobId)) : null,
+    detent: 'large',
     body,
-    actions: [
-      id ? ui.button('Delete', { variant: 'ghost danger', onClick: remove }) : null,
-      h('span', { class: 'grow' }),
-      primaryAction,
-      ui.button('Save', { variant: 'primary', icon: 'check', onClick: () => {
-        if (!body.reportValidity()) return;
-        persist();
-        ui.toast('Saved', 'success');
-        sheet.close();
-        onDraw?.();
-      } }),
-    ].filter(Boolean),
+    actions: sheetFoot(ui, () => sheet, ctx.readOnly ? null : ui.button(id ? 'Save' : 'Create submittal', { variant: 'primary', icon: 'check', onClick: () => {
+      if (!body.reportValidity()) return;
+      const wasNew = !id;
+      const rec = persist();
+      ui.toast(wasNew ? `${submittalNo(rec)} created` : 'Saved', 'success');
+      sheet.close();
+      onDraw?.();
+    } })).filter(Boolean),
   });
 }
 

@@ -1,17 +1,12 @@
-/* Test & commissioning (modules/testing.js). Tokens only. Loaded by the module. */
-.tc-hint { margin: 0 0 var(--s2); font-size: var(--fs-sm); }
-.tc-rows { display: flex; flex-direction: column; gap: var(--s1); }
-.tc-rowhead, .tc-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 90px 70px 90px 60px 64px 40px; gap: var(--s2); align-items: center; }
-.tc-rowhead { font-size: var(--fs-xs); padding: 0 2px; }
-.tc-rowhead .num, .tc-row .num { text-align: right; }
-.tc-row .input { min-height: 40px; padding: 6px 8px; border: 1px solid var(--border-input); border-radius: var(--r-sm); background: var(--surface); color: inherit; font: inherit; width: 100%; }
-.tc-pass { display: flex; justify-content: center; }
-.tc-addrow { display: inline-flex; align-items: center; gap: 6px; padding: 10px var(--s2); border: 1px dashed var(--border-input); border-radius: var(--r-md); background: var(--surface-2); color: var(--text-muted); font: inherit; cursor: pointer; }
-.tc-addrow:hover { color: var(--text); }
-.tc-warn { margin-top: var(--s2); padding: var(--s2); border: 1px solid var(--warning); border-radius: var(--r-md); color: var(--text); font-size: var(--fs-sm); display: flex; align-items: center; gap: 6px; }
-@media (max-width: 720px) {
-  .tc-rowhead { display: none; }
-  .tc-row { grid-template-columns: 1fr 1fr 40px; }
-  .tc-row .input:first-child { grid-column: 1 / -1; }
-  .tc-pass { justify-content: flex-start; }
-}
+/* Test & commissioning (modules/testing.js). Tokens only. Loaded by the module.
+   Report: status card, type and date, readings as rows, result (kit: css/fielddocs.css). */
+.tc-detail .status-card { margin-bottom: var(--s5); }
+.tc-detail .fd-more { margin-bottom: var(--s5); }
+
+/* Reading sheet: value and unit side by side, pass/fail shown live under them. */
+.tc-value { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important; }
+.tc-value .input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tc-result { display: flex; align-items: center; min-height: 28px; }
+.tc-warn { margin: 0; padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--warning-soft); color: var(--text); font-size: var(--fs-footnote); display: flex; align-items: center; gap: 6px; }
+.tc-warn > svg { flex: none; color: var(--warning); }
+.tc-warn[hidden] { display: none; }

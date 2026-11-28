@@ -1,22 +1,13 @@
 /* Fire-alarm verification (modules/faverification.js). Tokens only. Loaded by the module. */
-.fa-summary { font-size: var(--fs-sm); }
-.fa-hint { font-size: var(--fs-sm); margin: 0 0 var(--s2); }
-.fa-devhead { align-items: center; gap: var(--s2); }
-.fa-devices { display: flex; flex-direction: column; gap: var(--s2); }
-.fa-device { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2); background: var(--surface-2, transparent); }
-.fa-device-top { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s2); }
-.fa-devnum { font-weight: 700; color: var(--text-muted); min-width: 2em; }
-.fa-devres { margin-left: auto; }
-.fa-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s1) var(--s2); margin-bottom: var(--s2); }
-.fa-checkwrap { display: flex; flex-direction: column; gap: 2px; }
-.fa-checklbl { font-size: var(--fs-sm); color: var(--text-muted); }
-.fa-check { width: 100%; }
-.fa-addrow { display: inline-flex; align-items: center; gap: var(--s1); border: 1px dashed var(--border); border-radius: var(--radius); padding: var(--s2); background: none; color: var(--text); cursor: pointer; }
-.fa-addrow:hover { background: var(--surface-2, transparent); }
+/* Verification: status card, building, devices as rows, battery and result (kit: css/fielddocs.css). */
+.fa-detail .status-card { margin-bottom: var(--s5); }
+.fa-detail .fd-more { margin-bottom: var(--s5); }
 
-@media (max-width: 720px) {
-  .fa-device-top { gap: var(--s1); }
-}
+/* Device sheet: zone and address side by side, each check with big Pass / Fail / N/A buttons. */
+.fa-zone { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.fa-checks-head { display: inline-flex; align-items: center; gap: var(--s2); }
+.fa-checks-head .badge { text-transform: none; letter-spacing: 0; }
+.fa-check > span { color: var(--text); font-size: var(--fs-subhead); font-weight: 500; }
 
 /* Printable CAN/ULC S537 verification certificate. */
 .fa-print { display: none; }
