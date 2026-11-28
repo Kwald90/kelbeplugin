@@ -11,6 +11,7 @@ import { activeAssemblies, explodeAssembly, materialUnitCents, labourUnitHours }
 import { activeLevels, levelById, baselineLevel } from '../lib/labour-levels.js';
 import { jobFocus } from '../lib/job-focus.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
+import { card, summary, details, note, matches, plural } from '../lib/money-ui.js';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'declined', 'superseded'];
 
@@ -62,71 +63,103 @@ export default {
 };
 
 // ---------- list ----------
+// The list's segments. A link with ?status=<one status> still opens on exactly that status.
+const SEGMENTS = [
+  { id: 'open', label: 'Open', has: (s) => s === 'draft' || s === 'sent' },
+  { id: 'accepted', label: 'Accepted', has: (s) => s === 'accepted' },
+  { id: 'closed', label: 'Closed', has: (s) => s === 'declined' || s === 'superseded' },
+  { id: 'all', label: 'All', has: () => true },
+];
+const GROUP_LABEL = { sent: 'Waiting on the customer', draft: 'Drafts', accepted: 'Accepted', declined: 'Declined', superseded: 'Replaced by a revision' };
+
+/**
+ * Estimates: search, a segmented control (Open · Accepted · Closed · All), the money that matters on
+ * top, then an inset grouped list (sent before drafts). Tap a quote to open it; New estimate is the
+ * one action at the bottom.
+ */
 function renderList(root, ctx) {
-  const { store, ui, nav } = ctx;
+  const { store, ui } = ctx;
   const { h } = ui;
-  let tab = ctx.query.status || 'all';
+  const qs = ctx.query.status;
+  let only = STATUSES.includes(qs) ? qs : null;
+  let seg = SEGMENTS.some((s) => s.id === qs) ? qs : only ? (SEGMENTS.find((s) => s.id !== 'all' && s.has(only))?.id || 'all') : 'open';
   let q = '';
   const money = moneyFormatter(store.settings());
-  const body = h('div', { class: 'stack' });
+  const top = h('div');
+  const body = h('div', { class: 'mx-list' });
+  const canCreate = !ctx.readOnly;
+
+  const row = (e) => {
+    const client = clientName(store, e.clientId);
+    const valid = validNote(ui, e);
+    return ui.listRow({
+      leading: h('span', { class: ['ios-dot', `mx-st-${e.status}`], 'aria-hidden': 'true' }),
+      title: e.title || client || e.number,
+      subtitle: [e.number, e.title ? client : null, valid?.text].filter(Boolean).join(' · '),
+      value: money(docTotals(e).totalCents, { whole: true }),
+      badge: h('span', { class: 'mx-badges' },
+        valid?.badge || null,
+        seg === 'open' && !only ? null : h('span', { class: 'mx-wide-only' }, ui.statusBadge(e.status)),
+        ctx.readOnly ? null : qboBadge(ctx, 'estimates', e.id, { record: e })),
+      href: '#/estimates/' + e.id, dataset: { estimate: e.id },
+    });
+  };
 
   const draw = () => {
-    ui.clear(body);
     const all = store.list('estimates');
     const counts = Object.fromEntries(STATUSES.map((s) => [s, all.filter((e) => e.status === s).length]));
     const openValue = all.filter((e) => e.status === 'sent').reduce((s, e) => s + docTotals(e).totalCents, 0);
     const wonValue = all.filter((e) => e.status === 'accepted').reduce((s, e) => s + docTotals(e).totalCents, 0);
     const decided = counts.accepted + counts.declined;
-    h(body, null,
-      h('div', { class: 'grid money-stats' },
-        ui.stat({ label: 'Awaiting answer', value: money(openValue, { whole: true }), hint: `${counts.sent} sent` }),
-        ui.stat({ label: 'Accepted', value: money(wonValue, { whole: true }), hint: `${counts.accepted} estimates`, tone: 'success' }),
-        ui.stat({ label: 'Win rate', value: decided ? `${Math.round((counts.accepted / decided) * 100)}%` : '—', hint: `${decided} decided` })),
-      h('div', { class: 'row' },
-        ui.tabs([{ id: 'all', label: `All ${all.length}` }, ...STATUSES.map((s) => ({ id: s, label: `${cap(s)} ${counts[s]}` }))], tab, (t) => { tab = t; draw(); }),
-        h('span', { class: 'grow' }),
-        ui.searchBox('Search estimates', (v) => { q = v; drawTable(); }, q)),
-      tableHost);
-    drawTable();
-    function drawTable() {
-      const n = q.trim().toLowerCase();
-      const r = all.filter((e) => (tab === 'all' || e.status === tab) &&
-        (!n || [e.number, e.title, clientName(store, e.clientId)].some((s) => (s || '').toLowerCase().includes(n))));
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'number', label: 'Number', render: (e) => h('span', { class: 'mono' }, e.number), sort: (e) => e.number },
-          { key: 'client', label: 'Client', render: (e) => clientName(store, e.clientId), sort: (e) => clientName(store, e.clientId) },
-          { key: 'title', label: 'Title', render: (e) => e.title || '—', sort: (e) => e.title || '' },
-          { key: 'total', label: 'Total', align: 'right', render: (e) => money(docTotals(e).totalCents), sort: (e) => docTotals(e).totalCents },
-          { key: 'status', label: 'Status', render: (e) => h('span', { class: 'row-inline' }, ui.statusBadge(e.status), ctx.readOnly ? null : qboBadge(ctx, 'estimates', e.id, { record: e })), sort: (e) => e.status },
-          { key: 'validUntil', label: 'Valid until', render: (e) => validCell(ui, e), sort: (e) => e.validUntil || '' },
-        ],
-        rows: r,
-        onRowClick: (e) => nav('#/estimates/' + e.id),
-        empty: ui.empty({ icon: 'file-text', title: all.length ? 'No estimates match' : 'No estimates yet',
-          text: all.length ? 'Try another tab or search.' : 'Build a quote from the price book, or run a takeoff from a drawing.',
-          action: all.length || ctx.readOnly ? null : ui.button('New estimate', { variant: 'primary', icon: 'plus', href: '#/estimates/new' }) }),
-      }));
+    ui.clear(top).append(summary(ui, [
+      { label: 'Awaiting', value: money(openValue, { whole: true }), hint: `${counts.sent} sent`, onClick: () => { seg = 'open'; only = 'sent'; segEl.set('open'); draw(); } },
+      { label: 'Accepted', value: money(wonValue, { whole: true }), hint: plural(counts.accepted, 'estimate'), tone: wonValue ? 'success' : null },
+      { label: 'Win rate', value: decided ? `${Math.round((counts.accepted / decided) * 100)}%` : '—', hint: `${decided} decided` },
+    ], { label: 'Estimates summary' }));
+
+    const needle = q.trim().toLowerCase();
+    const has = SEGMENTS.find((s) => s.id === seg)?.has || (() => true);
+    const rows = all.filter((e) => (only ? e.status === only : has(e.status)) && matches(needle, e.number, e.title, clientName(store, e.clientId)))
+      .sort((a, b) => String(b.number || '').localeCompare(String(a.number || ''), undefined, { numeric: true }));
+    ui.clear(body);
+    if (only) {
+      body.append(h('div', { class: 'focus-note', role: 'status' }, ui.icon('filter', 16),
+        h('span', { class: 'grow' }, 'Showing ', h('strong', null, cap(only)), ' estimates'),
+        h('button', { type: 'button', class: 'btn sm ghost', onClick: () => { only = null; draw(); } }, 'Show all')));
+    }
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'file-text', title: needle ? 'No estimates match' : all.length ? 'Nothing here' : 'No estimates yet',
+        text: needle ? 'Try a number, a customer or a word from the title.' : all.length ? 'Try another view above.' : 'Build a quote from the price book, or run a takeoff from a drawing.',
+        action: all.length || !canCreate ? null : ui.button('New estimate', { variant: 'primary', icon: 'plus', href: '#/estimates/new' }) }));
+      return;
+    }
+    if (needle || only) { body.append(ui.listGroup({ header: plural(rows.length, 'estimate') }, rows.map(row))); return; }
+    for (const s of ['sent', 'draft', 'accepted', 'declined', 'superseded']) {
+      const list = rows.filter((e) => e.status === s);
+      if (list.length) body.append(ui.listGroup({ header: `${GROUP_LABEL[s]} · ${list.length}` }, list.map(row)));
     }
   };
-  const tableHost = h('div');
+  const all0 = store.list('estimates');
+  const segEl = ui.segmented(SEGMENTS.map((s) => ({ id: s.id, label: s.label, count: all0.filter((e) => s.has(e.status)).length })), seg,
+    (id) => { seg = id; only = null; draw(); }, { label: 'Which estimates', className: 'mx-seg' });
 
   root.append(ui.page({
-    title: 'Estimates', subtitle: 'Quotes built from the price book and drawing takeoffs',
-    actions: ctx.readOnly ? [] : [ui.button('New estimate', { variant: 'primary', icon: 'plus', href: '#/estimates/new' })],
-  }, body));
+    title: 'Estimates', className: 'is-reading mx-page estimates-page',
+    search: ui.searchField({ placeholder: 'Number, customer or title', label: 'Search estimates', onInput: (v) => { q = v; draw(); } }),
+  }, top, segEl, body,
+  canCreate ? ui.actionBar({ label: 'New estimate', icon: 'plus', href: '#/estimates/new' }) : null));
   draw();
   return store.on('estimates', draw);
 }
 
-function validCell(ui, e) {
-  if (!e.validUntil) return '—';
+/** "Valid until" as a short note, with a badge when a sent quote is about to lapse or has. */
+function validNote(ui, e) {
+  if (!e.validUntil) return null;
   const d = ui.daysUntil(e.validUntil);
-  const txt = ui.fmtDate(e.validUntil);
-  if (e.status === 'sent' && d < 0) return ui.h('span', null, txt, ' ', ui.badge('expired', 'danger'));
-  if (e.status === 'sent' && d <= 7) return ui.h('span', null, txt, ' ', ui.badge(`${d}d left`, 'warning'));
-  return txt;
+  const text = `valid until ${ui.fmtDate(e.validUntil, { month: 'short', day: 'numeric' })}`;
+  if (e.status === 'sent' && d < 0) return { text, badge: ui.badge('expired', 'danger') };
+  if (e.status === 'sent' && d <= 7) return { text, badge: ui.badge(`${d}d left`, 'warning') };
+  return e.status === 'sent' || e.status === 'draft' ? { text } : null;
 }
 
 // ---------- new (and takeoff) ----------
@@ -286,9 +319,8 @@ function renderDetail(root, ctx, id) {
     fieldEl({ label: 'Work to be quoted', name: 'title', value: doc.title, span: true, placeholder: 'For example: panel replacement at the shop' }, (v) => { doc.title = v; }),
     fieldEl({ label: 'Linked job (optional)', name: 'jobId', type: 'select', rank: 'jobs', value: doc.jobId || '', span: true, options: ui.recordOptions(jobs, (j) => `${j.number} - ${j.title}`) }, (v) => { doc.jobId = v || null; drawStatus(); }));
 
-  const pricing = h('details', { class: 'card estimate-pricing' },
-    h('summary', null, 'Pricing & tax settings'),
-    h('p', { class: 'muted estimate-hint' }, 'Review labour rates, material markup and tax treatment for this work.'),
+  const pricing = details(ui, 'Pricing & tax settings', { className: 'estimate-pricing' },
+    h('p', { class: 'estimate-hint' }, 'Labour rate, material markup and how tax applies to this work.'),
     h('div', { class: 'form-grid' },
       fieldEl({ label: 'Labour rate ($/h)', name: 'labourRateCents', type: 'money', value: doc.labourRateCents }, (v) => { doc.labourRateCents = v; }),
       fieldEl({ label: 'Materials markup %', name: 'markupPct', type: 'number', step: '0.1', min: '0', value: doc.markupPct ?? 0, hint: 'Extra uplift on material lines' }, (v) => { doc.markupPct = v || 0; }),
@@ -306,22 +338,16 @@ function renderDetail(root, ctx, id) {
     const boxes = {};
     const spec = (r) => `${r.amps} A${r.poles >= 2 ? ' 2-pole' : ''}${r.breakerType !== 'standard' ? ' ' + r.breakerType.toUpperCase() : ''}`;
     const tierLabel = { required: 'Code expects these on most dwellings', recommended: 'Standard good practice', optional: 'Add if the house has it' };
-    const body = h('div', { class: 'stack resi-checklist' },
-      h('p', { class: 'muted' }, 'Tick the circuits this house needs — each adds a line you can price. A reminder from the Canadian Electrical Code and common practice; verify against the code in force where you work.'),
+    const body = h('div', { class: 'resi-checklist' },
+      h('p', { class: 'ios-group-footer mx-hint-top' }, 'Switch on the circuits this house needs — each adds a line you can price. A reminder from the Canadian Electrical Code and common practice; verify against the code in force where you work.'),
       ...['required', 'recommended', 'optional'].map((t) => {
         const group = rows.filter((r) => r.tier === t);
         if (!group.length) return null;
-        return h('div', { class: 'stack resi-tier' },
-          h('div', { class: 'resi-tier-label muted' }, tierLabel[t]),
-          ...group.map((r) => {
-            const cb = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: r.defaultOn, 'aria-label': r.label });
-            boxes[r.id] = cb;
-            return h('label', { class: 'resi-row' },
-              h('span', { class: 'grow' }, h('strong', null, r.label),
-                h('span', { class: 'resi-spec muted' }, ` · ${spec(r)}${r.count > 1 ? ` × ${r.count}` : ''}`),
-                r.note ? h('div', { class: 'resi-note muted' }, r.note) : null),
-              cb);
-          }));
+        return ui.listGroup({ header: tierLabel[t], className: 'resi-tier' }, group.map((r) => {
+          const cb = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: r.defaultOn, 'aria-label': r.label });
+          boxes[r.id] = cb;
+          return ui.listRow({ title: r.label, subtitle: [`${spec(r)}${r.count > 1 ? ` × ${r.count}` : ''}`, r.note].filter(Boolean).join(' · '), accessory: cb, multiline: true });
+        }));
       }).filter(Boolean));
     const s = ui.openSheet({
       title: 'Residential circuits', body,
@@ -358,14 +384,11 @@ function renderDetail(root, ctx, id) {
     crewSel.addEventListener('change', (e) => { crewLevelId = e.target.value; });
     const crewField = h('label', { class: 'field asm-crew' }, h('span', null, 'Crew doing this work'), crewSel,
       h('span', { class: 'hint' }, 'A slower crew takes more hours and bills at its own rate — a 1st-year apprentice is slower than a journeyman. “Standard” leaves the quote exactly as before.'));
-    const list = all.length ? h('div', { class: 'asm-pick' }, all.map((a) => {
-      const inp = h('input', { class: 'input', type: 'number', inputmode: 'numeric', min: '0', step: '1', value: '', placeholder: '0', 'aria-label': `Count of ${a.name}` });
+    const list = all.length ? ui.listGroup({ header: 'How many of each', className: 'asm-pick' }, all.map((a) => {
+      const inp = h('input', { class: 'mx-inline num', type: 'number', inputmode: 'numeric', min: '0', step: '1', value: '', placeholder: '0', 'aria-label': `Count of ${a.name}` });
       inp.addEventListener('input', () => { counts[a.id] = Number(inp.value) || 0; });
-      return h('div', { class: 'asm-pick-row' },
-        h('div', null, h('strong', null, a.name || 'Untitled'),
-          h('div', { class: 'meta' }, `${money(materialUnitCents(a))} material${labourUnitHours(a) ? ` · ${labourUnitHours(a)} h labour` : ''}${a.category ? ` · ${a.category}` : ''}`)),
-        inp);
-    })) : h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'No assemblies yet. Build reusable kits of material and labour, then count them here.'), ui.button('Create assemblies', { variant: 'primary', icon: 'plus', href: '#/assemblies' }));
+      return ui.listRow({ title: a.name || 'Untitled', subtitle: `${money(materialUnitCents(a))} material${labourUnitHours(a) ? ` · ${labourUnitHours(a)} h labour` : ''}${a.category ? ` · ${a.category}` : ''}`, accessory: inp });
+    })) : ui.empty({ icon: 'layers', title: 'No assemblies yet', text: 'Build reusable kits of material and labour, then count them here.', compact: true, action: ui.button('Create assemblies', { variant: 'primary', icon: 'plus', href: '#/assemblies' }) });
     const body = all.length ? h('div', { class: 'stack' }, crewField, list) : list;
     const s = ui.openSheet({
       title: 'Add assemblies', body,
@@ -398,9 +421,12 @@ function renderDetail(root, ctx, id) {
     return (latest?.jobId && store.get('jobs', latest.jobId)) || (doc.jobId && store.get('jobs', doc.jobId)) || store.list('jobs').find((j) => j.estimateId === id);
   };
   const jobHref = (job) => '#/jobs/' + job.id + (on('schedule') ? '?tab=schedule' : '');
-  const statusHost = h('section', { class: 'card estimate-next', 'aria-label': 'Quote next step' });
+  // The next step on top (a status card), the customer's answer as rows, and the one big action at the bottom.
+  const statusHost = h('div', { class: 'estimate-next' });
+  const answerHost = h('div');
+  let bar = h('span', { class: 'mx-bar-slot', hidden: true });
+  const row = (title, icon, tone, onClick, o = {}) => ui.listRow({ title, icon, tone, onClick, ...o });
   const drawStatus = () => {
-    ui.clear(statusHost);
     const cur = store.get('estimates', id) || doc;
     const st = cur.status;
     const signed = Boolean(cur.signatureId);
@@ -418,25 +444,49 @@ function renderDetail(root, ctx, id) {
               : st === 'declined'
                 ? ['Review the feedback', 'Return to draft to revise the scope and price before sending again.']
                 : ['Review before sending', 'Preview the customer quote, then print it or email it when an email integration is connected.'];
-    h(statusHost, null,
-      h('div', { class: 'estimate-next-copy' }, h('h2', null, guidance[0]), h('p', { class: 'muted estimate-hint' }, guidance[1])),
-      h('div', { class: 'row' }, h('strong', null, 'Status'), h('span', { class: 'grow' }), qboBadge(ctx, 'estimates', id, { detail: true, record: cur }), ui.statusBadge(st)),
-      signed ? h('div', { class: 'money-signed', dataset: { signedBy: cur.signedName || '' } }, ui.icon('pen', 16), ` Signed by ${cur.signedName || 'the customer'} ${ui.fmtDateTime(cur.signedAt)}`) : null,
-      cur.revisionOf ? h('div', { class: 'muted' }, 'Revises ', h('a', { href: '#/estimates/' + cur.revisionOf }, store.get('estimates', cur.revisionOf)?.number || 'an earlier estimate')) : null,
-      st === 'superseded' ? h('p', { class: 'muted' }, 'A later revision replaced this estimate.') : null,
-      !readOnly && st === 'draft' ? lookupAction(ctx, { entity: 'estimates', clientId: cur.clientId }) : null,
-      !readOnly && st !== 'superseded' ? h('div', { class: 'row money-actions' },
-        st !== 'accepted' ? ui.button('Sign on this device', { size: 'sm', variant: 'primary', icon: 'pen', onClick: signHere }) : null,
-        st !== 'sent' && st !== 'accepted' ? ui.button('Mark sent', { size: 'sm', icon: 'send', onClick: markSent }) : null,
-        st !== 'accepted' ? ui.button('Record approval', { size: 'sm', icon: 'check', onClick: () => accept() }) : null,
-        st !== 'accepted' ? ui.button('Customer accepted by email', { size: 'sm', variant: 'ghost', onClick: byEmail }) : null,
-        st !== 'declined' ? ui.button('Declined', { size: 'sm', variant: 'ghost danger', icon: 'x', onClick: () => setStatus('declined') }) : null,
-        st !== 'draft' ? ui.button('Back to draft', { size: 'sm', variant: 'ghost', onClick: () => setStatus('draft') }) : null) : null,
-      !readOnly && (signed || st === 'accepted') && st !== 'superseded' ? h('div', { class: 'row' }, ui.button('Revise', { size: 'sm', icon: 'copy', onClick: revise })) : null,
-      st === 'accepted' ? h('div', { class: 'row' },
-        linked ? ui.button('Open job', { size: 'sm', variant: 'primary', icon: 'briefcase', href: jobHref(linked) }) : !readOnly ? ui.button('Create job', { size: 'sm', variant: 'primary', icon: 'briefcase', onClick: createJob }) : null,
-        !ctx.readOnly && ctx.auth.can('invoices') && on('invoices') ? ui.button('Create invoice', { size: 'sm', icon: 'receipt', onClick: () => { save.flush(); nav('#/invoices/new?estimateId=' + id); } }) : null,
-        !ctx.readOnly && ctx.auth.can('invoices') && on('invoices') ? ui.button('New deposit invoice', { size: 'sm', icon: 'dollar', onClick: () => { save.flush(); nav(`#/invoices/new?kind=deposit&estimateId=${id}`); } }) : null) : null);
+    const tone = ctx.readOnly || st === 'superseded' ? 'neutral' : st === 'accepted' ? 'success' : st === 'sent' ? 'info' : st === 'declined' ? 'warning' : 'accent';
+    const icon = { draft: 'file-text', sent: 'send', accepted: 'check', declined: 'x', superseded: 'copy' }[st] || 'file-text';
+    ui.clear(statusHost).append(ui.statusCard({
+      tone, icon, label: 'Quote next step',
+      eyebrow: `${cap(st)} · ${money(docTotals(cur).totalCents)}`,
+      title: guidance[0], meta: guidance[1],
+      children: h('div', { class: 'stack' },
+        h('div', { class: 'mx-status-chips' }, qboBadge(ctx, 'estimates', id, { detail: true, record: cur })),
+        signed ? h('div', { class: 'money-signed', dataset: { signedBy: cur.signedName || '' } }, ui.icon('pen', 16), ` Signed by ${cur.signedName || 'the customer'} ${ui.fmtDateTime(cur.signedAt)}`) : null,
+        cur.revisionOf ? h('div', { class: 'status-meta' }, 'Revises ', h('a', { href: '#/estimates/' + cur.revisionOf }, store.get('estimates', cur.revisionOf)?.number || 'an earlier estimate')) : null,
+        !readOnly && st === 'draft' ? lookupAction(ctx, { entity: 'estimates', clientId: cur.clientId }) : null),
+    }));
+
+    // The one big action: send a draft, sign a sent quote, turn an approval into a job.
+    const invoicing = !ctx.readOnly && ctx.auth.can('invoices') && on('invoices');
+    let primary = null;
+    if (!readOnly && st === 'draft') primary = { label: 'Mark sent', icon: 'send', onClick: markSent, dataset: { primary: 'send' } };
+    else if (!readOnly && st === 'sent') primary = { label: 'Sign on this device', icon: 'pen', onClick: signHere, dataset: { primary: 'sign' } };
+    else if (!readOnly && st === 'declined') primary = { label: 'Back to draft', icon: 'edit', onClick: () => setStatus('draft'), dataset: { primary: 'draft' } };
+    else if (st === 'accepted' && linked) primary = { label: 'Open job', icon: 'briefcase', href: jobHref(linked), dataset: { primary: 'job' } };
+    else if (!readOnly && st === 'accepted') primary = { label: 'Create job', icon: 'briefcase', onClick: createJob, dataset: { primary: 'job' } };
+    const next = primary ? ui.actionBar(primary) : h('span', { class: 'mx-bar-slot', hidden: true });
+    bar.replaceWith(next);
+    bar = next;
+
+    // Everything else the customer's answer can be, as rows (never a wall of buttons).
+    const isPrimary = (label) => primary?.label === label;
+    const answers = !readOnly && st !== 'superseded' ? [
+      st !== 'accepted' && !isPrimary('Sign on this device') ? row('Sign on this device', 'pen', 'amber', signHere, { subtitle: 'The customer signs on this screen' }) : null,
+      st !== 'sent' && st !== 'accepted' && !isPrimary('Mark sent') ? row('Mark sent', 'send', 'blue', markSent) : null,
+      st !== 'accepted' ? row('Record approval', 'check', 'green', () => accept(), { subtitle: 'Approved by phone, email or in person' }) : null,
+      st !== 'accepted' ? row('Customer accepted by email', 'mail', 'teal', byEmail, { subtitle: 'Keep their reply as the evidence' }) : null,
+      st !== 'declined' ? row('Declined', 'x', 'red', () => setStatus('declined'), { subtitle: 'The customer said no' }) : null,
+      st !== 'draft' && !isPrimary('Back to draft') ? row('Back to draft', 'edit', 'gray', () => setStatus('draft')) : null,
+    ].filter(Boolean) : [];
+    const after = [
+      !readOnly && (signed || st === 'accepted') && st !== 'superseded' ? row('Revise', 'copy', 'blue', revise, { subtitle: 'A new version; accepting it replaces this one' }) : null,
+      st === 'accepted' && invoicing ? row('Create invoice', 'receipt', 'green', () => { save.flush(); nav('#/invoices/new?estimateId=' + id); }) : null,
+      st === 'accepted' && invoicing ? row('New deposit invoice', 'dollar', 'amber', () => { save.flush(); nav(`#/invoices/new?kind=deposit&estimateId=${id}`); }) : null,
+    ].filter(Boolean);
+    ui.clear(answerHost).append(
+      answers.length ? ui.listGroup({ header: st === 'draft' ? 'Or record the answer' : 'Customer’s answer', className: 'estimate-answers' }, answers) : '',
+      after.length ? ui.listGroup({ header: 'Next', className: 'estimate-after' }, after) : '');
   };
   const setStatus = (st, extra = {}) => { save.write({ status: st, ...extra }, { summary: `${doc.number} → ${st}` }); drawStatus(); ui.toast(`${doc.number} marked ${st}`, 'success'); };
   // Sending runs the exemption check (Manitoba estimates warn, 2.9).
@@ -526,7 +576,6 @@ function renderDetail(root, ctx, id) {
       ],
     });
   };
-  drawStatus();
 
   const duplicate = () => {
     if (readOnly) return;
@@ -545,37 +594,36 @@ function renderDetail(root, ctx, id) {
     nav('#/estimates');
   };
 
-  const links = h('div', { class: 'row muted money-links' },
-    doc.planSetId ? ui.button('Source plan set', { size: 'sm', variant: 'ghost', icon: 'layers', href: '#/drawings?set=' + encodeURIComponent(doc.planSetId) })
-      : doc.drawingId ? ui.button('Source drawing', { size: 'sm', variant: 'ghost', icon: 'pen', href: '#/drawings/' + doc.drawingId }) : null,
-    doc.leadId && on('leads') ? ui.button('Lead', { size: 'sm', variant: 'ghost', icon: 'funnel', href: '#/leads' }) : null);
-
+  const client = clientName(store, doc.clientId);
   root.append(ui.page({
-    title: `${doc.number}`,
-    subtitle: h('span', null, ui.h('a', { href: '#/estimates' }, 'Estimates'), ' / ', doc.title || 'Untitled estimate'),
-    actions: [
-      ui.button('Preview quote', { icon: 'file-text', onClick: preview }),
-      !readOnly ? ui.button('Duplicate', { icon: 'copy', onClick: duplicate }) : null,
-      !readOnly ? ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete estimate', onClick: remove }) : null,
-    ].filter(Boolean),
+    title: doc.title || doc.number,
+    subtitle: [doc.number, client].filter(Boolean).join(' · '),
+    back: { href: '#/estimates', label: 'Estimates' },
+    className: 'mx-page mx-doc estimate-page',
   },
-  h('div', { class: 'estimate-experience stack' },
+  h('div', { class: 'estimate-experience' },
     statusHost,
+    answerHost,
     h('div', { class: 'doc-layout' },
       h('div', { class: 'stack' },
-        h('section', { class: 'card' }, h('h3', null, 'Customer & work'), header),
-        h('section', { class: 'card' },
-          h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Scope & line items'),
-            !readOnly && on('assemblies') ? ui.button('Assemblies', { size: 'sm', variant: 'ghost', icon: 'layers', onClick: assemblyPicker }) : null,
-            !readOnly ? ui.button('Residential circuits', { size: 'sm', variant: 'ghost', icon: 'home', onClick: residentialChecklist }) : null),
-          editor),
-        h('section', { class: 'card' }, h('h3', null, 'Customer notes'), h('div', { class: 'form-grid' }, notes)),
-        pricing,
-        links),
+        card(ui, { header: 'Customer & work' }, header),
+        card(ui, { header: 'Scope & line items', className: 'estimate-scope' }, editor),
+        !readOnly ? ui.listGroup({ className: 'estimate-add' },
+          on('assemblies') ? row('Add assemblies', 'layers', 'teal', assemblyPicker, { subtitle: 'Count reusable kits of material and labour' }) : null,
+          row('Residential circuits', 'home', 'orange', residentialChecklist, { subtitle: 'A checklist of the circuits a house needs' })) : null,
+        card(ui, { header: 'Customer notes' }, h('div', { class: 'form-grid' }, notes)),
+        pricing),
       h('aside', { class: 'doc-side stack', 'aria-label': 'Quote totals' },
-        h('div', { class: 'card' }, h('h3', null, 'Quote total'), totals,
-          h('div', { class: 'form-grid estimate-tax-reason' }, noTax)))))));
-
+        card(ui, { header: 'Quote total' }, totals, h('div', { class: 'form-grid estimate-tax-reason' }, noTax)),
+        ui.listGroup({ header: 'This quote', className: 'estimate-more' },
+          row('Preview quote', 'file-text', 'blue', preview, { subtitle: 'What the customer sees; print or email it' }),
+          !readOnly ? row('Duplicate', 'copy', 'gray', duplicate) : null,
+          doc.planSetId ? row('Source plan set', 'layers', 'orange', null, { href: '#/drawings?set=' + encodeURIComponent(doc.planSetId) })
+            : doc.drawingId ? row('Source drawing', 'pen', 'orange', null, { href: '#/drawings/' + doc.drawingId }) : null,
+          doc.leadId && on('leads') ? row('Lead', 'funnel', 'purple', null, { href: '#/leads' }) : null),
+        !readOnly ? ui.listGroup({ className: 'mx-danger' }, ui.listRow({ title: 'Delete estimate', danger: true, onClick: remove })) : null))),
+  bar));
+  drawStatus();
 
   return () => save.stop();
 }

@@ -20,11 +20,18 @@ function handler(name) {
 
 describe('a view-only (plan-locked) user cannot write through the estimate detail screen', () => {
   test('drawStatus gates the workflow and revise actions on !readOnly, not just !signed', () => {
-    const money = src.match(/\n\s*(\S[^\n]*)\? h\('div', \{ class: 'row money-actions' \}/);
-    assert.ok(money, 'the workflow action row is present');
-    assert.match(money[1], /!readOnly &&/, 'the Sign / Mark sent / Accept row is hidden under the plan lock');
-    assert.doesNotMatch(money[1], /^!signed &&/, 'the row no longer renders to a plan-locked user just because it is unsigned');
-    const revise = src.match(/\n\s*(\S[^\n]*)\? h\('div', \{ class: 'row' \}, ui\.button\('Revise'/);
+    // The customer's answer (Sign / Mark sent / Record approval / by email / Declined / Back to draft) is a list of rows.
+    const answers = src.match(/\n\s*const answers = ([^\n]*)\? \[/);
+    assert.ok(answers, 'the customer-answer rows are present');
+    assert.match(answers[1], /!readOnly &&/, 'the Sign / Mark sent / Accept rows are hidden under the plan lock');
+    assert.doesNotMatch(answers[1], /^!signed &&/, 'the rows no longer render to a plan-locked user just because it is unsigned');
+    // The one big action at the bottom: every one that writes is gated on !readOnly.
+    for (const label of ['Mark sent', 'Sign on this device', 'Back to draft', 'Create job']) {
+      const line = src.match(new RegExp(`\\n\\s*(?:else )?if \\(([^\\n]*)\\) primary = \\{ label: '${label}'`));
+      assert.ok(line, `the ${label} action is present`);
+      assert.match(line[1], /!readOnly &&/, `${label} is hidden under the plan lock`);
+    }
+    const revise = src.match(/\n\s*(\S[^\n]*)\? row\('Revise'/);
     assert.ok(revise, 'the Revise row is present');
     assert.match(revise[1], /!readOnly &&/, 'Revise is hidden under the plan lock');
   });
