@@ -13,9 +13,10 @@
 .fd-card { background: var(--surface); border-radius: var(--r-group); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .fd-card > .form-grid { gap: var(--s3); }
 .fd-card .field > span { font-size: var(--fs-footnote); }
-.fd-card .input, .fd-card .field input:not([type=checkbox]):not([type=radio]), .fd-card .field select, .fd-card .field textarea { min-height: var(--tap); background: var(--bg); border-color: transparent; }
+:is(.fd-card, .fd-more-body) :is(.input, .field input:not([type=checkbox]):not([type=radio]), .field select, .field textarea) { min-height: var(--tap); background: var(--bg); border-color: transparent; }
 .sheet .fd-card { background: var(--bg); }
-.sheet .fd-card .input, .sheet .fd-card .field input:not([type=checkbox]):not([type=radio]), .sheet .fd-card .field select, .sheet .fd-card .field textarea { background: var(--surface); }
+.sheet :is(.fd-card, .fd-more-body) :is(.input, .field input:not([type=checkbox]):not([type=radio]), .field select, .field textarea) { background: var(--surface); }
+:is(.fd-card, .fd-more-body) :is(.input, .field input, .field select, .field textarea):focus { border-color: var(--accent); }
 .fd-card .field.check { min-height: var(--tap); }
 .fd-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
 
@@ -27,7 +28,7 @@
 
 /* A quiet disclosure for the less-used fields. */
 .fd-more { border-radius: var(--r-group); background: var(--surface); }
-.sheet .fd-more, .fd-card .fd-more { background: var(--fill); }
+.sheet .fd-more, .fd-card .fd-more { background: var(--bg); }
 .fd-more > summary { cursor: pointer; list-style: none; display: flex; align-items: center; min-height: var(--row); padding: 0 var(--s4); font-weight: 600; font-size: var(--fs-body); color: var(--accent); }
 .fd-more > summary::-webkit-details-marker { display: none; }
 .fd-more > summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(45deg); transition: transform var(--t-base); }
