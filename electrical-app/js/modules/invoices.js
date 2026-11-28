@@ -20,6 +20,7 @@ import * as R from '../lib/receivables.js';
 import { promptPaymentDates, promptPaymentApplies, fmtDue, PP_DISCLAIMER, PP_CHECK_APPLIES } from '../lib/prompt-payment.js';
 import { lineTaxOffProblem } from '../lib/exemption.js';
 import { jobFocus } from '../lib/job-focus.js';
+import { card, summary, note, factSheet, matches, plural } from '../lib/money-ui.js';
 
 const METHODS = ['e-transfer', 'cheque', 'card', 'cash', 'transfer'];
 const DELIVERY = [{ value: 'fishtape-email', label: 'Emailed from Fishtape' }, { value: 'email', label: 'Emailed (other)' }, { value: 'gc-portal', label: "Uploaded to the GC's portal" },
@@ -72,28 +73,36 @@ const sources = (store) => ({
   timeEntries: store.list('timeEntries'), stockMoves: store.list('stockMoves'), materialRequests: store.list('materialRequests'),
   items: store.list('items'), employees: store.list('employees'), settings: store.settings(),
 });
-const subNav = (ui) => [
-  ui.button('Receive payment', { icon: 'dollar', href: '#/invoices/receive' }),
-  ui.button('Ready to bill', { icon: 'list', href: '#/invoices/ready' }),
-  ui.button('Statements', { icon: 'file-text', href: '#/invoices/statements' }),
-  ui.button('Collections', { icon: 'settings', href: '#/invoices/collections' }),
+// ---------- list ----------
+const INV_SEGMENTS = [
+  { id: 'open', label: 'Open' },
+  { id: 'draft', label: 'Drafts' },
+  { id: 'paid', label: 'Paid' },
+  { id: 'all', label: 'All' },
 ];
 
-// ---------- list ----------
+/**
+ * Invoices: what is owed on top (summary tiles and ageing), the getting-paid tools as quick actions,
+ * then search, Open · Drafts · Paid · All and an inset grouped list (overdue first). New invoice is
+ * the one action at the bottom; swipe an open invoice to receive a payment for its customer.
+ */
 function renderList(root, ctx) {
   const { store, ui, nav } = ctx;
   const { h } = ui;
-  let tab = 'all', q = '';
-  const host = h('div', { class: 'stack' });
+  let seg = INV_SEGMENTS.some((s) => s.id === ctx.query.status) ? ctx.query.status : 'open';
+  let q = '';
+  const top = h('div');
+  const body = h('div', { class: 'mx-list' });
+  const money = moneyFormatter(store.settings());
+  const m = (c) => money(c, { whole: true });
 
-  const draw = () => {
-    ui.clear(host);
+  const model = () => {
     const payments = store.list('payments');
     const all = store.list('invoices').map((inv) => {
       const { status, balanceCents: balance } = invoiceShown(store, inv);
-      return { inv, status, total: docTotals(inv).totalCents, balance };
+      return { inv, status, total: docTotals(inv).totalCents, balance, credit: invoiceKind(inv) === 'credit' };
     });
-    const open = all.filter((r) => !['void', 'draft', 'paid', 'applied'].includes(r.status) && r.balance > 0 && invoiceKind(r.inv) !== 'credit');
+    const open = all.filter((r) => !['void', 'draft', 'paid', 'applied'].includes(r.status) && r.balance > 0 && !r.credit);
     // Ageing runs on what is collectible: disputed amounts and holdback the customer kept are on their own lines (4.4, 7.3).
     const buckets = { current: 0, d30: 0, d60: 0, d90: 0, d90p: 0 };
     let disputed = 0, kept = 0;
@@ -109,84 +118,94 @@ function renderList(root, ctx) {
       else buckets.d90p += c;
     }
     const aged = Object.values(buckets).reduce((s, v) => s + v, 0);
-    const outstanding = open.reduce((s, r) => s + r.balance, 0);
-    const overdue = aged - buckets.current;
-    const money = moneyFormatter(store.settings());
-    const m = (c) => money(c, { whole: true });
-    h(host, null,
-      h('div', { class: 'row money-subnav' }, subNav(ui)),
-      h('div', { class: 'grid money-stats' },
-        ui.stat({ label: 'Outstanding', value: m(outstanding), hint: `${open.length} open invoices`, tone: 'accent' }),
-        ui.stat({ label: 'Overdue', value: m(overdue), hint: `${open.filter((r) => r.status === 'overdue').length} past due`, tone: overdue ? 'danger' : null }),
-        ui.stat({ label: 'Collected (30 days)', value: m(payments.filter((p) => ui.daysUntil(p.date) >= -30 && p.method !== 'credit-note' && !p.appliedFromId).reduce((s, p) => s + p.amountCents, 0)), tone: 'success' })),
-      h('div', { class: 'card ageing' },
-        h('h3', null, 'Ageing'),
-        h('div', { class: 'ageing-row' }, [
-          ['Current', buckets.current], ['1–30 days', buckets.d30], ['31–60', buckets.d60], ['61–90', buckets.d90], ['90+', buckets.d90p],
-        ].map(([label, v], i) => h('div', { class: ['ageing-cell', i && v ? 'late' : null] },
-          h('span', { class: 'label' }, label), h('span', { class: 'value num' }, m(v)),
-          h('div', { class: 'progress' }, h('i', { style: { width: aged ? `${Math.round((v / aged) * 100)}%` : '0%' } }))))),
-        disputed || kept ? h('p', { class: 'muted money-aside' }, [disputed ? `In dispute ${m(disputed)}` : null, kept ? `Holdback kept by customers ${m(kept)}` : null].filter(Boolean).join(' · '), ' (not in ageing)') : null),
-      h('div', { class: 'row' },
-        ui.tabs([
-          { id: 'all', label: `All ${all.length}` }, { id: 'open', label: `Open ${open.length}` },
-          { id: 'overdue', label: `Overdue ${all.filter((r) => r.status === 'overdue').length}` },
-          { id: 'paid', label: 'Paid' }, { id: 'draft', label: 'Draft' }, { id: 'credit', label: 'Credit notes' }, { id: 'void', label: 'Void' },
-        ], tab, (t) => { tab = t; draw(); }),
-        h('span', { class: 'grow' }),
-        ui.searchBox('Search invoices', (v) => { q = v; drawTable(); }, q)),
-      tableHost);
-    drawTable();
-
-    function drawTable() {
-      const n = q.trim().toLowerCase();
-      const rows = all.filter((r) => {
-        if (tab === 'open' && !open.includes(r)) return false;
-        if (tab === 'credit') { if (invoiceKind(r.inv) !== 'credit') return false; } else if (!['all', 'open'].includes(tab) && r.status !== tab) return false;
-        const job = r.inv.jobId ? store.get('jobs', r.inv.jobId) : null;
-        return !n || [r.inv.number, clientName(store, r.inv.clientId), job?.title].some((s) => (s || '').toLowerCase().includes(n));
-      });
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'number', label: 'Number', render: (r) => h('span', { class: 'mono' }, r.inv.number, kindTag(ui, r.inv)), sort: (r) => r.inv.number },
-          { key: 'client', label: 'Client / job', render: (r) => clientOrJob(store, r.inv), sort: (r) => clientOrJob(store, r.inv) },
-          { key: 'issue', label: 'Issued', render: (r) => ui.fmtDate(r.inv.issueDate), sort: (r) => r.inv.issueDate || '' },
-          { key: 'due', label: 'Due', render: (r) => ui.fmtDate(r.inv.dueDate), sort: (r) => r.inv.dueDate || '' },
-          { key: 'total', label: 'Total', align: 'right', render: (r) => money(r.total), sort: (r) => r.total },
-          { key: 'balance', label: 'Balance', align: 'right', render: (r) => money(r.balance), sort: (r) => r.balance },
-          { key: 'status', label: 'Status', render: (r) => h('span', { class: 'row-inline' }, ui.statusBadge(r.status), (r.inv.disputes || []).some((d) => (d.status || 'open') === 'open') ? ui.badge('disputed', 'warning') : null, qboBadge(ctx, 'invoices', r.inv.id, { record: r.inv })), sort: (r) => r.status },
-        ],
-        rows,
-        onRowClick: (r) => nav('#/invoices/' + r.inv.id),
-        empty: ui.empty({ icon: 'receipt', title: all.length ? 'Nothing here' : 'No invoices yet',
-          text: all.length ? 'Try another tab or search.' : 'Create one from an accepted estimate or a job.',
-          action: all.length ? null : ui.button('New invoice', { variant: 'primary', icon: 'plus', href: '#/invoices/new' }) }),
-      }));
-    }
+    const collected = payments.filter((p) => ui.daysUntil(p.date) >= -30 && p.method !== 'credit-note' && !p.appliedFromId).reduce((s, p) => s + p.amountCents, 0);
+    return { all, open, buckets, aged, overdue: aged - buckets.current, disputed, kept, collected, outstanding: open.reduce((s, r) => s + r.balance, 0) };
   };
-  const tableHost = h('div');
+
+  const ageingSheet = (d) => factSheet(ui, {
+    title: 'Ageing', subtitle: 'What is collectible, by days past due',
+    rows: [['Current', m(d.buckets.current)], ['1–30 days', m(d.buckets.d30)], ['31–60 days', m(d.buckets.d60)], ['61–90 days', m(d.buckets.d90)], ['Over 90 days', m(d.buckets.d90p), { className: d.buckets.d90p ? 'mx-neg' : null }]],
+    groups: d.disputed || d.kept ? [{ header: 'Not in ageing', rows: [d.disputed ? ['In dispute', m(d.disputed)] : null, d.kept ? ['Holdback kept by customers', m(d.kept)] : null] }] : [],
+    actions: (close) => [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: close })],
+  });
+
+  const row = (r) => {
+    const inv = r.inv;
+    const client = inv.clientId ? store.get('clients', inv.clientId)?.name : '';
+    const job = inv.jobId ? store.get('jobs', inv.jobId) : null;
+    const owing = r.balance > 0 && !['void', 'draft', 'paid', 'applied'].includes(r.status) && !r.credit;
+    const late = inv.dueDate ? -ui.daysUntil(inv.dueDate) : 0;
+    const when = r.status === 'draft' ? 'draft' : owing && inv.dueDate ? (late > 0 ? `${late} d overdue` : `due ${ui.fmtDate(inv.dueDate, { month: 'short', day: 'numeric' })}`) : inv.issueDate ? ui.fmtDate(inv.issueDate, { month: 'short', day: 'numeric' }) : '';
+    return ui.listRow({
+      leading: h('span', { class: ['ios-dot', `mx-st-${r.status}`], 'aria-hidden': 'true' }),
+      title: client || job?.title || inv.number,
+      subtitle: [inv.number, KIND_TAG[invoiceKind(inv)], client && job ? job.title : null, when].filter(Boolean).join(' · '),
+      value: money(owing ? r.balance : r.total, { whole: Math.abs(owing ? r.balance : r.total) >= 100000 }),
+      badge: h('span', { class: 'mx-badges' },
+        r.status === 'overdue' || seg === 'open' ? null : h('span', { class: 'mx-wide-only' }, ui.statusBadge(r.status)),
+        (inv.disputes || []).some((d) => (d.status || 'open') === 'open') ? ui.badge('disputed', 'warning') : null,
+        qboBadge(ctx, 'invoices', inv.id, { record: inv })),
+      href: '#/invoices/' + inv.id, dataset: { invoice: inv.id },
+      swipe: owing && inv.clientId ? [{ label: 'Receive', icon: 'dollar', tone: 'success', onClick: () => nav('#/invoices/receive?clientId=' + encodeURIComponent(inv.clientId)) }] : [],
+    });
+  };
+
+  const draw = () => {
+    const d = model();
+    ui.clear(top).append(
+      summary(ui, [
+        { label: 'Outstanding', value: m(d.outstanding), hint: `${d.open.length} open`, tone: 'accent', onClick: () => { seg = 'open'; segEl.set('open'); draw(); } },
+        { label: 'Overdue', value: m(d.overdue), hint: `${d.open.filter((r) => r.status === 'overdue').length} past due`, tone: d.overdue ? 'danger' : null, onClick: () => ageingSheet(d), dataset: { ageing: '1' } },
+        { label: 'Collected', value: m(d.collected), hint: 'last 30 days', tone: d.collected ? 'success' : null },
+      ], { label: 'What is owed' }),
+      ui.quickActions([
+        { label: 'Receive payment', icon: 'dollar', tone: 'green', href: '#/invoices/receive' },
+        { label: 'Ready to bill', icon: 'list', tone: 'amber', href: '#/invoices/ready' },
+        { label: 'Statements', icon: 'file-text', tone: 'blue', href: '#/invoices/statements' },
+        { label: 'Collections', icon: 'settings', tone: 'gray', href: '#/invoices/collections' },
+      ], { label: 'Getting paid' }));
+    top.querySelector('.quick-actions')?.classList.add('mx-quick');
+
+    const needle = q.trim().toLowerCase();
+    const inSeg = (r) => seg === 'all' || (seg === 'open' ? d.open.includes(r) : seg === 'paid' ? r.status === 'paid' : r.status === seg);
+    const rows = d.all.filter((r) => inSeg(r) && matches(needle, r.inv.number, r.inv.clientId ? store.get('clients', r.inv.clientId)?.name : '', r.inv.jobId ? store.get('jobs', r.inv.jobId)?.title : '', r.inv.title))
+      .sort((a, b) => String(a.inv.dueDate || a.inv.issueDate || '').localeCompare(String(b.inv.dueDate || b.inv.issueDate || '')) * (seg === 'open' ? 1 : -1));
+    ui.clear(body);
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'receipt', title: needle ? 'No invoices match' : d.all.length ? (seg === 'open' ? 'Nothing owed' : 'Nothing here') : 'No invoices yet',
+        text: needle ? 'Try a number, a customer or a job.' : d.all.length ? (seg === 'open' ? 'Every sent invoice is paid. Nice.' : 'Try another view above.') : 'Create one from an accepted estimate or a job.',
+        action: d.all.length ? null : ui.button('New invoice', { variant: 'primary', icon: 'plus', href: '#/invoices/new' }) }));
+      return;
+    }
+    if (needle) { body.append(ui.listGroup({ header: plural(rows.length, 'invoice') }, rows.map(row))); return; }
+    const groups = seg === 'open'
+      ? [['Overdue', (r) => r.status === 'overdue'], ['Waiting to be paid', (r) => r.status !== 'overdue']]
+      : seg === 'all'
+        ? [['Overdue', (r) => r.status === 'overdue'], ['Open', (r) => d.open.includes(r) && r.status !== 'overdue'], ['Drafts', (r) => r.status === 'draft'], ['Paid', (r) => r.status === 'paid'],
+          ['Credit notes', (r) => r.credit && r.status !== 'void'], ['Void', (r) => r.status === 'void'], ['Other', () => true]]
+        : [[INV_SEGMENTS.find((s) => s.id === seg).label, () => true]];
+    const used = new Set();
+    for (const [label, test] of groups) {
+      const list = rows.filter((r) => !used.has(r) && test(r));
+      list.forEach((r) => used.add(r));
+      if (list.length) body.append(ui.listGroup({ header: `${label} · ${list.length}` }, list.map(row)));
+    }
+    if (seg === 'open') body.append(h('p', { class: 'ios-group-footer mx-hint' }, 'Swipe an invoice left to receive a payment for that customer.'));
+  };
+  const d0 = model();
+  const counts = { open: d0.open.length, draft: d0.all.filter((r) => r.status === 'draft').length, paid: d0.all.filter((r) => r.status === 'paid').length, all: d0.all.length };
+  const segEl = ui.segmented(INV_SEGMENTS.map((s) => ({ ...s, count: counts[s.id] })), seg, (id) => { seg = id; draw(); }, { label: 'Which invoices', className: 'mx-seg' });
   root.append(ui.page({
-    title: 'Invoices', subtitle: 'Billing, payments and what is owed',
-    actions: [ui.button('New invoice', { variant: 'primary', icon: 'plus', href: '#/invoices/new' })],
-  }, host));
+    title: 'Invoices', className: 'is-reading mx-page invoices-page',
+    search: ui.searchField({ placeholder: 'Number, customer or job', label: 'Search invoices', onInput: (v) => { q = v; draw(); } }),
+  }, top, segEl, body,
+  ui.actionBar({ label: 'New invoice', icon: 'plus', href: '#/invoices/new' })));
   draw();
   const u1 = store.on('invoices', draw), u2 = store.on('payments', draw);
   return () => { u1(); u2(); };
 }
 
 const KIND_TAG = { deposit: 'deposit', progress: 'progress', 'holdback-release': 'holdback release', credit: 'credit note', interest: 'interest' };
-function kindTag(ui, inv) {
-  const k = invoiceKind(inv);
-  return KIND_TAG[k] ? ui.h('span', { class: 'money-kind' }, ` ${KIND_TAG[k]}`) : null;
-}
-
-function clientOrJob(store, inv) {
-  const c = inv.clientId ? store.get('clients', inv.clientId)?.name : null;
-  const j = inv.jobId ? store.get('jobs', inv.jobId) : null;
-  return [c, j ? `${j.number} ${j.title}` : null].filter(Boolean).join(' · ') || '—';
-}
-
 /** The terms the invoice snapshots: the company's terms text plus the interest sentence when interest is on (4.5). */
 export function termsFields(settings) {
   const c = settings?.collections || {};
@@ -419,32 +438,69 @@ function renderDetail(root, ctx, id) {
     fieldEl({ label: 'Period from', name: 'periodFrom', type: 'date', value: doc.periodFrom || '' }, (v) => { doc.periodFrom = v || null; }),
     fieldEl({ label: 'Period to', name: 'periodTo', type: 'date', value: doc.periodTo || '' }, (v) => { doc.periodTo = v || null; }));
 
-  const statusHost = h('div', { class: 'stack' });
+  // The state on top (a status card), the one big action at the bottom, everything else as rows.
+  const statusHost = h('aside', { class: 'inv-status', 'aria-label': 'Invoice status' });
+  const actionsHost = h('div');
   const paymentsHost = h('div');
-  const sideHost = h('div', { class: 'stack' });
+  const sideHost = h('div');
+  let bar = h('span', { class: 'mx-bar-slot', hidden: true });
+  const row = (title, icon, tone, onClick, o = {}) => ui.listRow({ title, icon, tone, onClick, ...o });
   const drawStatus = () => {
-    ui.clear(statusHost);
     const cur = store.get('invoices', id) || doc;
     const { status: st, balanceCents: bal } = invoiceShown(store, cur);
-    h(statusHost, null,
-      h('div', { class: 'row' }, h('strong', null, 'Status'), h('span', { class: 'grow' }), qboBadge(ctx, 'invoices', id, { detail: true, record: cur }), ui.statusBadge(st)),
-      locked ? h('div', { class: 'money-locked', dataset: { locked: '1' } }, ui.icon('lock', 16), ` In a closed period (through ${locks.booksThrough}). Changes are made by a credit note.`) : null,
-      // A change the server refused (holdback_invalid, tax_off_invalid, exemption_required...): shown where it happened.
-      ...(store.queue || []).filter((q) => q.collection === 'invoices' && q.id === id && q.state === 'rejected').slice(-1).map((q) => h('p', { class: 'money-warn', dataset: { rejected: q.error?.code || 'rejected' } },
-        ui.icon('alert', 14), ` Not saved on the server: ${q.error?.message || 'refused'}${q.error?.details?.line != null ? ` (line ${q.error.details.line + 1})` : ''}`)),
-      h('div', { class: 'row money-actions' },
-        cur.status === 'draft' ? ui.button('Mark sent', { size: 'sm', icon: 'send', onClick: markSent }) : null,
-        cur.status !== 'void' && bal > 0 && kind !== 'credit' ? ui.button('Record payment', { size: 'sm', variant: 'primary', icon: 'dollar', onClick: recordPayment }) : null,
-        kind === 'credit' && cur.status !== 'void' && creditNoteBalance(cur, store.list('payments')) < 0 ? ui.button('Apply to invoice', { size: 'sm', variant: 'primary', onClick: applyNoteSheet }) : null,
-        locked && cur.status !== 'void' && kind !== 'credit' ? ui.button(REVERSAL_ACTION.invoices, { size: 'sm', onClick: () => creditSheet('error') }) : null,
-        cur.status !== 'void' && !locked ? ui.button('Void', { size: 'sm', variant: 'ghost danger', onClick: voidIt }) : null,
-        cur.status === 'void' ? ui.button('Restore', { size: 'sm', onClick: restore }) : null),
-      invoiceOnlineTools(ctx, cur, bal),
-      cur.estimateId && moduleOn(settings, 'estimates') ? ui.button('Source estimate', { size: 'sm', variant: 'ghost', icon: 'file-text', href: '#/estimates/' + cur.estimateId }) : null,
-      cur.creditsInvoiceId ? ui.button(`Credits ${store.get('invoices', cur.creditsInvoiceId)?.number || 'the invoice'}`, { size: 'sm', variant: 'ghost', icon: 'receipt', href: '#/invoices/' + cur.creditsInvoiceId }) : null,
-      cur.tm ? h('div', { class: 'muted', dataset: { tmInvoice: '1' } }, `${billingLabel('tm')}: ${(cur.tm.timeEntryIds || []).length} time entr${(cur.tm.timeEntryIds || []).length === 1 ? 'y' : 'ies'}, ${(cur.tm.stockMoveIds || []).length + (cur.tm.materialRequestIds || []).length} material record(s)${cur.tm.from || cur.tm.to ? `, ${cur.tm.from || '…'} to ${cur.tm.to || '…'}` : ''}. Voiding frees them to bill again.`) : null,
-      cur.jobId ? ui.button('Open job', { size: 'sm', variant: 'ghost', icon: 'briefcase', href: '#/jobs/' + cur.jobId }) : null,
-      cur.status === 'draft' ? lookupAction(ctx, { entity: 'invoices', clientId: cur.clientId }) : null);
+    const total = docTotals(cur).totalCents;
+    const left = kind === 'credit' ? -creditNoteBalance(cur, store.list('payments')) : 0;
+    const due = cur.dueDate ? ui.fmtDate(cur.dueDate, { month: 'short', day: 'numeric' }) : null;
+    const late = cur.dueDate ? -ui.daysUntil(cur.dueDate) : 0;
+    let tone = 'info', icon = 'receipt', title, meta;
+    if (cur.status === 'void') { tone = 'neutral'; icon = 'x'; title = 'Void'; meta = 'It stays on record but no longer counts as owed.'; }
+    else if (kind === 'credit') { tone = left > 0 ? 'accent' : 'success'; title = left > 0 ? `${money(left)} left to apply` : 'Fully applied'; meta = `${REASON_LABEL[cur.creditReason] || 'Credit'} for ${store.get('invoices', cur.creditsInvoiceId)?.number || 'an invoice'}`; }
+    else if (cur.status === 'draft') { tone = 'accent'; icon = 'edit'; title = 'Check it, then send'; meta = `${money(total)}${due ? ` · due ${due}` : ''}`; }
+    else if (bal > 0) {
+      tone = st === 'overdue' ? 'danger' : 'info';
+      title = `${money(bal)} owing`;
+      meta = [st === 'overdue' && late > 0 ? `${late} day${late === 1 ? '' : 's'} overdue` : due ? `Due ${due}` : null, bal !== total ? `of ${money(total)}` : null].filter(Boolean).join(' · ');
+    } else { tone = 'success'; icon = 'check'; title = 'Paid in full'; meta = money(total); }
+    const rejected = (store.queue || []).filter((q) => q.collection === 'invoices' && q.id === id && q.state === 'rejected').slice(-1);
+    ui.clear(statusHost).append(ui.statusCard({
+      tone, icon, label: 'Invoice status',
+      eyebrow: [st.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()), KIND_TAG[kind]].filter(Boolean).join(' · '),
+      title, meta,
+      children: h('div', { class: 'stack' },
+        h('div', { class: 'mx-status-chips' }, (cur.disputes || []).some((d) => (d.status || 'open') === 'open') ? ui.badge('disputed', 'warning') : null, qboBadge(ctx, 'invoices', id, { detail: true, record: cur })),
+        locked ? h('div', { class: 'money-locked', dataset: { locked: '1' } }, ui.icon('lock', 16), ` In a closed period (through ${locks.booksThrough}). Changes are made by a credit note.`) : null,
+        // A change the server refused (holdback_invalid, tax_off_invalid, exemption_required...): shown where it happened.
+        ...rejected.map((q) => h('p', { class: 'money-warn', dataset: { rejected: q.error?.code || 'rejected' } },
+          ui.icon('alert', 14), ` Not saved on the server: ${q.error?.message || 'refused'}${q.error?.details?.line != null ? ` (line ${q.error.details.line + 1})` : ''}`)),
+        cur.tm ? h('div', { class: 'status-meta', dataset: { tmInvoice: '1' } }, `${billingLabel('tm')}: ${(cur.tm.timeEntryIds || []).length} time entr${(cur.tm.timeEntryIds || []).length === 1 ? 'y' : 'ies'}, ${(cur.tm.stockMoveIds || []).length + (cur.tm.materialRequestIds || []).length} material record(s)${cur.tm.from || cur.tm.to ? `, ${cur.tm.from || '…'} to ${cur.tm.to || '…'}` : ''}. Voiding frees them to bill again.`) : null,
+        cur.status === 'draft' ? lookupAction(ctx, { entity: 'invoices', clientId: cur.clientId }) : null),
+    }));
+
+    // The one big action: send a draft, take a payment, apply a credit, or restore a void invoice.
+    const canPay = cur.status !== 'void' && bal > 0 && kind !== 'credit';
+    const canApply = kind === 'credit' && cur.status !== 'void' && left > 0;
+    let primary = null;
+    if (cur.status === 'draft' && !locked) primary = { label: 'Mark sent', icon: 'send', onClick: markSent, dataset: { primary: 'send' } };
+    else if (canPay) primary = { label: 'Record payment', icon: 'dollar', onClick: recordPayment, dataset: { primary: 'pay' } };
+    else if (canApply) primary = { label: 'Apply to invoice', icon: 'check', onClick: applyNoteSheet, dataset: { primary: 'apply' } };
+    else if (cur.status === 'void') primary = { label: 'Restore', icon: 'undo', onClick: restore, dataset: { primary: 'restore' } };
+    const next = primary ? ui.actionBar(primary) : h('span', { class: 'mx-bar-slot', hidden: true });
+    bar.replaceWith(next);
+    bar = next;
+
+    const isPrimary = (label) => primary?.label === label;
+    const tools = invoiceOnlineTools(ctx, cur, bal);
+    ui.clear(actionsHost).append(
+      tools ? h('div', { class: 'inv-pay-tools' }, tools) : '',
+      ui.listGroup({ className: 'inv-actions' },
+        cur.status === 'draft' && !isPrimary('Mark sent') ? row('Mark sent', 'send', 'blue', markSent) : null,
+        canPay && !isPrimary('Record payment') ? row('Record payment', 'dollar', 'green', recordPayment) : null,
+        locked && cur.status !== 'void' && kind !== 'credit' ? row(REVERSAL_ACTION.invoices, 'receipt', 'orange', () => creditSheet('error'), { subtitle: 'The period is closed: change it by a credit note' }) : null,
+        canPay && cur.clientId ? row('Split a payment', 'layers', 'teal', null, { href: '#/invoices/receive?clientId=' + encodeURIComponent(cur.clientId) }) : null,
+        row('Print / PDF', 'printer', 'gray', printIt, { subtitle: 'Print, save or email it' }),
+        cur.estimateId && moduleOn(settings, 'estimates') ? row('Source estimate', 'file-text', 'blue', null, { href: '#/estimates/' + cur.estimateId, value: store.get('estimates', cur.estimateId)?.number || '' }) : null,
+        cur.creditsInvoiceId ? row(`Credits ${store.get('invoices', cur.creditsInvoiceId)?.number || 'the invoice'}`, 'receipt', 'purple', null, { href: '#/invoices/' + cur.creditsInvoiceId }) : null,
+        cur.jobId ? row('Open job', 'briefcase', 'orange', null, { href: '#/jobs/' + cur.jobId, value: store.get('jobs', cur.jobId)?.number || '' }) : null));
   };
   const drawPayments = () => {
     ui.clear(paymentsHost);
@@ -452,18 +508,29 @@ function renderDetail(root, ctx, id) {
     // A settlement payment (credit memos or journals applied in QuickBooks, contract 4.9) and a
     // QuickBooks deposit (4.7) are written only by the QuickBooks sync: read-only here.
     const what = (p) => [ui.fmtDate(p.date), p.method === 'credit-note' ? `credit note ${store.get('invoices', p.creditNoteId)?.number || ''}${p.creditNoteId === id ? ` on ${store.get('invoices', p.invoiceId)?.number || ''}` : ''}` : p.appliedFromId ? 'on-account credit' : p.method, p.reference].filter(Boolean).join(' · ');
-    paymentsHost.append(pays.length ? h('div', { class: 'list' }, pays.map((p) => (isQuickBooksPayment(p)
-      ? h('div', { class: 'list-row', dataset: { settlement: '1' } },
-        h('div', { class: 'grow' }, h('div', { class: 'title num' }, money(p.amountCents)), h('div', { class: 'meta' }, [ui.fmtDate(p.date), isSettlementPayment(p) ? SETTLEMENT_LABEL : DEPOSIT_LABEL].filter(Boolean).join(' · '))),
-        settlementNote(ui))
-      : h('div', { class: 'list-row' },
-        h('div', { class: 'grow' }, h('div', { class: 'title num' }, money(p.amountCents)), h('div', { class: 'meta' }, what(p))),
-        qboBadge(ctx, 'payments', p.id, { record: p }),
-        isLocked(locks, 'payments', p, { zone }) ? h('span', { class: 'muted', title: 'In a closed period' }, ui.icon('lock', 16)) : ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Delete payment', onClick: async () => {
-          if (!(await ui.confirmDialog(`Delete the ${money(p.amountCents)} payment?`, { okLabel: 'Delete' }))) return;
-          store.remove('payments', p.id); afterPayment();
-        } })))))
-      : h('p', { class: 'muted', style: { margin: 0 } }, 'No payments recorded.'));
+    const del = async (p) => {
+      if (!(await ui.confirmDialog(`Delete the ${money(p.amountCents)} payment?`, { okLabel: 'Delete' }))) return;
+      store.remove('payments', p.id); afterPayment();
+    };
+    const detail = (p) => {
+      const lockedPay = isLocked(locks, 'payments', p, { zone });
+      factSheet(ui, {
+        title: `${money(p.amountCents)} payment`, subtitle: doc.number,
+        rows: [['Amount', money(p.amountCents)], ['Date', ui.fmtDate(p.date)], ['How', p.method === 'credit-note' ? 'Credit note' : p.appliedFromId ? 'On-account credit' : p.method], ['Reference', p.reference || '—']],
+        footer: lockedPay ? 'In a closed period: reverse it instead of deleting it.' : null,
+        actions: (close) => [h('span', { class: 'grow' }), ui.button('Close', { variant: 'ghost', onClick: close }),
+          lockedPay ? null : ui.button('Delete payment', { variant: 'danger solid', icon: 'trash', onClick: () => { close(); del(p); } })].filter(Boolean),
+      });
+    };
+    paymentsHost.append(ui.listGroup({ header: kind === 'credit' ? 'Applied' : 'Payments', className: 'mx-list inv-payments' },
+      pays.length ? pays.map((p) => (isQuickBooksPayment(p)
+        ? ui.listRow({ icon: 'lock', tone: 'gray', title: money(p.amountCents), subtitle: [ui.fmtDate(p.date), isSettlementPayment(p) ? SETTLEMENT_LABEL : DEPOSIT_LABEL].filter(Boolean).join(' · '), accessory: settlementNote(ui), dataset: { settlement: '1' }, multiline: true })
+        : ui.listRow({
+          icon: p.method === 'credit-note' ? 'receipt' : 'dollar', tone: p.method === 'credit-note' ? 'purple' : 'green',
+          title: money(p.amountCents), subtitle: what(p), accessory: qboBadge(ctx, 'payments', p.id, { record: p }), onClick: () => detail(p), dataset: { payment: p.id },
+          swipe: isLocked(locks, 'payments', p, { zone }) ? [] : [{ label: 'Delete', icon: 'trash', tone: 'danger', onClick: () => del(p) }],
+        })))
+        : ui.listRow({ title: 'No payments recorded', chevron: false })));
   };
   // A payment added or deleted here: the status is worked out from the payments (moneyChanged).
   const afterPayment = () => { save.flush(); syncInvoiceStatus(store, id); refreshPaid(); drawStatus(); drawPayments(); drawSide(); recheckHold(ctx, doc.clientId); };
@@ -670,32 +737,33 @@ function renderDetail(root, ctx, id) {
     if (cur.status === 'draft' && !locked) {
       const pct = h('input', { class: 'input num', type: 'number', step: '0.5', min: '0', max: '100', value: hb?.pct ?? '', placeholder: String(j?.contract?.holdbackPct ?? ''), 'aria-label': 'Holdback %' });
       const problem = holdbackProblem(cur);
-      return h('div', { class: 'card', dataset: { holdbackCard: '1' } }, h('h3', null, 'Holdback'),
-        h('div', { class: 'row' }, h('label', { class: 'field grow' }, h('span', null, 'Holdback %'), pct),
-          ui.button(hb ? 'Update' : 'Take holdback', { size: 'sm', onClick: () => {
-            const v = pct.value === '' ? Number(j?.contract?.holdbackPct) : Number(pct.value);
-            if (!(v > 0)) { ui.toast('Enter the holdback %', 'error'); return; }
-            doc.holdback = holdbackSnapshot(doc, { pct: v, rules: ruleRows(store) });
-            if (kind === 'standard' && j?.contract?.valueCents != null) doc.kind = 'progress';
-            changed(); redraw();
-          } }),
-          hb ? ui.button('Remove', { size: 'sm', variant: 'ghost', onClick: () => { doc.holdback = null; changed(); redraw(); } }) : null),
-        hb ? h('p', { class: 'muted' }, `Retained ${money(t.holdbackCents)} before tax${hb.deferTaxIds?.length ? `; ${hb.deferTaxIds.join(' and ')} on it are charged at release` : ''}.`) : null,
+      return card(ui, { header: 'Holdback', dataset: { holdbackCard: '1' } },
+        h('div', { class: 'mx-field-row' }, h('label', { class: 'field' }, h('span', null, 'Holdback %'), pct),
+          h('div', { class: 'mx-actions' },
+            ui.button(hb ? 'Update' : 'Take holdback', { onClick: () => {
+              const v = pct.value === '' ? Number(j?.contract?.holdbackPct) : Number(pct.value);
+              if (!(v > 0)) { ui.toast('Enter the holdback %', 'error'); return; }
+              doc.holdback = holdbackSnapshot(doc, { pct: v, rules: ruleRows(store) });
+              if (kind === 'standard' && j?.contract?.valueCents != null) doc.kind = 'progress';
+              changed(); redraw();
+            } }),
+            hb ? ui.button('Remove', { variant: 'ghost', onClick: () => { doc.holdback = null; changed(); redraw(); } }) : null)),
+        hb ? h('p', { class: 'estimate-hint' }, `Retained ${money(t.holdbackCents)} before tax${hb.deferTaxIds?.length ? `; ${hb.deferTaxIds.join(' and ')} on it are charged at release` : ''}.`) : null,
         problem ? h('p', { class: 'money-warn' }, ui.icon('alert', 14), ' ', problem.message) : null);
     }
-    if (hb && t.holdbackCents) return h('div', { class: 'card' }, h('h3', null, 'Holdback'), h('p', { class: 'muted' }, `Retained ${money(t.holdbackCents)} (${hb.pct ?? ''}%). Released by a holdback release invoice from the job.`));
+    if (hb && t.holdbackCents) return ui.listGroup({ header: 'Holdback' }, ui.listRow({ icon: 'lock', tone: 'orange', title: `Retained ${money(t.holdbackCents)}`, subtitle: `${hb.pct ?? ''}% · released by a holdback release invoice from the job`, multiline: true }));
     if (!['draft', 'void'].includes(cur.status)) {
       const kept = R.retainedByCustomerCents(cur);
-      return h('div', { class: 'card', dataset: { retainedCard: '1' } }, h('h3', null, 'Holdback the customer kept'),
-        kept ? h('p', null, `${money(kept)} kept by the customer, recorded ${ui.fmtDate(cur.holdback?.retainedRecordedAt)}. It stays owed on this invoice, out of ageing and reminders.`) : h('p', { class: 'muted' }, 'If the general contractor held back part of this invoice on its own, record it here.'),
-        ui.button(kept ? 'Change' : 'Customer retained holdback', { size: 'sm', onClick: () => ui.formSheet({
-          title: 'Customer retained holdback', submitLabel: 'Save',
-          fields: [{ label: 'Amount retained', name: 'cents', type: 'money', value: kept || Math.round(docTotals(cur).totalCents * (Number(j?.contract?.holdbackPct) || 10) / 100), required: true }],
-          onSubmit(v) {
-            save.write({ holdback: { ...(cur.holdback || {}), retainedByCustomerCents: Math.max(0, v.cents), retainedRecordedAt: new Date().toISOString(), retainedRecordedBy: ctx.auth.who().name } }, { summary: `${cur.number}: holdback kept by the customer` });
-            drawSide();
-          },
-        }) }));
+      const edit = () => ui.formSheet({
+        title: 'Customer retained holdback', submitLabel: 'Save',
+        fields: [{ label: 'Amount retained', name: 'cents', type: 'money', value: kept || Math.round(docTotals(cur).totalCents * (Number(j?.contract?.holdbackPct) || 10) / 100), required: true }],
+        onSubmit(v) {
+          save.write({ holdback: { ...(cur.holdback || {}), retainedByCustomerCents: Math.max(0, v.cents), retainedRecordedAt: new Date().toISOString(), retainedRecordedBy: ctx.auth.who().name } }, { summary: `${cur.number}: holdback kept by the customer` });
+          drawSide();
+        },
+      });
+      return h('div', { dataset: { retainedCard: '1' } }, ui.listGroup({ header: 'Holdback the customer kept', footer: kept ? `Recorded ${ui.fmtDate(cur.holdback?.retainedRecordedAt)}. It stays owed on this invoice, out of ageing and reminders.` : 'If the general contractor held back part of this invoice on its own, record it here.' },
+        ui.listRow({ icon: 'lock', tone: 'orange', title: kept ? 'Change' : 'Customer retained holdback', value: kept ? money(kept) : null, onClick: edit })));
     }
     return null;
   };
@@ -744,23 +812,23 @@ function renderDetail(root, ctx, id) {
     const a = promptPaymentApplies(j, cur, rules, { companyProvince: settings.company?.province });
     const d = promptPaymentDates(cur, j, rules, { companyProvince: settings.company?.province, emailedOn: emailed });
     const pp = cur.promptPayment || {};
-    const row = (label, day, mayMove) => (day ? h('div', { class: 'totals-row' }, h('span', null, label), h('strong', null, fmtDue(day, mayMove))) : null);
-    return h('div', { class: 'card', dataset: { promptPayment: '1' } }, h('h3', null, 'Prompt payment'),
-      !rules.length ? h('p', { class: 'muted' }, 'The rules table loads when you\'re signed in (open Books → Rules once online).') : null,
-      h('p', { class: 'muted' }, a.why),
-      a.applies ? h('div', { class: 'totals' },
-        row('Delivered', d.deliveredOn, false),
-        row('Notice of non-payment due', d.noticeDueOn, d.mayMove.noticeDueOn),
-        row('Payment due', d.paymentDueOn, d.mayMove.paymentDueOn),
-        row('GC must pay you by', d.gcDueOn, d.mayMove.gcDueOn),
-        d.expectedLatestOn && !d.gcDueOn ? h('p', { class: 'muted' }, `Expected latest about ${d.expectedLatestOn} if the GC billed the owner promptly.`) : null,
-        pp.nonPaymentNotice?.receivedOn ? h('p', null, `Notice of non-payment received ${ui.fmtDate(pp.nonPaymentNotice.receivedOn)}: ${money(pp.nonPaymentNotice.disputedCents || 0)} disputed.`) : null) : null,
-      a.checkApplies ? h('p', { class: 'muted' }, PP_CHECK_APPLIES) : null,
-      a.unconfirmed ? h('p', { class: 'muted money-disclaimer' }, PP_DISCLAIMER) : null,
-      h('div', { class: 'row money-actions' },
-        !d.deliveredOn || a.applies ? ui.button(d.deliveredOn ? 'Change delivery' : 'When and how was this delivered?', { size: 'sm', onClick: deliverySheet }) : null,
-        a.role === 'prime' && a.applies ? ui.button('Record notice of non-payment', { size: 'sm', variant: 'ghost', onClick: nonPaymentSheet }) : null,
-        a.role === 'sub' && a.applies ? ui.button('The owner paid the GC', { size: 'sm', variant: 'ghost', onClick: gcPaidSheet }) : null));
+    const dateRow = (label, day, mayMove) => (day ? ui.listRow({ title: label, value: fmtDue(day, mayMove), chevron: false }) : null);
+    return h('div', { dataset: { promptPayment: '1' } },
+      !rules.length ? note(ui, 'The rules table loads when you\'re signed in (open Books → Rules once online).', { tone: 'neutral' }) : null,
+      ui.listGroup({ header: 'Prompt payment', footer: a.why },
+        a.applies ? [
+          dateRow('Delivered', d.deliveredOn, false),
+          dateRow('Notice of non-payment due', d.noticeDueOn, d.mayMove.noticeDueOn),
+          dateRow('Payment due', d.paymentDueOn, d.mayMove.paymentDueOn),
+          dateRow('GC must pay you by', d.gcDueOn, d.mayMove.gcDueOn),
+          d.expectedLatestOn && !d.gcDueOn ? ui.listRow({ title: 'Expected latest', subtitle: 'If the GC billed the owner promptly', value: d.expectedLatestOn, chevron: false }) : null,
+          pp.nonPaymentNotice?.receivedOn ? ui.listRow({ title: 'Notice of non-payment received', subtitle: ui.fmtDate(pp.nonPaymentNotice.receivedOn), value: `${money(pp.nonPaymentNotice.disputedCents || 0)} disputed`, chevron: false }) : null,
+        ] : null,
+        !d.deliveredOn || a.applies ? row(d.deliveredOn ? 'Change delivery' : 'When and how was this delivered?', 'send', 'blue', deliverySheet) : null,
+        a.role === 'prime' && a.applies ? row('Record notice of non-payment', 'alert', 'orange', nonPaymentSheet) : null,
+        a.role === 'sub' && a.applies ? row('The owner paid the GC', 'check', 'green', gcPaidSheet) : null),
+      a.checkApplies ? h('p', { class: 'ios-group-footer mx-hint' }, PP_CHECK_APPLIES) : null,
+      a.unconfirmed ? h('p', { class: 'ios-group-footer money-disclaimer mx-hint' }, PP_DISCLAIMER) : null);
   };
 
   const drawSide = () => {
@@ -770,33 +838,32 @@ function renderDetail(root, ctx, id) {
     const disputes = cur.disputes || [];
     const reminders = store.list('outbox', (o) => o.relatedId === id && o.kind === 'invoice_reminder').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     const avail = kind === 'deposit' ? R.depositsAvailable(store.list('invoices'), store.list('payments'), { jobId: cur.jobId, clientId: cur.clientId }).find((d) => d.invoiceId === id) : null;
+    const disputeSheetFor = (d) => factSheet(ui, {
+      title: `Dispute · ${money(d.cents)}`, subtitle: cur.number,
+      rows: [['Amount', money(d.cents)], ['Line', d.lineIndex != null ? String(d.lineIndex + 1) : 'The whole invoice'], ['Status', d.status || 'open'], ['Opened', `${ui.fmtDate(d.openedAt)}${d.openedBy ? ` by ${d.openedBy}` : ''}`]],
+      footer: d.reason || null,
+      actions: (close) => ((d.status || 'open') === 'open' ? [
+        ui.button('Won', { variant: 'ghost', onClick: () => { close(); resolveDispute(d, 'won'); } }), h('span', { class: 'grow' }),
+        ui.button('Concede', { variant: 'primary', onClick: () => { close(); resolveDispute(d, 'conceded'); } })] : [h('span', { class: 'grow' }), ui.button('Close', { variant: 'ghost', onClick: close })]),
+    });
     h(sideHost, null,
       holdbackCard(),
       promptCard(),
-      kind === 'deposit' && cur.status !== 'void' ? h('div', { class: 'card', dataset: { depositCard: '1' } }, h('h3', null, `Deposit (${cur.depositModel || 'prepayment'})`),
-        cur.forfeitedOn ? h('p', null, `Kept on ${ui.fmtDate(cur.forfeitedOn)}.${cur.depositModel === 'security' ? ' Ask your accountant: tax on a forfeited deposit (Excise Tax Act s.182, VERIFY).' : ''}`)
-          : h('p', { class: 'muted' }, avail ? `${money(avail.availableCents)} paid and not applied yet.` : 'Not paid yet.'),
-        !cur.forfeitedOn && open ? h('div', { class: 'row money-actions' }, ui.button('Refund', { size: 'sm', onClick: refundSheet }), ui.button('Keep deposit', { size: 'sm', variant: 'ghost', onClick: forfeit })) : null) : null,
-      cur.status === 'draft' && !['deposit', 'credit', 'interest', 'holdback-release'].includes(kind) && !locked ? h('div', { class: 'card' }, h('h3', null, 'Deposits'),
-        ui.button('Apply deposits', { size: 'sm', onClick: applyDepositsSheet })) : null,
-      open && kind !== 'credit' ? h('div', { class: 'card', dataset: { disputes: '1' } }, h('h3', null, 'Disputes and adjustments'),
-        disputes.length ? h('div', { class: 'list' }, disputes.map((d) => h('div', { class: 'list-row' },
-          h('div', { class: 'grow' }, h('div', { class: 'title num' }, money(d.cents), d.lineIndex != null ? ` · line ${d.lineIndex + 1}` : ''), h('div', { class: 'meta' }, `${d.reason || ''} · ${d.status || 'open'}`)),
-          (d.status || 'open') === 'open' ? [ui.button('Concede', { size: 'sm', onClick: () => resolveDispute(d, 'conceded') }), ui.button('Won', { size: 'sm', variant: 'ghost', onClick: () => resolveDispute(d, 'won') })] : null)))
-          : h('p', { class: 'muted' }, 'No disputes.'),
-        h('div', { class: 'row money-actions' },
-          ui.button('Record dispute', { size: 'sm', onClick: disputeSheet }),
-          ui.button('Back-charge', { size: 'sm', variant: 'ghost', onClick: () => creditSheet('backcharge') }),
-          ui.button('Credit note', { size: 'sm', variant: 'ghost', onClick: () => creditSheet('error') }),
-          invoiceShown(store, cur).balanceCents > 0 ? ui.button('Write off as bad debt', { size: 'sm', variant: 'ghost danger', onClick: () => creditSheet('bad_debt') }) : null)) : null,
-      kind === 'credit' ? h('div', { class: 'card' }, h('h3', null, 'Credit note'),
-        h('p', null, `${REASON_LABEL[cur.creditReason] || 'Credit'} for ${store.get('invoices', cur.creditsInvoiceId)?.number || 'an invoice'}. ${money(-creditNoteBalance(cur, store.list('payments')))} left to apply.`),
-        cur.creditReason === 'bad_debt' ? h('p', { class: 'muted' }, 'For your accountant: GST s.231 adjustment and the Manitoba RST bad-debt refund (VERIFY).') : null) : null,
-      reminders.length ? h('div', { class: 'card' }, h('h3', null, 'Reminders'), h('div', { class: 'list' }, reminders.map((o) => h('div', { class: 'list-row' },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, o.subject || 'Reminder'), h('div', { class: 'meta' }, `${o.channel} to ${o.to} · ${o.status}`)))))) : null);
+      kind === 'deposit' && cur.status !== 'void' ? h('div', { dataset: { depositCard: '1' } }, ui.listGroup({ header: `Deposit (${cur.depositModel || 'prepayment'})`,
+        footer: cur.forfeitedOn ? `Kept on ${ui.fmtDate(cur.forfeitedOn)}.${cur.depositModel === 'security' ? ' Ask your accountant: tax on a forfeited deposit (Excise Tax Act s.182, VERIFY).' : ''}` : avail ? `${money(avail.availableCents)} paid and not applied yet.` : 'Not paid yet.' },
+      !cur.forfeitedOn && open ? [row('Refund', 'undo', 'blue', refundSheet), row('Keep deposit', 'lock', 'gray', forfeit, { subtitle: 'The customer cancelled' })] : ui.listRow({ title: cur.forfeitedOn ? 'Kept' : 'Nothing to do yet', chevron: false }))) : null,
+      cur.status === 'draft' && !['deposit', 'credit', 'interest', 'holdback-release'].includes(kind) && !locked ? ui.listGroup({ header: 'Deposits' },
+        row('Apply deposits', 'dollar', 'amber', applyDepositsSheet, { subtitle: 'Paid deposits on this job or customer' })) : null,
+      open && kind !== 'credit' ? h('div', { dataset: { disputes: '1' } }, ui.listGroup({ header: 'Disputes and adjustments', className: 'mx-list' },
+        disputes.map((d) => ui.listRow({ icon: 'alert', tone: (d.status || 'open') === 'open' ? 'orange' : 'gray', title: `${money(d.cents)}${d.lineIndex != null ? ` · line ${d.lineIndex + 1}` : ''}`, subtitle: `${d.reason || ''} · ${d.status || 'open'}`, onClick: () => disputeSheetFor(d) })),
+        row('Record dispute', 'alert', 'orange', disputeSheet),
+        row('Back-charge', 'minus', 'purple', () => creditSheet('backcharge')),
+        row('Credit note', 'receipt', 'blue', () => creditSheet('error')),
+        invoiceShown(store, cur).balanceCents > 0 ? row('Write off as bad debt', 'x', 'red', () => creditSheet('bad_debt')) : null)) : null,
+      kind === 'credit' && cur.creditReason === 'bad_debt' ? note(ui, 'For your accountant: GST s.231 adjustment and the Manitoba RST bad-debt refund (VERIFY).', { tone: 'neutral' }) : null,
+      reminders.length ? ui.listGroup({ header: 'Reminders' }, reminders.map((o) => ui.listRow({ icon: 'bell', tone: 'gray', title: o.subject || 'Reminder', subtitle: `${o.channel} to ${o.to} · ${o.status}`, chevron: false }))) : null);
   };
 
-  drawStatus(); drawPayments(); drawSide();
   // Payments that arrive from the server (Stripe, another device, a QuickBooks settlement), and
   // local ones too: a payment sheet opened before this screen redrew saves through the old screen.
   const offPayments = store.on('payments', (e) => {
@@ -824,29 +891,37 @@ function renderDetail(root, ctx, id) {
   };
 
   const kindLabel = { deposit: 'Deposit invoice', credit: 'Credit note', 'holdback-release': 'Invoice', interest: 'Invoice', progress: 'Invoice' }[kind] || 'Invoice';
+  // `extra` is a getter so the preview and the printout each get their own pay-link node.
+  function printIt() { save.flush(); previewDocument({ kind: kindLabel, doc, store, paidCents: paid(), get extra() { return payLinkBlock(store, id, invoiceShown(store, { ...doc, id }).balanceCents); } }); }
+  const client = doc.clientId ? store.get('clients', doc.clientId)?.name : null;
+  const jobRec = job();
   root.append(ui.page({
-    title: doc.number,
-    subtitle: h('span', null, h('a', { href: '#/invoices' }, 'Invoices'), ' / ', clientOrJob(store, doc), kindTag(ui, doc)),
-    actions: [
-      // `extra` is a getter so the preview and the printout each get their own pay-link node.
-      ui.button('Print / PDF', { icon: 'printer', onClick: () => { save.flush(); previewDocument({ kind: kindLabel, doc, store, paidCents: paid(), get extra() { return payLinkBlock(store, id, invoiceShown(store, { ...doc, id }).balanceCents); } }); } }),
-      locked ? null : ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete invoice', onClick: remove }),
-    ].filter(Boolean),
+    title: client || jobRec?.title || doc.number,
+    subtitle: [doc.number, KIND_TAG[kind], client && jobRec ? `${jobRec.number} ${jobRec.title}` : null].filter(Boolean).join(' · '),
+    back: { href: '#/invoices', label: 'Invoices' },
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print / PDF', onClick: printIt })],
+    className: 'mx-page mx-doc invoice-page',
   },
+  statusHost,
+  actionsHost,
   h('div', { class: 'doc-layout' },
     h('div', { class: 'stack' },
-      doc.status === 'void' ? h('div', { class: 'card money-void' }, ui.badge('void', 'neutral'), ' This invoice is void and read-only.') : null,
-      locked && doc.status !== 'void' ? h('div', { class: 'card money-void' }, ui.icon('lock', 16), ` Dated in a closed period (through ${locks.booksThrough}): read-only. Use "${REVERSAL_ACTION.invoices}" for a change.`) : null,
-      h('div', { class: 'card' }, header),
-      h('div', { class: 'card' }, h('h3', null, 'Lines'), editor),
-      !['credit', 'interest', 'deposit'].includes(kind) && (doc.jobId || doc.properInvoice) ? h('div', { class: 'card' }, h('h3', null, 'Proper invoice'), proper) : null,
-      h('div', { class: 'card' }, h('div', { class: 'form-grid' }, notes)),
-      doc.termsText ? h('p', { class: 'muted money-terms' }, doc.termsText) : null),
-    h('aside', { class: 'doc-side stack' },
-      h('div', { class: 'card' }, statusHost),
-      h('div', { class: 'card' }, h('h3', null, 'Totals'), totals),
-      h('div', { class: 'card' }, h('h3', null, kind === 'credit' ? 'Applied' : 'Payments'), paymentsHost),
-      sideHost))));
+      doc.status === 'void' ? note(ui, 'This invoice is void and read-only.', { tone: 'neutral', icon: 'x', className: 'money-void' }) : null,
+      locked && doc.status !== 'void' ? note(ui, `Dated in a closed period (through ${locks.booksThrough}): read-only. Use "${REVERSAL_ACTION.invoices}" for a change.`, { tone: 'neutral', icon: 'lock', className: 'money-void' }) : null,
+      card(ui, { header: 'Details' }, header),
+      card(ui, { header: 'Lines' }, editor),
+      !['credit', 'interest', 'deposit'].includes(kind) && (doc.jobId || doc.properInvoice) ? card(ui, { header: 'Proper invoice' }, proper) : null,
+      card(ui, { header: 'Notes' }, h('div', { class: 'form-grid' }, notes)),
+      doc.termsText ? h('p', { class: 'money-terms' }, doc.termsText) : null),
+    h('aside', { class: 'doc-side stack', 'aria-label': 'Totals and payments' },
+      card(ui, { header: 'Totals' }, totals),
+      paymentsHost,
+      sideHost,
+      ui.listGroup({ className: 'mx-danger' },
+        doc.status !== 'void' && !locked ? ui.listRow({ title: 'Void invoice', danger: true, onClick: voidIt }) : null,
+        locked ? null : ui.listRow({ title: 'Delete invoice', danger: true, onClick: remove })))),
+  bar));
+  drawStatus(); drawPayments(); drawSide();
 
   return () => { offPayments(); save.stop(); };
 }
@@ -856,19 +931,27 @@ const FORM_FIELDS = ['number', 'clientId', 'jobId', 'issueDate', 'dueDate', 'tax
   'taxExemptNumber', 'taxExemptBasis', 'taxExemptDetails', 'exemptionConfirmed', 'holdback', 'kind', 'properInvoice', 'periodFrom', 'periodTo', 'contractRef'];
 
 // ---------- receive payment (4.4) ----------
+/** A customer picker as an inset row with a select (pre-filled from the link). */
+function clientPicker(ui, store, value, onChange, { blank = '— pick a customer —' } = {}) {
+  const clients = store.list('clients').sort((a, b) => a.name.localeCompare(b.name));
+  const f = ui.field({ label: 'Customer', name: 'clientId', type: 'select', rank: 'clients', value, options: ui.recordOptions(clients, 'name', blank) });
+  f.querySelector('select').addEventListener('change', (e) => onChange(e.target.value));
+  return f;
+}
+
 function receiveView(root, ctx) {
   const { store, ui, query } = ctx;
   const { h } = ui;
   const money = moneyFormatter(store.settings());
   let clientId = query.clientId || '';
-  const host = h('div', { class: 'stack' });
+  let saveNow = () => {};
+  const host = h('div');
+  const bar = ui.actionBar({ label: 'Save payment', icon: 'dollar', onClick: () => saveNow(), dataset: { primary: 'save-payment' } });
   const draw = () => {
     ui.clear(host);
-    const clients = store.list('clients').sort((a, b) => a.name.localeCompare(b.name));
-    const pick = ui.field({ label: 'Client', name: 'clientId', type: 'select', rank: 'clients', value: clientId, options: ui.recordOptions(clients, 'name', '— pick a client —') });
-    pick.querySelector('select').addEventListener('change', (e) => { clientId = e.target.value; draw(); });
-    host.append(h('div', { class: 'card' }, h('div', { class: 'form-grid' }, pick)));
-    if (!clientId) return;
+    bar.hidden = !clientId;
+    host.append(card(ui, { header: 'From' }, h('div', { class: 'form-grid' }, clientPicker(ui, store, clientId, (v) => { clientId = v; draw(); }))));
+    if (!clientId) { host.append(ui.empty({ icon: 'dollar', title: 'Pick the customer who paid', text: 'Then enter the amount once. Fishtape splits it across their open invoices, oldest first.', compact: true })); return; }
     const invoices = store.list('invoices');
     const payments = store.list('payments');
     const open = invoices.filter((i) => i.clientId === clientId && !['draft', 'void'].includes(i.status) && invoiceKind(i) !== 'credit' && R.balanceCents(i, payments) > 0)
@@ -879,20 +962,19 @@ function receiveView(root, ctx) {
       ui.field({ label: 'Method', name: 'method', type: 'select', value: 'cheque', options: METHODS }),
       ui.field({ label: 'Reference', name: 'reference', placeholder: 'Cheque #, EFT reference' }));
     const inputs = new Map();
-    const left = h('strong', { class: 'num' });
+    const left = h('span', { class: 'num' });
     const recount = () => {
       const v = ui.readForm(form);
       const used = [...inputs.values()].reduce((s, el) => s + ui.parseMoney(el.value), 0);
       left.textContent = money((v.amountCents || 0) - used);
     };
-    const table = h('div', { class: 'list' }, open.map((i) => {
+    const split = open.map((i) => {
       const bal = R.balanceCents(i, payments);
       const c = R.collectibleCents(i, payments);
-      const el = h('input', { class: 'input num', type: 'number', step: '0.01', min: '0', value: '0.00', 'aria-label': `Amount for ${i.number}`, onInput: recount });
+      const el = h('input', { class: 'mx-inline num', type: 'number', step: '0.01', min: '0', inputmode: 'decimal', value: '0.00', 'aria-label': `Amount for ${i.number}`, onInput: recount });
       inputs.set(i.id, el);
-      return h('div', { class: 'list-row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, `${i.number} · due ${ui.fmtDate(i.dueDate)}`),
-        h('div', { class: 'meta' }, `Balance ${money(bal)}${c !== bal ? ` · collectible ${money(c)}` : ''}`)), el);
-    }));
+      return ui.listRow({ title: `${i.number} · due ${ui.fmtDate(i.dueDate, { month: 'short', day: 'numeric' })}`, subtitle: `Balance ${money(bal)}${c !== bal ? ` · collectible ${money(c)}` : ''}`, accessory: el });
+    });
     const suggest = () => {
       const v = ui.readForm(form);
       const a = R.allocateReceipt(v.amountCents || 0, invoices, payments, { clientId });
@@ -900,7 +982,7 @@ function receiveView(root, ctx) {
       recount();
     };
     form.querySelector('[name=amountCents]').addEventListener('input', suggest);
-    const save = () => {
+    saveNow = () => {
       const v = ui.readForm(form);
       if (!(v.amountCents > 0)) { ui.toast('Enter the amount received', 'error'); return; }
       const allocs = [...inputs].map(([iid, el]) => ({ iid, cents: ui.parseMoney(el.value) })).filter((x) => x.cents > 0);
@@ -915,13 +997,14 @@ function receiveView(root, ctx) {
       draw();
     };
     const credits = R.onAccountCredits(clientId, payments);
-    host.append(h('div', { class: 'card stack' }, h('h3', null, 'One cheque, EFT or deposit'), form,
-      open.length ? [h('p', { class: 'muted' }, 'Split across open invoices, oldest first (disputed amounts and holdback the customer kept are not expected). Edit the split; anything left goes on account.'), table]
-        : h('p', { class: 'muted' }, 'No open invoices: the whole amount goes on account.'),
-      h('div', { class: 'row' }, h('span', { class: 'grow muted' }, 'Left for on account: '), left), h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Save payment', { variant: 'primary', icon: 'dollar', onClick: save }))),
-    credits.length && open.length ? h('div', { class: 'card stack', dataset: { applyCredit: '1' } }, h('h3', null, 'Apply credit'),
-      h('div', { class: 'list' }, credits.map((c) => h('div', { class: 'list-row' }, h('div', { class: 'grow' }, h('div', { class: 'title num' }, money(c.availableCents)), h('div', { class: 'meta' }, `${ui.fmtDate(c.date)} ${c.reference}`)),
-        ui.button('Apply credit', { size: 'sm', onClick: () => ui.formSheet({
+    host.append(
+      card(ui, { header: 'One cheque, EFT or deposit' }, form),
+      ui.listGroup({ header: open.length ? 'Split across open invoices' : 'Split', className: 'mx-list',
+        footer: open.length ? 'Oldest first; disputed amounts and holdback the customer kept are not expected. Edit the split; anything left goes on account.' : 'No open invoices: the whole amount goes on account.' },
+      split, ui.listRow({ title: 'Left for on account', accessory: left, chevron: false })),
+      credits.length && open.length ? h('div', { dataset: { applyCredit: '1' } }, ui.listGroup({ header: 'Apply credit', footer: 'Money this customer paid that is not on an invoice yet.' }, credits.map((c) => ui.listRow({
+        icon: 'dollar', tone: 'teal', title: money(c.availableCents), subtitle: `${ui.fmtDate(c.date)} ${c.reference || ''}`.trim(), value: 'Apply credit',
+        onClick: () => ui.formSheet({
           title: 'Apply on-account credit', submitLabel: 'Apply',
           fields: [
             { label: 'Invoice', name: 'invoiceId', type: 'select', value: open[0].id, options: open.map((i) => ({ value: i.id, label: `${i.number} · ${money(R.balanceCents(i, payments))}` })) },
@@ -933,9 +1016,11 @@ function receiveView(root, ctx) {
             store.add('payments', { invoiceId: v.invoiceId, appliedFromId: c.paymentId, clientId, amountCents: v.cents, date: ui.today(), method: 'transfer', reference: 'On-account credit' });
             syncInvoiceStatus(store, v.invoiceId); recheckHold(ctx, clientId); draw();
           },
-        }) }))))) : null);
+        }),
+      })))) : '');
+    recount();
   };
-  root.append(ui.page({ title: 'Receive payment', subtitle: h('span', null, h('a', { href: '#/invoices' }, 'Invoices'), ' / one payment across several invoices') }, host));
+  root.append(ui.page({ title: 'Receive payment', subtitle: 'One payment across several invoices', back: { href: '#/invoices', label: 'Invoices' }, className: 'is-reading mx-page inv-receive' }, host, bar));
   draw();
   return store.on('payments', () => {});
 }
@@ -947,7 +1032,7 @@ function statementsView(root, ctx) {
   const money = moneyFormatter(store.settings());
   let clientId = query.clientId || '';
   let from = query.from || R.plusDays(ui.today(), -90), to = query.to || ui.today();
-  const host = h('div', { class: 'stack' });
+  const host = h('div');
   const sheetNode = (client, s) => h('div', { class: 'doc-sheet', dataset: { statement: client.id } },
     h('div', { class: 'doc-top' }, h('div', { class: 'doc-brand' }, store.settings().company?.name || ''), h('div', { class: 'doc-title' }, h('div', { class: 'doc-kind' }, 'Statement'), h('div', { class: 'doc-small' }, `${s.from} to ${s.to}`))),
     h('div', { class: 'doc-parties' }, h('div', null, h('div', { class: 'doc-label' }, 'For'), h('div', { class: 'doc-strong' }, client.name), h('div', { class: 'doc-small' }, client.address || ''))),
@@ -960,28 +1045,38 @@ function statementsView(root, ctx) {
       [['Holdback you retained', s.holdbackRetainedCents], ['In dispute', s.disputedCents], ['On account', -s.onAccountCents], ['Credit notes not applied', -s.creditsCents], ['Deposits held', s.depositsUnappliedCents]]
         .filter(([, v]) => v).map(([k, v]) => h('tr', null, h('td', null, k), h('td', { class: 'right' }, money(v)))),
       h('tr', { class: 'grand' }, h('td', null, 'Balance'), h('td', { class: 'right' }, money(s.closingCents))))));
+  let current = null;
+  const email = async () => {
+    if (!current) return;
+    try {
+      const r = await ctx.app.api.post(`/api/v1/statements/${encodeURIComponent(clientId)}/send`, { from, to });
+      ui.toast(`Statement queued to ${r.to}`, 'success');
+    } catch (e) { ui.toast(e.code === 'offline' ? 'Emailing a statement needs a connection.' : e.message, 'error', 5000); }
+  };
+  const bar = ui.actionBar({ label: 'Email statement', icon: 'mail', onClick: email, dataset: { primary: 'email-statement' } },
+    { label: '', icon: 'printer', title: 'Print', onClick: () => current && printNode(sheetNode(current.client, current.s)) });
   const draw = () => {
     ui.clear(host);
-    const clients = store.list('clients').sort((a, b) => a.name.localeCompare(b.name));
     const form = h('div', { class: 'form-grid' },
-      ui.field({ label: 'Client', name: 'clientId', type: 'select', rank: 'clients', value: clientId, options: ui.recordOptions(clients, 'name', '— pick a client —') }),
+      clientPicker(ui, store, clientId, () => {}),
       ui.field({ label: 'From', name: 'from', type: 'date', value: from }), ui.field({ label: 'To', name: 'to', type: 'date', value: to }));
     form.addEventListener('change', () => { const v = ui.readForm(form); clientId = v.clientId; from = v.from; to = v.to; draw(); });
-    host.append(h('div', { class: 'card' }, form));
+    host.append(card(ui, { header: 'Statement for' }, form));
     const client = clientId ? store.get('clients', clientId) : null;
-    if (!client) return;
+    bar.hidden = !client;
+    current = null;
+    if (!client) { host.append(ui.empty({ icon: 'file-text', title: 'Pick a customer', text: 'Their statement shows every charge and credit in the dates, with ageing.', compact: true })); return; }
     const s = R.statement(clientId, { from, to, invoices: store.list('invoices'), payments: store.list('payments') });
-    const node = sheetNode(client, s);
-    host.append(h('div', { class: 'row' }, h('span', { class: 'grow' }),
-      ui.button('Print', { icon: 'printer', onClick: () => printNode(sheetNode(client, s)) }),
-      ui.button('Email', { icon: 'mail', variant: 'primary', onClick: async () => {
-        try {
-          const r = await ctx.app.api.post(`/api/v1/statements/${encodeURIComponent(clientId)}/send`, { from, to });
-          ui.toast(`Statement queued to ${r.to}`, 'success');
-        } catch (e) { ui.toast(e.code === 'offline' ? 'Emailing a statement needs a connection.' : e.message, 'error', 5000); }
-      } })), h('div', { class: 'doc-preview' }, node));
+    current = { client, s };
+    host.append(
+      summary(ui, [
+        { label: 'Balance', value: money(s.closingCents, { whole: true }), tone: s.closingCents > 0 ? 'accent' : null },
+        { label: 'Past due', value: money(s.aging.d30 + s.aging.d60 + s.aging.d90 + s.aging.d90p, { whole: true }), tone: s.aging.d30 + s.aging.d60 + s.aging.d90 + s.aging.d90p ? 'danger' : null },
+        { label: 'Lines', value: String(s.rows.length), hint: `${s.from} to ${s.to}` },
+      ], { label: 'Statement summary' }),
+      h('div', { class: 'inv-statement' }, h('div', { class: 'doc-preview' }, sheetNode(client, s))));
   };
-  root.append(ui.page({ title: 'Statements', subtitle: h('span', null, h('a', { href: '#/invoices' }, 'Invoices'), ' / what a client owes, with ageing') }, host));
+  root.append(ui.page({ title: 'Statements', subtitle: 'What a customer owes, with ageing', back: { href: '#/invoices', label: 'Invoices' }, className: 'mx-page inv-statements' }, host, bar));
   draw();
   const offs = ['invoices', 'payments'].map((c) => store.on(c, draw));
   return () => offs.forEach((f) => f());
@@ -992,46 +1087,46 @@ function collectionsView(root, ctx) {
   const { store, ui } = ctx;
   const { h } = ui;
   const money = moneyFormatter(store.settings());
-  const host = h('div', { class: 'stack' });
+  const host = h('div');
+  let saveAll = () => {};
+  const bar = ui.actionBar({ label: 'Save', icon: 'check', onClick: () => saveAll(), dataset: { primary: 'save-collections' } });
   const draw = () => {
     ui.clear(host);
     const s = store.settings();
     const c = s.collections || {};
     const interest = c.interest || {};
-    const form = h('form', { class: 'stack' },
-      h('h3', null, 'Deposits'),
-      ui.formGrid([
+    const form = h('form', { onSubmit: (e) => { e.preventDefault(); saveAll(); } },
+      card(ui, { header: 'Deposits' }, ui.formGrid([
         { label: 'Default deposit kind', name: 'depModel', type: 'select', value: s.deposits?.defaultModel || 'prepayment', options: ['prepayment', 'security'] },
         { label: 'Default deposit %', name: 'depPct', type: 'number', step: '0.5', min: '0', max: '100', value: s.deposits?.defaultPct ?? '' },
-      ]),
-      h('h3', null, 'Terms and interest'),
-      ui.formGrid([
+      ])),
+      card(ui, { header: 'Terms and interest', footer: 'Interest is charged only on invoices issued with the interest sentence in their terms (Interest Act s.4: the yearly rate is always shown). Interest invoices are exempt (VERIFY with your accountant).' }, ui.formGrid([
         { label: 'Terms printed on invoices', name: 'termsText', type: 'textarea', rows: 2, span: true, value: c.termsText || '' },
         { label: 'Charge interest on overdue accounts', name: 'intOn', type: 'checkbox', value: Boolean(interest.enabled) },
         { label: 'Interest % per year', name: 'intPct', type: 'number', step: '0.1', min: '0', max: '60', value: interest.annualPct ?? '' },
         { label: 'Grace days after the due date', name: 'intGrace', type: 'number', step: '1', min: '0', value: interest.graceDays ?? 0 },
-      ]),
-      h('p', { class: 'muted' }, 'Interest is charged only on invoices issued with the interest sentence in their terms (Interest Act s.4: the yearly rate is always shown). Interest invoices are exempt (VERIFY with your accountant).'),
-      h('h3', null, 'Holds and notices'),
-      ui.formGrid([
+      ])),
+      card(ui, { header: 'Holds and notices' }, ui.formGrid([
         { label: 'Hold work when past due more than (days)', name: 'holdAfter', type: 'number', step: '1', min: '1', value: c.holdAfterDays ?? 60 },
         { label: 'Hold when over the credit limit', name: 'holdLimit', type: 'checkbox', value: c.holdOverLimit !== false },
         { label: 'Billing cutoff notice (days before)', name: 'cutoffDays', type: 'number', step: '1', min: '0', value: c.cutoffNoticeDays ?? 3 },
         { label: 'Remind to close out a complete job after (days)', name: 'closeoutDays', type: 'number', step: '1', min: '1', value: s.closeout?.remindAfterDays ?? 14 },
         { label: 'Prompt payment dates and alarms (Manitoba)', name: 'ppOn', type: 'checkbox', value: s.promptPayment?.enabled !== false },
-      ]));
+      ])));
     const steps = (c.reminders || []).map((x) => ({ ...x }));
-    const stepsHost = h('div', { class: 'stack' });
+    const stepsHost = h('div');
     const drawSteps = () => {
-      ui.clear(stepsHost);
-      stepsHost.append(steps.length ? h('div', { class: 'list' }, steps.map((st, i) => h('div', { class: 'list-row' },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, `${st.dayOffset < 0 ? `${-st.dayOffset} days before` : `${st.dayOffset} days after`} the due date · ${st.channel}`), h('div', { class: 'meta' }, st.subject || '')),
-        h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: st.active !== false, onChange: (e) => { st.active = e.target.checked; } }), h('span', null, 'On')),
-        ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Remove step', onClick: () => { steps.splice(i, 1); drawSteps(); } }))))
-        : h('p', { class: 'muted' }, 'Reminders are off until you add a step.'),
-      h('div', { class: 'row' }, ui.button('Add the suggested steps', { size: 'sm', onClick: () => { for (const p of R.REMINDER_PRESETS) if (!steps.some((x) => x.key === p.key)) steps.push({ ...p }); drawSteps(); } }),
-        ui.button('Add a step', { size: 'sm', variant: 'ghost', onClick: () => ui.formSheet({
-          title: 'Reminder step', fields: [
+      ui.clear(stepsHost).append(ui.listGroup({ header: 'Reminder steps', footer: 'Sent from your company email or texts (Pro and Business). The amount is what is owed less disputes and holdback the customer kept. Texts honour STOP. Save to keep changes.' },
+        steps.length ? steps.map((st, i) => ui.listRow({
+          icon: st.channel === 'sms' ? 'phone' : 'mail', tone: 'blue',
+          title: `${st.dayOffset < 0 ? `${-st.dayOffset} days before` : `${st.dayOffset} days after`} the due date`, subtitle: [st.channel, st.subject].filter(Boolean).join(' · '),
+          accessory: h('span', { class: 'mx-badges' },
+            h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: st.active !== false, 'aria-label': 'Step on', onChange: (e) => { st.active = e.target.checked; } }),
+            ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Remove step', onClick: () => { steps.splice(i, 1); drawSteps(); } })),
+        })) : ui.listRow({ title: 'Reminders are off until you add a step', chevron: false }),
+        ui.listRow({ icon: 'list', tone: 'green', title: 'Add the suggested steps', onClick: () => { for (const p of R.REMINDER_PRESETS) if (!steps.some((x) => x.key === p.key)) steps.push({ ...p }); drawSteps(); } }),
+        ui.listRow({ icon: 'plus', tone: 'gray', title: 'Add a step', onClick: () => ui.formSheet({
+          title: 'Reminder step', submitLabel: 'Add step', fields: [
             { label: 'Days after the due date (negative: before)', name: 'dayOffset', type: 'number', step: '1', value: 7, required: true },
             { label: 'Channel', name: 'channel', type: 'select', value: 'email', options: ['email', 'sms'] },
             { label: 'Subject', name: 'subject', span: true, value: 'Invoice {number} is overdue' },
@@ -1041,7 +1136,7 @@ function collectionsView(root, ctx) {
         }) })));
     };
     drawSteps();
-    const saveAll = () => {
+    saveAll = () => {
       const v = ui.readForm(form);
       store.saveSettings({
         deposits: { ...(s.deposits || {}), defaultModel: v.depModel, defaultPct: v.depPct == null ? null : Number(v.depPct) },
@@ -1070,44 +1165,40 @@ function collectionsView(root, ctx) {
       for (const [cid, list] of byClient) { store.add('invoices', { ...R.interestInvoice(cid, list, { today: ui.today() }), number: store.nextNumber('invoice') }); n++; }
       ui.toast(`${n} interest invoice${n === 1 ? '' : 's'} drafted. Check and send them.`, 'success', 5000);
     };
-    host.append(h('div', { class: 'card' }, form), h('div', { class: 'card stack' }, h('h3', null, 'Reminder steps'), h('p', { class: 'muted' }, 'Sent from your company email or texts (Pro and Business). The amount is what is owed less disputes and holdback the customer kept. Texts honour STOP.'), stepsHost),
-      h('div', { class: 'row' }, ui.button('Charge interest now', { onClick: charge }), h('span', { class: 'grow' }), ui.button('Save', { variant: 'primary', onClick: saveAll })),
-      h('p', { class: 'muted' }, `Unbilled interest today: ${money(R.interestCharges(store.list('invoices'), store.list('payments'), { annualPct: interest.annualPct, graceDays: interest.graceDays, asOf: ui.today() }).reduce((t, x) => t + x.cents, 0))}.`));
+    const unbilled = R.interestCharges(store.list('invoices'), store.list('payments'), { annualPct: interest.annualPct, graceDays: interest.graceDays, asOf: ui.today() }).reduce((t, x) => t + x.cents, 0);
+    host.append(form, stepsHost,
+      ui.listGroup({ header: 'Interest', footer: 'Drafts one interest invoice per customer; never the same period twice.' },
+        ui.listRow({ icon: 'dollar', tone: 'amber', title: 'Charge interest now', value: `${money(unbilled)} unbilled`, onClick: charge })));
   };
-  root.append(ui.page({ title: 'Collections', subtitle: h('span', null, h('a', { href: '#/invoices' }, 'Invoices'), ' / deposits, interest, reminders and holds') }, host));
+  root.append(ui.page({ title: 'Collections', subtitle: 'Deposits, interest, reminders and holds', back: { href: '#/invoices', label: 'Invoices' }, className: 'is-reading mx-page inv-collections' }, host, bar));
   draw();
   return store.on('settings', () => {});
 }
 
 // ---------- ready to bill (4.7) ----------
+const READY_ICON = { ticket: ['pen', 'purple'], 'change-order': ['edit', 'blue'], tm: ['clock', 'amber'], complete: ['check', 'green'], holdback: ['lock', 'orange'], dispute: ['alert', 'red'], delivery: ['send', 'blue'] };
 function readyView(root, ctx) {
-  const { store, ui, nav } = ctx;
+  const { store, ui } = ctx;
   const { h } = ui;
-  const host = h('div', { class: 'stack' });
+  const host = h('div');
   const draw = () => {
     ui.clear(host);
     const src = { ...sources(store), dayOf: ui.localDay };
     const rows = R.readyToBill(src, { asOf: ui.today() });
     const lag = R.invoiceLagDays({ jobs: src.jobs, fieldTickets: src.fieldTickets, invoices: src.invoices, asOf: ui.today() });
     const d = R.dso({ invoices: src.invoices, payments: src.payments, asOf: ui.today() });
-    host.append(h('div', { class: 'grid money-stats' },
-      ui.stat({ label: 'Ready to bill', value: String(rows.length), hint: rows.length ? `oldest ${rows[0].ageDays} days` : 'nothing waiting', tone: rows.length ? 'accent' : null }),
-      ui.stat({ label: 'Invoice lag', value: lag.medianDays == null ? '—' : `${lag.medianDays} days`, hint: `median, ${lag.count} in the last 90 days` }),
-      ui.stat({ label: 'Days sales outstanding', value: d.days == null ? '—' : `${d.days} days`, hint: 'last 90 days' })),
-    ui.table({
-      columns: [
-        { key: 'age', label: 'Age', align: 'right', render: (r) => `${r.ageDays} d`, sort: (r) => r.ageDays },
-        { key: 'what', label: 'What', render: (r) => r.label, sort: (r) => r.label },
-        { key: 'kind', label: 'Kind', render: (r) => ui.badge(r.kind.replace('-', ' '), r.kind === 'dispute' ? 'warning' : 'neutral'), sort: (r) => r.kind },
-        { key: 'go', label: '', render: (r) => ui.button('Open', { size: 'sm', href: r.href }) },
-      ],
-      rows, onRowClick: (r) => nav(r.href),
-      empty: ui.empty({ icon: 'check', title: 'Nothing waiting to bill', text: 'Signed tickets, approved change orders, unbilled T&M, finished jobs and holdback due show up here.' }),
-    }));
+    host.append(summary(ui, [
+      { label: 'Ready to bill', value: String(rows.length), hint: rows.length ? `oldest ${rows[0].ageDays} d` : 'nothing waiting', tone: rows.length ? 'accent' : null },
+      { label: 'Invoice lag', value: lag.medianDays == null ? '—' : `${lag.medianDays} d`, hint: `median of ${lag.count}` },
+      { label: 'DSO', value: d.days == null ? '—' : `${d.days} d`, hint: 'last 90 days' },
+    ], { label: 'Billing speed' }),
+    rows.length ? ui.listGroup({ header: `Oldest first · ${rows.length}`, className: 'mx-list', footer: 'Invoice lag: days from work done to invoice sent. DSO: days sales outstanding.' }, rows.map((r) => {
+      const [ic, tone] = READY_ICON[r.kind] || ['receipt', 'gray'];
+      return ui.listRow({ icon: ic, tone, title: r.label, subtitle: r.kind.replace('-', ' '), value: `${r.ageDays} d`, href: r.href, multiline: true, badge: r.kind === 'dispute' ? ui.badge('dispute', 'warning') : null });
+    })) : ui.empty({ icon: 'check', title: 'Nothing waiting to bill', text: 'Signed tickets, approved change orders, unbilled T&M, finished jobs and holdback due show up here.' }));
   };
-  root.append(ui.page({ title: 'Ready to bill', subtitle: h('span', null, h('a', { href: '#/invoices' }, 'Invoices'), ' / what can be invoiced now, oldest first') }, host));
+  root.append(ui.page({ title: 'Ready to bill', subtitle: 'What can be invoiced now', back: { href: '#/invoices', label: 'Invoices' }, className: 'is-reading mx-page inv-ready' }, host));
   draw();
   const offs = ['invoices', 'jobs', 'fieldTickets', 'timeEntries'].map((c) => store.on(c, draw));
   return () => offs.forEach((f) => f());
 }
-

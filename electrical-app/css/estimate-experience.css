@@ -2,6 +2,9 @@
    the Apple-style flow from docs/ux/flow-guide.md on top of the app.css components. Tokens only.
    Building blocks: js/lib/money-ui.js (card, summary, details, note). */
 
+/* A screen's action bar can wait until there is something to act on (Receive payment before a customer). */
+.action-bar[hidden] { display: none !important; }
+
 /* ---- summary tiles under the title ---- */
 .mx-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: var(--s2); margin: 0 0 var(--s5); }
 .mx-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: var(--tap); padding: var(--s3) var(--s4); border: 0; border-radius: var(--r-group); background: var(--surface); color: var(--text); text-align: left; text-decoration: none; font: inherit; }

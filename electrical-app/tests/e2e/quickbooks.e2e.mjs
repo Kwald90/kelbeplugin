@@ -635,7 +635,7 @@ try {
   await step('office sends an invoice; its badge reaches "In QuickBooks"', async () => {
     const id = await olive.evaluate(`(() => { const s = kelbe.store; const c = s.list("clients").find((x) => /Residence$/.test(x.name)); const inv = s.add("invoices", { number: s.nextNumber("invoice"), clientId: c.id, status: "draft", issueDate: "2026-10-20", dueDate: "2026-11-03", lines: [{ description: "Service call", qty: 2, unitCents: 9500, kind: "labour", labourHours: 2 }], taxProvince: "MB", taxTreatment: "pst-all", taxes: ${J(MB_TAXES)}, taxPct: 12, notes: "" }); return inv.id; })()`);
     await olive.goto(`/#/invoices/${id}`);
-    await olive.waitFor('/Mark sent/.test(document.querySelector("main aside")?.innerText || "")', 'the draft');
+    await olive.waitFor('/Mark sent/.test(document.querySelector("main")?.innerText || "")', 'the draft');
     await olive.click('Mark sent', 'main');
     await synced(olive);
     await drain('the push');
