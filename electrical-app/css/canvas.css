@@ -506,3 +506,28 @@ body.canvas-open .toasts { bottom: calc(76px + env(safe-area-inset-bottom)); }
 .cv-arc { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; }
 .cv-arc svg { opacity: 0.7; flex: none; }
 .cv-arc-range { width: 104px; max-width: 34vw; accent-color: var(--accent-fill, #f5b301); cursor: ew-resize; }
+
+/* ---------- editor chrome, Apple-style (CSS only: no change to drawing, gestures or the stabilizer) ---------- */
+/* Narrow phones: the right toolbar is about 260px wide, so the title pill gives way instead of sliding under it. */
+@media (max-width: 760px) { .cv-top-left { max-width: calc(100vw - 296px); min-width: 0; overflow: hidden; } .cv-top-left .cv-title { flex: 1 1 auto; min-width: 0; } }
+/* iPad (touch, wide): 44pt toolbar targets. Phones keep the compact 38px set so every button fits. */
+@media (min-width: 761px) and (pointer: coarse) {
+  .cv-top-left .cv-btn, .cv-top-right .cv-btn, .cv-sheetbar .cv-btn { width: 44px; height: 44px; }
+  .cv-title { height: 44px; }
+  .cv-zoom .cv-btn, .cv-zoom-label { height: 44px; }
+  .cv-zoom .cv-btn { width: 44px; }
+}
+/* Bars read as material over the paper, like iOS toolbars. */
+.cv-bar, .cv-wheel { background: var(--material); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-color: var(--separator); }
+.cv-pop, .cv-findings { border-color: var(--separator); border-radius: var(--r-group); }
+/* Sheets opened from the editor: the grouped background and inset-list rows (the shared .list keeps a
+   border inside sheets; here the rows sit on --bg like iOS Settings). */
+body.canvas-open .sheet:not(.cv-full), body.canvas-open .sheet:not(.cv-full) .sheet-foot { background: var(--bg); }
+body.canvas-open .sheet .list { border: 0; background: var(--surface); border-radius: var(--r-group); }
+body.canvas-open .sheet .list-row { position: relative; min-height: var(--row); border-bottom: 0; }
+body.canvas-open .sheet .list-row + .list-row::before { content: ""; position: absolute; top: 0; left: 52px; right: 0; border-top: .5px solid var(--separator); pointer-events: none; }
+body.canvas-open .sheet .list-row > svg:first-child { flex: none; color: var(--accent); }
+body.canvas-open .sheet .list-row .title { font-weight: 500; font-size: var(--fs-body); line-height: var(--lh-body); }
+body.canvas-open .sheet .list-row .meta { font-size: var(--fs-subhead); line-height: var(--lh-subhead); }
+body.canvas-open .sheet .cv-symbol, body.canvas-open .sheet .cv-feature { background: var(--surface); border-color: transparent; border-radius: var(--r-group); }
+body.canvas-open .sheet .cv-symbol.on { border-color: var(--accent-fill); }
