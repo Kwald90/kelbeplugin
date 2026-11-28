@@ -70,6 +70,15 @@
         "null"
       ],
       "maxLength": 20
+    },
+    "noticeRev": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "The revision of Fishtape's own notice wording the answer was given to (lib/location-policy.js NOTICE_REVISION). An older one asks again."
     }
   },
   "additionalProperties": true

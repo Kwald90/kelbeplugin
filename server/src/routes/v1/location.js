@@ -10,6 +10,37 @@ import { errorResponses, tenantCtx } from '../util.js';
 
 /** @param {import('fastify').FastifyInstance} app */
 export default async function locationRoutes(app, { db }) {
+  // GET /api/v1/location/stops: the supplier stops Automatic day watches on a worker's phone
+  // (electrical-app/js/lib/auto-day-device.js). Crews can't read the suppliers themselves (vendors
+  // needs the invoices permission), so this hands any member with the time clock just the name and
+  // the circle of each active supplier with a located address: no account numbers, contacts, terms
+  // or notes. A supplier's business address is not personal information.
+  app.get('/api/v1/location/stops', {
+    config: { auth: 'tenant' },
+    schema: {
+      tags: ['time'],
+      summary: 'Supplier stops for Automatic day: name and circle of each supplier with a location',
+      response: errorResponses,
+    },
+  }, async (req, reply) => {
+    const p = req.principal;
+    if (p.kind !== 'session' || !p.perms?.has('time')) throw forbidden('Supplier stops are for people using the time clock in the app.');
+    reply.header('Cache-Control', 'no-store');
+    return db.withTenant(tenantCtx(p), async (tx) => {
+      const { rows } = await tx.query(
+        `SELECT id, data->>'name' AS name, data->>'companyName' AS company, data->'site' AS site
+           FROM vendors
+          WHERE tenant_id = $1 AND deleted_at IS NULL AND jsonb_typeof(data->'site') = 'object'
+            AND COALESCE(data->>'active', 'true') <> 'false'
+          ORDER BY id LIMIT 500`,
+        [tx.tenantId]);
+      const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const suppliers = rows.map((r) => ({ id: r.id, name: String(r.name || r.company || 'Supplier').slice(0, 100), lat: num(r.site?.lat), lng: num(r.site?.lng), radiusM: num(r.site?.radiusM) }))
+        .filter((s) => s.lat != null && s.lng != null && Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180);
+      return { suppliers };
+    });
+  });
+
   app.get('/api/v1/location/live', {
     config: { auth: 'tenant' },
     schema: {

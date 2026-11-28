@@ -54,7 +54,7 @@ export function ensureConsent(ctx, employeeId) {
 export function saveConsent(ctx, employeeId, choice) {
   const { store } = ctx;
   const rec = consentRecord(employeeId, store.settings(), choice, { via: isNative() ? 'ios' : 'web' });
-  if (store.get('locationConsents', rec.id)) store.update('locationConsents', rec.id, { choice: rec.choice, at: rec.at, via: rec.via });
+  if (store.get('locationConsents', rec.id)) store.update('locationConsents', rec.id, { choice: rec.choice, at: rec.at, via: rec.via, noticeRev: rec.noticeRev });
   else store.add('locationConsents', rec);
   store.log('location-consent', `Location ${rec.choice === 'granted' ? 'allowed' : 'declined'} (policy v${rec.policyVersion})`, 'locationConsents', rec.id);
   return rec;
@@ -176,13 +176,14 @@ export function settingsForm(ctx) {
       h('h3', { style: { margin: 0 } }, 'Location while clocked in'),
       ui.field({ label: 'Use location on the time clock', name: 'enabled', type: 'checkbox', value: ls.enabled, span: true }),
       h('label', { class: 'field' }, h('span', null, 'Policy shown to each worker before their first clock-in'), text,
-        h('span', { class: 'hint' }, 'Workers are asked again whenever you change this text, the live map or the retention period.')),
+        h('span', { class: 'hint' }, 'Workers are asked again whenever you change this text, the live map, Automatic day or the retention period.')),
       h('div', null, ui.button('Use the default wording', { size: 'sm', variant: 'ghost', onClick: () => { text.value = defaultPolicyText(settings.company?.name); } })),
       ui.formGrid([
         { label: 'Default site radius (m)', name: 'defaultRadiusM', type: 'number', min: '30', max: '2000', step: '10', value: ls.defaultRadiusM },
         { label: 'Delete raw location points after (days)', name: 'retentionDays', type: 'number', min: '7', max: '730', value: ls.retentionDays, hint: '90 recommended. Time entries are kept.' },
       ]),
       ui.field({ label: 'Live crew map while clocked in (managers see each person\'s latest location)', name: 'liveCrewMap', type: 'checkbox', value: ls.liveCrewMap, span: true }),
+      ui.field({ label: 'Workers may turn on Automatic day on their own phone (clocked in when they leave home on a work day, out when they get home)', name: 'autoDay', type: 'checkbox', value: ls.autoDay, span: true }),
       h('p', { class: 'muted loc-small', style: { margin: 0 } }, 'Off by default. Turning it on is a bigger privacy step: workers are told and asked again, and every view of the map is logged.')),
     h('div', { class: 'card stack' },
       h('h3', { style: { margin: 0 } }, 'Timesheets and payroll'),
@@ -198,9 +199,9 @@ export function settingsForm(ctx) {
     const v = ui.readForm(form);
     const next = {
       enabled: !!v.enabled, policyText: String(v.policyText || '').trim() === defaultPolicyText(settings.company?.name).trim() ? '' : String(v.policyText || '').trim().slice(0, 8000),
-      defaultRadiusM: clampRadius(v.defaultRadiusM, 150), retentionDays: clampRetention(v.retentionDays), liveCrewMap: !!v.liveCrewMap,
+      defaultRadiusM: clampRadius(v.defaultRadiusM, 150), retentionDays: clampRetention(v.retentionDays), liveCrewMap: !!v.liveCrewMap, autoDay: !!v.autoDay,
     };
-    const changed = next.policyText !== (ls.policyText || '') || next.liveCrewMap !== ls.liveCrewMap || next.retentionDays !== ls.retentionDays;
+    const changed = next.policyText !== (ls.policyText || '') || next.liveCrewMap !== ls.liveCrewMap || next.retentionDays !== ls.retentionDays || next.autoDay !== ls.autoDay;
     next.policyVersion = ls.policyVersion + (changed ? 1 : 0);
     store.saveSettings({ location: next, payroll: { ...(settings.payroll || {}), otRule: v.otRule, weekStartsOn: Number(v.weekStartsOn), format: v.format } });
     ui.toast(changed ? 'Saved. Workers will see the new policy at their next clock-in.' : 'Saved', 'success', 3500);

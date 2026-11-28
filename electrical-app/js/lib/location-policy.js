@@ -2,8 +2,12 @@
 // see before their first clock-in with location, and their consent records. Pure; see
 // docs/compliance/privacy.md ("Location while clocked in") for why each default is what it is.
 //
-// settings.location = { enabled, policyText, policyVersion, defaultRadiusM, retentionDays, liveCrewMap }
-// locationConsents record: { id: 'lc-<employeeId>-v<version>', employeeId, policyVersion, choice: 'granted'|'declined', at, via }
+// settings.location = { enabled, policyText, policyVersion, defaultRadiusM, retentionDays, liveCrewMap, autoDay }
+// locationConsents record: { id: 'lc-<employeeId>-v<version>', employeeId, policyVersion, noticeRev, choice: 'granted'|'declined', at, via }
+//
+// NOTICE_REVISION: Fishtape's own wording (the default text and the facts shown under every
+// notice) changes with the app. An answer given to an older wording does not count, so everyone is
+// asked again once when it changes (2 = Automatic day, 2026-11).
 
 export const RETENTION_DEFAULT_DAYS = 90;
 export const RETENTION_MIN_DAYS = 7;
@@ -15,7 +19,11 @@ export const LOCATION_DEFAULTS = Object.freeze({
   defaultRadiusM: 150,
   retentionDays: RETENTION_DEFAULT_DAYS,
   liveCrewMap: false,
+  autoDay: true,
 });
+
+/** The revision of Fishtape's own notice wording an answer must have been given to (see above). */
+export const NOTICE_REVISION = 2;
 
 export const clampRetention = (d) => {
   const n = Math.round(Number(d));
@@ -29,6 +37,7 @@ export function locationSettings(settings) {
   s.policyVersion = Math.max(1, Math.round(Number(s.policyVersion)) || 1);
   s.enabled = s.enabled !== false;
   s.liveCrewMap = s.liveCrewMap === true;
+  s.autoDay = s.autoDay !== false;
   return s;
 }
 
@@ -36,17 +45,19 @@ export function locationSettings(settings) {
 export function defaultPolicyText(companyName = 'Your employer') {
   const co = String(companyName || '').trim() || 'Your employer';
   return [
-    `${co} uses Fishtape to fill in your timesheet from where you are while you are clocked in: which job you are at, and the time you spend driving between jobs.`,
+    `${co} uses Fishtape to fill in your timesheet from where you are while you are clocked in: which job you are at, and the time you spend driving between jobs and suppliers.`,
     '',
-    'What is recorded: your location when you clock in, clock out, start travel or arrive at a job. In the iPhone and iPad app, if you allow it, the app also notices when you arrive at or leave a job site, without tracking your route.',
+    'What is recorded: your location when you clock in, clock out, start travel or arrive at a job. In the iPhone and iPad app, if you allow it, the app also notices when you arrive at or leave a job site or a supplier, without tracking your route.',
     '',
-    'When: only while you are clocked in. Clocking out stops it. Nothing is recorded on breaks you take off the clock, on your way home after clocking out, or on days off.',
+    'When: while you are clocked in. Clocking out stops it. Nothing is recorded on breaks you take off the clock, on your way home after clocking out, or on days off.',
     '',
-    'Why: to record your hours and travel time against the right job, and to check timesheets before payroll. It is not sold or used for advertising.',
+    'Automatic day is your choice, on your own phone, and off unless you turn it on. You set your home and your work days. On those days the app watches one circle around your home while you are off the clock: leaving it inside your work hours clocks you in as paid travel, arriving at job sites and suppliers switches you between work and travel, and getting home clocks you out. Your home location stays on your phone and is never sent to the company. While you drive on the clock the phone adds up the kilometres: only the total for each drive is kept, never the route. You can see and fix your whole day under Time clock.',
     '',
-    'Who sees it: you can see every location record about you under Time clock > My location. Your foreman and the office see your time entries, including how far a clock-in was from the job site.',
+    'Why: to record your hours, travel time and kilometres against the right job, and to check timesheets before payroll. It is not sold or used for advertising.',
     '',
-    'Your choice: you can say no and still clock in; your foreman may then ask you to confirm your times. You can change your answer at any time under Time clock > My location.',
+    'Who sees it: you can see every location record about you under Time clock > My location. Your foreman and the office see your time entries, including how far a clock-in was from the job site, the kilometres of each drive, and which entries the app made by itself.',
+    '',
+    'Your choice: you can say no and still clock in; your foreman may then ask you to confirm your times. You can change your answer, or turn Automatic day off, at any time under Time clock > My location.',
     '',
     `Questions or a request to see or correct your information: ask ${co}'s office.`,
   ].join('\n');
@@ -64,6 +75,9 @@ export function policyFacts(settings) {
       ? 'Live crew map is ON: managers can see your latest location on a map, only while you are clocked in.'
       : 'Live crew map is off: managers see time entries, not where you are right now.',
     'Each job site has a radius (usually 150 m); arriving inside it counts as being at the job.',
+    s.autoDay
+      ? 'Automatic day is available: each worker can turn it on for their own phone. It is off unless you turn it on, and your home location never leaves your phone.'
+      : 'Automatic day is turned off for this company.',
   ];
 }
 
@@ -72,7 +86,7 @@ export const consentId = (employeeId, version) => `lc-${String(employeeId).repla
 /** This person's answer for the current policy version, or null if not asked yet. */
 export function currentConsent(consents, employeeId, settings) {
   const v = locationSettings(settings).policyVersion;
-  return (consents || []).filter((c) => c.employeeId === employeeId && Number(c.policyVersion) === v)
+  return (consents || []).filter((c) => c.employeeId === employeeId && Number(c.policyVersion) === v && (Number(c.noticeRev) || 1) >= NOTICE_REVISION)
     .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0] || null;
 }
 
@@ -93,7 +107,7 @@ export function locationState(consents, employeeId, settings) {
 /** The record to save for an answer. */
 export function consentRecord(employeeId, settings, choice, { at = new Date().toISOString(), via = 'web' } = {}) {
   const v = locationSettings(settings).policyVersion;
-  return { id: consentId(employeeId, v), employeeId, policyVersion: v, choice: choice === 'granted' ? 'granted' : 'declined', at, via };
+  return { id: consentId(employeeId, v), employeeId, policyVersion: v, noticeRev: NOTICE_REVISION, choice: choice === 'granted' ? 'granted' : 'declined', at, via };
 }
 
 /** Points older than the retention window (the server deletes them too; devices prune locally). */

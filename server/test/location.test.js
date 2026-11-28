@@ -322,3 +322,33 @@ describe("an employee link never hands over someone's location history", { skip 
     assert.equal((await call(app, { method: 'PATCH', url: `/api/v1/members/${me.id}`, token: A.token, body: { employeeId: 'emp-o' } })).status, 200);
   });
 });
+
+describe('Automatic day on the server', { skip }, () => {
+  test('crews get the supplier stops (name and circle only) without reading the suppliers', async () => {
+    const add = async (id, data) => assert.equal((await call(app, { method: 'POST', url: '/api/v1/vendors', token: A.token, body: { id, ...data } })).status, 201);
+    await add('v-eecol', { name: 'EECOL Winnipeg', address: '123 Supply Rd', accountNumber: 'ACCT-99', email: 'rep@eecol.test', site: { lat: 49.9, lng: -97.1, radiusM: 120, source: 'geocode', label: '123 Supply Rd' } });
+    await add('v-noaddr', { name: 'Nedco', address: '' });
+    await add('v-old', { name: 'Old Supply', active: false, site: { lat: 49.8, lng: -97.2, radiusM: 100 } });
+    assert.equal((await call(app, { url: '/api/v1/vendors/v-eecol', token: w1.token })).status, 403, 'an electrician cannot read suppliers');
+    const r = await call(app, { url: '/api/v1/location/stops', token: w1.token });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.deepEqual(r.body.suppliers, [{ id: 'v-eecol', name: 'EECOL Winnipeg', lat: 49.9, lng: -97.1, radiusM: 120 }]);
+    assert.doesNotMatch(JSON.stringify(r.body), /ACCT-99|rep@eecol/);
+    assert.equal((await call(app, { url: '/api/v1/location/stops', token: keyA })).status, 403, 'not for API keys');
+    assert.deepEqual((await call(app, { url: '/api/v1/location/stops', token: B.token })).body.suppliers, [], 'another company sees none of them');
+  });
+
+  test('automatic entries (source auto, km, supplier, waiting for a job) and the new notice answer validate', async () => {
+    const r = await pushOne(w1.token, { collection: 'timeEntries', id: 'te-auto', op: 'upsert', data: {
+      employeeId: 'emp-1', jobId: null, kind: 'travel', supplierId: 'v-eecol', source: 'auto', locStatus: 'auto', distanceM: 18400, autoPending: true,
+      clockIn: iso(90), clockOut: iso(60), breakMins: 0, approved: false } });
+    assert.equal(r.status, 'ok', JSON.stringify(r));
+    assert.equal((await pushOne(w1.token, { collection: 'timeEntries', id: 'te-auto-bad', op: 'upsert', data: { employeeId: 'emp-1', kind: 'travel', distanceM: -5, clockIn: iso(50), clockOut: iso(40) } })).status, 'rejected');
+    const c = await pushOne(w1.token, { collection: 'locationConsents', id: 'lc-emp-1-v9', op: 'upsert', data: { employeeId: 'emp-1', policyVersion: 9, noticeRev: 2, choice: 'granted', at: iso(), via: 'ios' } });
+    assert.equal(c.status, 'ok', JSON.stringify(c));
+    const row = (await t.superPool.query("SELECT data FROM time_entries WHERE tenant_id = $1 AND id = 'te-auto'", [A.tenantId])).rows[0].data;
+    assert.equal(row.distanceM, 18400);
+    assert.equal(row.source, 'auto');
+  });
+});
