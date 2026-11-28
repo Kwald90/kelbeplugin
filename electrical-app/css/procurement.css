@@ -1,18 +1,14 @@
-/* Procurement / long-lead log (modules/procurement.js). Tokens only. Loaded by the module. */
-.pr-stats { grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
-.pr-toolbar { gap: var(--s2); align-items: center; flex-wrap: wrap; }
-.pr-filter { max-width: 320px; }
-.pr-tabs { margin: var(--s2) 0; }
-.pr-desc { font-weight: 600; }
-.pr-sub { font-size: var(--fs-sm); }
-.pr-risk { color: var(--danger); font-weight: 600; }
-.pr-statuscell { display: inline-flex; align-items: center; gap: var(--s1); flex-wrap: wrap; }
+/* Procurement / long-lead log (modules/procurement.js). Tokens only. Loaded by the module.
+   The list is ui.statusCard + an inset Job row + ui.segmented + one inset group per job. */
+.pr-page .status-card { margin-bottom: var(--s4); }
+.pr-filter-group { margin-bottom: var(--s4); }
+.pr-filter-group .ios-row-value { max-width: 65%; }
+.pr-seg { margin: 0 0 var(--s5); }
+.pr-hint { margin-top: calc(-1 * var(--s3)); }
 .pr-riskline { display: flex; align-items: center; gap: var(--s2); }
 .pr-risknote { font-size: var(--fs-sm); }
-
-@media (max-width: 720px) {
-  .pr-stats { grid-template-columns: 1fr 1fr; }
-  .pr-filter { max-width: none; }
+@media (max-width: 480px) {
+  .pr-group .badge { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Printable procurement / long-lead log. */

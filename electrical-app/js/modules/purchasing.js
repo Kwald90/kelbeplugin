@@ -73,15 +73,6 @@ export function canPurchase(ctx) {
 
 // ---------- shared ----------
 
-const SECTIONS = [
-  { id: 'bills', label: 'Bills and receipts', href: '#/purchasing' },
-  { id: 'orders', label: 'Purchase orders', href: '#/purchasing/orders' },
-  { id: 'vendors', label: 'Suppliers', href: '#/purchasing/vendors' },
-];
-function subnav(ctx, active) {
-  return ctx.ui.tabs(SECTIONS.map((s) => ({ id: s.id, label: s.label })), active, (id) => ctx.nav(SECTIONS.find((s) => s.id === id).href));
-}
-
 const vendorMap = (store) => new Map(store.list('vendors').map((v) => [v.id, v]));
 const jobMap = (store) => new Map(store.list('jobs').map((j) => [j.id, j]));
 const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '—');
@@ -183,16 +174,21 @@ function inBillTab(tab, b, today) {
   return b.status === tab;
 }
 
+/**
+ * Purchasing home (#/purchasing): what is owed on top (a status card), Purchase orders and Suppliers
+ * as rows, then search, a filter row and the bills and receipts as an inset list. "New bill" is the
+ * action bar; a new receipt is its small secondary button.
+ */
 function renderBills(root, ctx) {
-  const { store, ui, nav, query, auth } = ctx;
+  const { store, ui, query, auth } = ctx;
   const { h } = ui;
   let tab = BILL_TABS.some((t) => t.id === query.tab) ? query.tab : 'all';
   // Opens on the "Working on" job (lib/job-focus.js); "Show all" lifts it until the focus changes.
   let showAll = false;
   const listJob = () => (showAll ? '' : jobFocus(store, auth));
   let q = '';
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
+  const host = h('div');
+  const listHost = h('div');
   const money = moneyFormatter(store.settings());
 
   const draw = () => {
@@ -201,53 +197,63 @@ function renderBills(root, ctx) {
     const all = store.list('bills', focusFilter(listJob()), { omit: ['receipt'] });
     const sum = purchasingSummary(all, today);
     const counts = Object.fromEntries(BILL_TABS.map((t) => [t.id, all.filter((b) => inBillTab(t.id, b, today)).length]));
-    h(host, null,
+    const openOrders = store.count('purchaseOrders', (p) => poOpen(p));
+    const vendors = store.count('vendors', (v) => vendorActive(v));
+    host.append(...[
       focusNote(ctx, listJob(), () => { showAll = true; draw(); }),
-      h('div', { class: 'grid money-stats' },
-        ui.stat({ label: 'To pay', value: money(sum.toPayCents, { whole: true }), hint: `${sum.toPay} bill${sum.toPay === 1 ? '' : 's'}`, tone: 'accent' }),
-        ui.stat({ label: 'Overdue', value: money(sum.overdueCents, { whole: true }), hint: `${sum.overdue} past due`, tone: sum.overdue ? 'danger' : null }),
-        ui.stat({ label: 'Spent this month', value: money(sum.monthCents, { whole: true }), hint: 'Bills and receipts, refunds netted off' })),
-      h('div', { class: 'row' },
-        ui.tabs(BILL_TABS.map((t) => ({ id: t.id, label: t.id === 'all' ? `All ${counts.all}` : `${t.label}${counts[t.id] ? ` ${counts[t.id]}` : ''}` })), tab, (t) => { tab = t; draw(); }),
-        h('span', { class: 'grow' }),
-        ui.searchBox('Search supplier, number, job', (v) => { q = v; drawTable(); }, q)),
-      tableHost);
-    drawTable();
+      ui.statusCard({
+        tone: sum.overdue ? 'warning' : 'neutral', icon: sum.overdue ? 'alert' : 'dollar', eyebrow: 'To pay', label: 'To pay',
+        title: money(sum.toPayCents, { whole: true }),
+        meta: [`${sum.toPay} bill${sum.toPay === 1 ? '' : 's'}`, sum.overdue ? `${money(sum.overdueCents, { whole: true })} overdue (${sum.overdue})` : 'none overdue',
+          `${money(sum.monthCents, { whole: true })} spent this month`].join(' · '),
+        action: sum.overdue && tab !== 'overdue' ? ui.button('Show overdue', { icon: 'alert', onClick: () => { tab = 'overdue'; draw(); } }) : null,
+        dataset: { puToPay: String(sum.toPayCents) },
+      }),
+      ui.listGroup({ className: 'pu-sections' },
+        ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Purchase orders', value: openOrders ? `${openOrders} open` : null, href: '#/purchasing/orders' }),
+        ui.listRow({ icon: 'users', tone: 'purple', title: 'Suppliers', value: vendors ? String(vendors) : null, href: '#/purchasing/vendors' })),
+      h('div', { class: 'pu-filter' }, ui.tabs(BILL_TABS.map((t) => ({ id: t.id, label: counts[t.id] ? `${t.label} ${counts[t.id]}` : t.label })), tab, (t) => { tab = t; draw(); })),
+      listHost,
+    ].filter(Boolean));
+    drawList();
 
-    function drawTable() {
-      const vendors = vendorMap(store), jobs = jobMap(store);
-      const rows = all.filter((b) => inBillTab(tab, b, today) && billMatches(b, q, { vendors, jobs }))
+    function drawList() {
+      const vmap = vendorMap(store), jobs = jobMap(store);
+      const rows = all.filter((b) => inBillTab(tab, b, today) && billMatches(b, q, { vendors: vmap, jobs }))
         .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt).localeCompare(String(a.createdAt)));
-      ui.clear(tableHost).append(ui.table({
-        columns: [
-          { key: 'date', label: 'Date', render: (b) => ui.fmtDate(b.date), sort: (b) => b.date || '' },
-          { key: 'vendor', label: 'Supplier', render: (b) => vendorName(vendors.get(b.vendorId)), sort: (b) => vendorName(vendors.get(b.vendorId)) },
-          { key: 'number', label: 'Number', render: (b) => h('span', { class: 'mono' }, b.number || '—'), sort: (b) => b.number || '' },
-          { key: 'kind', label: 'Kind', render: (b) => kindLabel(b), sort: (b) => kindLabel(b) },
-          { key: 'job', label: 'Job', render: (b) => (b.jobId ? jobs.get(b.jobId)?.number || '—' : '—'), sort: (b) => jobs.get(b.jobId)?.number || '' },
-          { key: 'due', label: 'Due', render: (b) => (b.kind === 'bill' ? ui.fmtDate(b.dueDate) : '—'), sort: (b) => b.dueDate || '' },
-          { key: 'total', label: 'Total', align: 'right', render: (b) => money(billTotals(b).totalCents), sort: (b) => billTotals(b).totalCents },
-          { key: 'status', label: 'Status', render: (b) => h('span', { class: 'pu-status' }, statusBadge(ui, billStatusOf(b, today), BILL_STATUS_LABEL),
-            billTotals(b).mismatch ? ui.badge("Doesn't add up", 'warning') : null, qboBadge(ctx, 'bills', b.id, { record: b })), sort: (b) => billStatusOf(b, today) },
-        ],
-        rows,
-        onRowClick: (b) => nav('#/purchasing/bills/' + b.id),
-        empty: ui.empty({ icon: CART, title: all.length ? 'Nothing here' : 'No bills or receipts yet',
-          text: all.length ? 'Try another tab or search.' : 'Enter supplier bills to pay later, and receipts for what was paid on the spot. Snap a photo of each one.',
-          action: all.length ? null : ui.button('New bill', { variant: 'primary', icon: 'plus', href: '#/purchasing/bills/new' }) }),
-      }));
+      ui.clear(listHost);
+      if (!rows.length) {
+        listHost.append(ui.empty({ icon: CART, compact: Boolean(all.length), title: all.length ? (q ? 'No bills match' : 'Nothing here') : 'No bills or receipts yet',
+          text: all.length ? 'Try another filter, a supplier, a number or a job.' : 'Enter supplier bills to pay later, and receipts for what was paid on the spot. Snap a photo of each one.',
+          action: all.length ? null : ui.button('New bill', { variant: 'primary', icon: 'plus', href: '#/purchasing/bills/new' }) }));
+        return;
+      }
+      listHost.append(ui.listGroup({ header: `${rows.length} ${rows.length === 1 ? 'bill or receipt' : 'bills and receipts'}`, className: 'pu-bills' }, rows.map((b) => {
+        const st = billStatusOf(b, today);
+        const t = billTotals(b);
+        const job = b.jobId ? jobs.get(b.jobId) : null;
+        const refund = isRefund(b);
+        return ui.listRow({
+          icon: refund ? 'undo' : b.kind === 'receipt' ? 'receipt' : 'file-text', tone: st === 'overdue' ? 'red' : refund ? 'purple' : b.kind === 'receipt' ? 'teal' : 'blue',
+          title: vendorName(vmap.get(b.vendorId)) || 'No supplier yet',
+          subtitle: [kindLabel(b), b.number, job?.number, b.kind === 'bill' && b.dueDate && billOutstanding(b) ? `due ${ui.fmtDate(b.dueDate, { month: 'short', day: 'numeric' })}` : ui.fmtDate(b.date, { month: 'short', day: 'numeric' })].filter(Boolean).join(' · '),
+          value: money(t.totalCents),
+          badge: h('span', { class: 'pu-status' }, statusBadge(ui, st, BILL_STATUS_LABEL), t.mismatch ? ui.badge("Doesn't add up", 'warning') : null, qboBadge(ctx, 'bills', b.id, { record: b })),
+          href: '#/purchasing/bills/' + b.id, dataset: { bill: b.id },
+        });
+      })));
     }
+    drawListRef = drawList;
   };
+  let drawListRef = () => {};
 
   root.append(ui.page({
-    title: 'Purchasing', subtitle: 'Supplier bills, receipts and purchase orders',
-    actions: [
-      ui.button('New receipt', { icon: 'receipt', href: '#/purchasing/bills/new?kind=receipt' }),
-      ui.button('New bill', { variant: 'primary', icon: 'plus', href: '#/purchasing/bills/new' }),
-    ],
-  }, subnav(ctx, 'bills'), host));
+    title: 'Purchasing', subtitle: 'Supplier bills, receipts and purchase orders', className: 'is-reading pu-page',
+    search: ui.searchField({ placeholder: 'Supplier, number, job', label: 'Search bills and receipts', onInput: (v) => { q = v; drawListRef(); } }),
+  }, host,
+  ui.actionBar({ label: 'New bill', icon: 'plus', href: '#/purchasing/bills/new' }, { label: '', icon: 'receipt', title: 'New receipt', href: '#/purchasing/bills/new?kind=receipt' })));
   draw();
-  const offs = ['bills', 'vendors'].map((c) => store.on(c, draw));
+  const offs = ['bills', 'vendors', 'purchaseOrders'].map((c) => store.on(c, draw));
   offs.push(onJobFocus(() => { showAll = false; draw(); }));
   return () => offs.forEach((f) => f());
 }
@@ -278,7 +284,7 @@ function renderBill(root, ctx, id) {
   const { h } = ui;
   const found = store.get('bills', id);
   if (!found) {
-    root.append(ui.page({ title: 'Bill not found' }, ui.empty({ icon: CART, title: 'This bill no longer exists', action: ui.button('Purchasing', { href: '#/purchasing' }) })));
+    root.append(ui.page({ title: 'Bill not found', back: { href: '#/purchasing', label: 'Purchasing' } }, ui.empty({ icon: CART, title: 'This bill no longer exists', action: ui.button('Purchasing', { href: '#/purchasing' }) })));
     return;
   }
   const doc = found;
@@ -476,6 +482,7 @@ function renderBill(root, ctx, id) {
 
   // ---- status ----
   const statusHost = h('div', { class: 'stack' });
+  const barHost = h('div');
   // With QuickBooks connected a bill's paid status comes only from QuickBooks (4.10): no Mark paid,
   // also while sync is paused or waits for a reconnect, and for any bill linked to QuickBooks.
   let paidBy = null;
@@ -507,7 +514,16 @@ function renderBill(root, ctx, id) {
       ui.toast('Supplier credit drafted: trim it to what the supplier credited, then enter it', 'info', 4000);
       nav('#/purchasing/bills/' + b.id);
     };
-    h(ui.clear(statusHost), null,
+    // The one big action: enter a draft; mark an open bill paid (only without QuickBooks, 4.10).
+    const primary = doc.status === 'draft' ? { label: doc.kind === 'receipt' ? 'Save receipt' : 'Enter bill', icon: 'check', onClick: enter, dataset: { primary: 'enter' } }
+      : doc.kind === 'bill' && doc.status === 'open' && !paidBy ? { label: 'Mark paid', icon: 'dollar', onClick: () => { setStatus('paid'); ui.toast('Marked paid', 'success'); }, dataset: { primary: 'paid' } }
+        : null;
+    ui.clear(barHost);
+    if (primary) barHost.append(ui.actionBar(primary));
+    const po = doc.purchaseOrderId ? store.get('purchaseOrders', doc.purchaseOrderId) : null;
+    const job = doc.jobId ? store.get('jobs', doc.jobId) : null;
+    const nReq = (doc.materialRequestIds || []).length;
+    const card = h('div', { class: 'card pu-card stack' },
       h('div', { class: 'row' }, h('strong', null, 'Status'), h('span', { class: 'grow' }), isLockedNow ? h('span', { class: 'pu-lock', title: 'In a closed period' }, ui.icon('lock', 14)) : null, qboBadge(ctx, 'bills', id, { record: doc }), statusBadge(ui, st, BILL_STATUS_LABEL)),
       problems.length && doc.status !== 'void' ? h('ul', { class: 'pu-problems' }, problems.map((p) => h('li', { class: p.block ? 'block' : 'warn', dataset: { problem: p.code } }, p.message))) : null,
       variances.length ? h('div', { class: 'pu-variances', dataset: { variances: String(variances.length) } },
@@ -522,24 +538,25 @@ function renderBill(root, ctx, id) {
             drawStatus();
           } })) : null,
       isLockedNow ? h('p', { class: 'muted pu-note' }, 'This bill is in a closed period (Books → Closing date). It changes by a supplier credit dated today.') : null,
-      h('div', { class: 'row pu-actions' },
-        doc.status === 'draft' ? ui.button(doc.kind === 'receipt' ? 'Save receipt' : 'Enter bill', { size: 'sm', variant: 'primary', icon: 'check', onClick: enter }) : null,
-        doc.kind === 'bill' && doc.status === 'open' && !paidBy ? ui.button('Mark paid', { size: 'sm', icon: 'dollar', onClick: () => { setStatus('paid'); ui.toast('Marked paid', 'success'); } }) : null,
-        doc.kind === 'bill' && doc.status === 'paid' && !paidBy ? ui.button('Mark unpaid', { size: 'sm', onClick: () => setStatus('open') }) : null,
-        doc.status !== 'void' && doc.status !== 'draft' && !isLockedNow ? ui.button('Void', { size: 'sm', variant: 'ghost danger', onClick: async () => {
-          if (!(await ui.confirmDialog(`Void this ${doc.kind}? It stays on record but no longer counts.`, { okLabel: 'Void' }))) return;
-          setStatus('void');
-        } }) : null,
-        isLockedNow && ['open', 'paid'].includes(doc.status) && !doc.reversesId ? ui.button(REVERSAL_ACTION.bills, { size: 'sm', icon: 'undo', onClick: credit }) : null,
-        doc.status === 'void' && !isLockedNow ? ui.button('Restore', { size: 'sm', onClick: () => setStatus('draft') }) : null),
-      doc.reversesId && store.get('bills', doc.reversesId) ? ui.button('The bill it credits', { size: 'sm', variant: 'ghost', icon: 'file-text', href: '#/purchasing/bills/' + doc.reversesId }) : null,
       // Only for a company with QuickBooks: without it, Mark paid is the whole story.
       doc.kind === 'bill' && ['open', 'paid'].includes(doc.status) && paidBy ? h('p', { class: 'muted pu-note', dataset: { qboPaid: '1' } }, paidBy === 'quickbooks'
         ? 'Pay this bill in QuickBooks: it is marked paid here when the payment comes back.'
-        : 'Pay this bill in QuickBooks: it is marked paid here when QuickBooks sync runs again.') : null,
-      doc.purchaseOrderId && store.get('purchaseOrders', doc.purchaseOrderId) ? ui.button(`Purchase order ${store.get('purchaseOrders', doc.purchaseOrderId).number}`, { size: 'sm', variant: 'ghost', icon: 'file-text', href: '#/purchasing/orders/' + doc.purchaseOrderId }) : null,
-      doc.jobId ? ui.button('Open job', { size: 'sm', variant: 'ghost', icon: 'briefcase', href: '#/jobs/' + doc.jobId }) : null,
-      (doc.materialRequestIds || []).length ? h('a', { class: 'muted', href: '#/materials' }, `Covers ${doc.materialRequestIds.length} material request${doc.materialRequestIds.length === 1 ? '' : 's'}`) : null);
+        : 'Pay this bill in QuickBooks: it is marked paid here when QuickBooks sync runs again.') : null);
+    // What else can be done, and where it leads: rows under the status (Void and Delete go last, in red).
+    const rows = [
+      doc.kind === 'bill' && doc.status === 'paid' && !paidBy ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Mark unpaid', onClick: () => setStatus('open') }) : null,
+      isLockedNow && ['open', 'paid'].includes(doc.status) && !doc.reversesId ? ui.listRow({ icon: 'undo', tone: 'blue', title: REVERSAL_ACTION.bills, onClick: credit }) : null,
+      doc.status === 'void' && !isLockedNow ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Restore', subtitle: 'Back to a draft', onClick: () => setStatus('draft') }) : null,
+      doc.reversesId && store.get('bills', doc.reversesId) ? ui.listRow({ icon: 'file-text', tone: 'gray', title: 'The bill it credits', href: '#/purchasing/bills/' + doc.reversesId }) : null,
+      po ? ui.listRow({ icon: 'file-text', tone: 'blue', title: `Purchase order ${po.number}`, href: '#/purchasing/orders/' + po.id }) : null,
+      job ? ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Open job', value: job.number || null, href: '#/jobs/' + job.id }) : null,
+      nReq ? ui.listRow({ icon: 'truck', tone: 'teal', title: `Covers ${nReq} material request${nReq === 1 ? '' : 's'}`, href: '#/materials' }) : null,
+    ].filter(Boolean);
+    h(ui.clear(statusHost), null, card, rows.length ? ui.listGroup({ className: 'pu-side-actions' }, rows) : null);
+  };
+  const voidIt = async () => {
+    if (!(await ui.confirmDialog(`Void this ${doc.kind}? It stays on record but no longer counts.`, { okLabel: 'Void' }))) return;
+    setStatus('void');
   };
 
   // ---- the bill itself: photo or PDF ----
@@ -609,35 +626,44 @@ function renderBill(root, ctx, id) {
     if (doc.status === 'void') voidHost.append(h('div', { class: 'card money-void' }, ui.badge('void', 'neutral'), ' Void and read-only. Restore it to change it.'));
     else if (readOnly()) voidHost.append(h('div', { class: 'card money-void', dataset: { locked: '1' } }, ui.icon('lock', 16), ` In a closed period: read-only. Use "${REVERSAL_ACTION.bills}" to change it.`));
   };
-  const notesHost = h('div', { class: 'card' });
+  const notesHost = h('section', { class: 'card pu-card' });
   const drawNotes = () => {
     const t = h('textarea', { name: 'notes', rows: 3, maxlength: '2000', readonly: readOnly() }, doc.notes || '');
     t.addEventListener('input', () => { doc.notes = t.value; changed('notes'); });
     ui.clear(notesHost).append(h('label', { class: 'field' }, h('span', null, 'Notes (office only)'), t));
   };
+  // Delete goes last, as a red row (a void keeps the record; deleting doesn't).
+  const dangerHost = h('div');
+  const drawDanger = () => {
+    ui.clear(dangerHost).append(ui.listGroup({ className: 'pu-danger', footer: doc.status === 'draft' ? null : `Voiding keeps the ${doc.kind} on record; deleting doesn’t.` },
+      doc.status !== 'void' && doc.status !== 'draft' && !locked() ? ui.listRow({ title: `Void ${kindLabel(doc).toLowerCase()}`, danger: true, onClick: voidIt }) : null,
+      ui.listRow({ title: `Delete ${kindLabel(doc).toLowerCase()}`, danger: true, onClick: remove, dataset: { puDelete: id } })));
+  };
   const drawAll = () => {
     wasReadOnly = readOnly();
-    drawTitle(); drawVoid(); drawHeader(); drawLines(); drawTaxes(); drawNotes(); drawTotals(); drawStatus(); drawReceipt();
+    drawTitle(); drawVoid(); drawHeader(); drawLines(); drawTaxes(); drawNotes(); drawTotals(); drawStatus(); drawReceipt(); drawDanger();
   };
 
   drawAll();
   const vendors = vendorMap(store);
   root.append(ui.page({
     title: title(),
-    subtitle: h('span', null, h('a', { href: '#/purchasing' }, 'Purchasing'), ' / ', vendorName(vendors.get(doc.vendorId))),
-    actions: [ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete', onClick: remove })],
+    subtitle: [vendorName(vendors.get(doc.vendorId)), doc.date ? ui.fmtDate(doc.date) : null].filter(Boolean).join(' · ') || null,
+    back: { href: '#/purchasing', label: 'Purchasing' }, className: 'pu-doc-page',
   },
   h('div', { class: 'doc-layout' },
     h('div', { class: 'stack' },
       voidHost,
-      h('div', { class: 'card' }, headerHost),
-      h('div', { class: 'card' }, h('h3', null, 'Lines'), linesHost),
-      h('div', { class: 'card' }, h('h3', null, 'Taxes'), taxesHost),
-      notesHost),
+      h('section', { class: 'card pu-card', 'aria-label': 'Details' }, headerHost),
+      h('section', { class: 'card pu-card' }, h('h3', null, 'Lines'), linesHost),
+      h('section', { class: 'card pu-card' }, h('h3', null, 'Taxes'), taxesHost),
+      notesHost,
+      h('div', { class: 'pu-danger-host' }, dangerHost)),
     h('aside', { class: 'doc-side stack' },
-      h('div', { class: 'card' }, statusHost),
-      h('div', { class: 'card' }, h('h3', null, 'Totals'), totalsHost),
-      h('div', { class: 'card' }, receiptHost)))));
+      h('section', { class: 'pu-status-card', 'aria-label': 'Status' }, statusHost),
+      h('section', { class: 'card pu-card pu-after' }, h('h3', null, 'Totals'), totalsHost),
+      h('section', { class: 'card pu-card pu-after' }, receiptHost))),
+  barHost));
   return () => {
     ed.stop();
     // "New bill" and straight back out: nothing was filled in, so nothing is kept.
@@ -758,6 +784,8 @@ function renderVendors(root, ctx) {
   let q = '', showInactive = false;
   const host = h('div');
   const money = moneyFormatter(store.settings());
+  const add = () => vendorSheet(ctx, null, (v) => nav('#/purchasing/vendors/' + v.id));
+  const segHost = h('div');
   const draw = () => {
     ui.clear(host);
     const bills = store.list('bills', null, { omit: ['receipt'] });
@@ -765,34 +793,35 @@ function renderVendors(root, ctx) {
     for (const b of bills) if (billOutstanding(b)) owed.set(b.vendorId, (owed.get(b.vendorId) || 0) + billTotals(b).totalCents);
     const n = q.trim().toLowerCase();
     const all = store.list('vendors');
+    const inactive = all.filter((v) => !vendorActive(v)).length;
+    ui.clear(segHost).append(inactive ? ui.segmented([{ id: 'active', label: 'Active', count: all.length - inactive }, { id: 'all', label: 'All', count: all.length }], showInactive ? 'all' : 'active',
+      (id) => { showInactive = id === 'all'; draw(); }, { label: 'Which suppliers', className: 'pu-seg' }) : '');
     const rows = all.filter((v) => (showInactive || vendorActive(v)) && (!n || [v.name, v.companyName, v.email, v.phone, v.accountNumber].some((s) => String(s || '').toLowerCase().includes(n))))
       .sort((a, b) => vendorName(a).localeCompare(vendorName(b)));
-    host.append(
-      ui.table({
-        columns: [
-          { key: 'name', label: 'Supplier', render: (v) => h('span', { class: 'row-inline' }, vendorName(v), vendorActive(v) ? null : h('span', { class: 'muted' }, ' (inactive)'), qboBadge(ctx, 'vendors', v.id, { record: v })), sort: (v) => vendorName(v) },
-          { key: 'phone', label: 'Phone', render: (v) => v.phone || '—' },
-          { key: 'email', label: 'Email', render: (v) => v.email || '—' },
-          { key: 'acct', label: 'Account', render: (v) => v.accountNumber || '—' },
-          { key: 'owed', label: 'To pay', align: 'right', render: (v) => (owed.get(v.id) ? money(owed.get(v.id)) : '—'), sort: (v) => owed.get(v.id) || 0 },
-        ],
-        rows,
-        onRowClick: (v) => nav('#/purchasing/vendors/' + v.id),
-        empty: ui.empty({ icon: 'users', title: all.length ? 'No match' : 'No suppliers yet', text: all.length ? 'Try another search.' : 'Add the wholesalers and subcontractors you buy from.',
-          action: all.length ? null : ui.button('New supplier', { variant: 'primary', icon: 'plus', onClick: () => vendorSheet(ctx, null, (v) => nav('#/purchasing/vendors/' + v.id)) }) }),
-      }));
+    if (!rows.length) {
+      host.append(ui.empty({ icon: 'users', title: all.length ? 'No match' : 'No suppliers yet', text: all.length ? 'Try a name, an email, a phone or an account number.' : 'Add the wholesalers and subcontractors you buy from.',
+        action: all.length ? null : ui.button('New supplier', { variant: 'primary', icon: 'plus', onClick: add }) }));
+      return;
+    }
+    host.append(ui.listGroup({ header: `${rows.length} supplier${rows.length === 1 ? '' : 's'}`, className: 'pu-vendors' }, rows.map((v) => {
+      const phone = String(v.phone || '').replace(/[^\d+]/g, '');
+      return ui.listRow({
+        leading: h('span', { class: 'avatar pu-avatar', 'aria-hidden': 'true' }, ui.initials(vendorName(v))),
+        title: vendorName(v),
+        subtitle: [vendorActive(v) ? null : 'Inactive', v.accountNumber ? `acct ${v.accountNumber}` : null, v.phone, v.email].filter(Boolean).join(' · ') || null,
+        value: owed.get(v.id) ? money(owed.get(v.id)) : null,
+        badge: qboBadge(ctx, 'vendors', v.id, { record: v }),
+        href: '#/purchasing/vendors/' + v.id, dataset: { vendor: v.id },
+        swipe: [phone ? { label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + phone; } } : null,
+          v.email ? { label: 'Email', icon: 'mail', tone: 'info', onClick: () => { location.href = 'mailto:' + v.email; } } : null],
+      });
+    })), h('p', { class: 'ios-group-footer pu-hint' }, 'The amount is what is still to pay on their bills.'));
   };
-  root.append(ui.page({ title: 'Purchasing', subtitle: 'Suppliers and subcontractors',
-    actions: [ui.button('New supplier', { variant: 'primary', icon: 'plus', onClick: () => vendorSheet(ctx, null, (v) => nav('#/purchasing/vendors/' + v.id)) })] },
-  subnav(ctx, 'vendors'),
-  h('div', { class: 'stack' },
-    h('div', { class: 'row' },
-      h('label', { class: 'field check' }, h('input', { type: 'checkbox', name: 'showInactive', checked: showInactive, onChange: (e) => { showInactive = e.target.checked; draw(); } }), h('span', null, 'Show inactive')),
-      h('span', { class: 'grow' }),
-      ui.searchBox('Search suppliers', (v) => { q = v; draw(); }, q)),
-    host)));
+  root.append(ui.page({ title: 'Suppliers', subtitle: 'Wholesalers and subcontractors', back: { href: '#/purchasing', label: 'Purchasing' }, className: 'is-reading pu-page',
+    search: ui.searchField({ placeholder: 'Name, email, phone, account', label: 'Search suppliers', onInput: (v) => { q = v; draw(); } }) },
+  segHost, host, ui.actionBar({ label: 'New supplier', icon: 'plus', onClick: add })));
   draw();
-  if (query.new) setTimeout(() => vendorSheet(ctx, null, (v) => nav('#/purchasing/vendors/' + v.id)), 30);
+  if (query.new) setTimeout(add, 30);
   const offs = ['vendors', 'bills'].map((c) => store.on(c, () => { if (!document.querySelector('.sheet, .dialog')) draw(); }));
   return () => offs.forEach((f) => f());
 }
@@ -800,56 +829,68 @@ function renderVendors(root, ctx) {
 function renderVendor(root, ctx, id) {
   const { store, ui, nav } = ctx;
   const { h } = ui;
-  const v = store.get('vendors', id);
-  if (!v) {
-    root.append(ui.page({ title: 'Supplier not found' }, ui.empty({ icon: 'users', title: 'This supplier no longer exists', action: ui.button('Suppliers', { href: '#/purchasing/vendors' }) })));
-    return;
-  }
+  const host = h('div');
   const money = moneyFormatter(store.settings());
-  const form = h('form', { class: 'stack', onSubmit: (e) => { e.preventDefault(); saveIt(); } }, ui.formGrid(vendorFields(v)), h('button', { type: 'submit', hidden: true }));
-  const saveIt = () => {
-    if (!form.reportValidity()) return;
-    const rec = cleanVendor({ ...store.get('vendors', id), ...ui.readForm(form) });
-    const problems = vendorProblems(rec, store.list('vendors'));
-    if (problems.length) { ui.toast(problems[0], 'error', 4000); return; }
-    store.update('vendors', id, strip(rec), { summary: rec.name });
-    ui.toast('Supplier saved', 'success');
-  };
-  const bills = store.list('bills', (b) => b.vendorId === id, { omit: ['receipt'] }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const orders = store.list('purchaseOrders', (p) => p.vendorId === id);
-  const owed = bills.filter(billOutstanding).reduce((s, b) => s + billTotals(b).totalCents, 0);
-  const remove = async () => {
-    if (bills.length || orders.length) {
-      ui.toast(`${vendorName(v)} has ${bills.length} bill${bills.length === 1 ? '' : 's'} and ${orders.length} order${orders.length === 1 ? '' : 's'}. Untick Active instead; everything stays on record.`, 'error', 5000);
+  const draw = () => {
+    ui.clear(host);
+    const v = store.get('vendors', id);
+    if (!v) {
+      host.append(ui.page({ title: 'Supplier not found', back: { href: '#/purchasing/vendors', label: 'Suppliers' } }, ui.empty({ icon: 'users', title: 'This supplier no longer exists', action: ui.button('Suppliers', { href: '#/purchasing/vendors' }) })));
       return;
     }
-    if (!(await ui.confirmDialog(`Delete ${vendorName(v)}?`, { okLabel: 'Delete' }))) return;
-    store.remove('vendors', id);
-    nav('#/purchasing/vendors');
+    const bills = store.list('bills', (b) => b.vendorId === id, { omit: ['receipt'] }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const orders = store.list('purchaseOrders', (p) => p.vendorId === id).sort((a, b) => String(b.number || '').localeCompare(String(a.number || ''), undefined, { numeric: true }));
+    const open = bills.filter(billOutstanding);
+    const owed = open.reduce((s, b) => s + billTotals(b).totalCents, 0);
+    const today = ui.today();
+    const phone = String(v.phone || '').replace(/[^\d+]/g, '');
+    const remove = async () => {
+      if (bills.length || orders.length) {
+        ui.toast(`${vendorName(v)} has ${bills.length} bill${bills.length === 1 ? '' : 's'} and ${orders.length} order${orders.length === 1 ? '' : 's'}. Untick Active instead; everything stays on record.`, 'error', 5000);
+        return;
+      }
+      if (!(await ui.confirmDialog(`Delete ${vendorName(v)}?`, { okLabel: 'Delete' }))) return;
+      store.remove('vendors', id);
+      nav('#/purchasing/vendors');
+    };
+    const edit = () => vendorSheet(ctx, store.get('vendors', id));
+    host.append(ui.page({
+      title: vendorName(v), subtitle: [v.companyName && v.companyName !== v.name ? v.companyName : null, vendorActive(v) ? null : 'Inactive'].filter(Boolean).join(' · ') || null,
+      back: { href: '#/purchasing/vendors', label: 'Suppliers' }, className: 'is-reading pu-page pu-vendor-page',
+      trailing: [ui.navButton({ text: 'Edit', label: `Edit ${vendorName(v)}`, onClick: edit })],
+    },
+    ui.statusCard({ tone: owed ? 'accent' : 'neutral', icon: 'dollar', eyebrow: 'To pay', title: money(owed), label: 'To pay',
+      meta: owed ? `${open.length} open bill${open.length === 1 ? '' : 's'}${v.terms ? ` · terms ${v.terms}` : ''}` : `Nothing owing${v.terms ? ` · terms ${v.terms}` : ''}`,
+      children: h('div', { class: 'pu-vendor-qbo' }, qboBadge(ctx, 'vendors', id, { record: v })) }),
+    ui.listGroup({ className: 'pu-vendor-info' },
+      phone ? ui.listRow({ icon: 'phone', tone: 'green', title: v.phone, subtitle: 'Call', href: 'tel:' + phone }) : null,
+      v.email ? ui.listRow({ icon: 'mail', tone: 'blue', title: v.email, subtitle: 'Email', href: 'mailto:' + v.email }) : null,
+      v.address ? ui.listRow({ icon: 'map-pin', tone: 'red', title: v.address, subtitle: 'Address', multiline: true }) : null,
+      ui.listRow({ icon: 'id-card', tone: 'gray', title: 'Your account number', value: v.accountNumber || '—' }),
+      ui.listRow({ icon: 'calendar', tone: 'orange', title: 'Terms', value: v.terms || '—' }),
+      v.t5018 ? ui.listRow({ icon: 'file-text', tone: 'gray', title: 'Subcontractor on the T5018 slip' }) : null,
+      v.meSubtrade ? ui.listRow({ icon: 'zap', tone: 'amber', title: 'Electrical or mechanical subtrade', subtitle: 'Their bills are resale, no RST cost', multiline: true }) : null,
+      v.notes ? ui.listRow({ icon: 'pen', tone: 'gray', title: v.notes, subtitle: 'Notes', multiline: true }) : null,
+      !phone && !v.email ? ui.listRow({ icon: 'edit', tone: 'gray', title: 'Add a phone and an email', onClick: edit }) : null),
+    ui.listGroup({ header: 'Bills and receipts', className: 'pu-vendor-bills', footer: bills.length ? (bills.length > 30 ? `The latest 30 of ${bills.length}.` : null) : 'None yet.' },
+      bills.slice(0, 30).map((b) => ui.listRow({
+        icon: b.kind === 'receipt' ? 'receipt' : 'file-text', tone: b.kind === 'receipt' ? 'teal' : 'blue',
+        title: `${kindLabel(b)} ${b.number || ''}`.trim(), subtitle: ui.fmtDate(b.date), value: money(billTotals(b).totalCents),
+        badge: statusBadge(ui, billStatusOf(b, today), BILL_STATUS_LABEL), href: '#/purchasing/bills/' + b.id,
+      }))),
+    ui.listGroup({ header: 'Purchase orders', className: 'pu-vendor-orders', footer: orders.length ? (orders.length > 30 ? `The latest 30 of ${orders.length}.` : null) : 'None yet.' },
+      orders.slice(0, 30).map((p) => ui.listRow({
+        icon: 'file-text', tone: 'gray', title: p.number || 'Purchase order', subtitle: ui.fmtDate(p.date), value: money(poTotalCents(p)),
+        badge: statusBadge(ui, p.status || 'draft', PO_STATUS_LABEL), href: '#/purchasing/orders/' + p.id,
+      }))),
+    ui.listGroup({ className: 'pu-danger' }, ui.listRow({ title: 'Delete supplier', danger: true, onClick: remove })),
+    ui.actionBar({ label: 'New bill', icon: 'plus', href: `#/purchasing/bills/new?vendorId=${encodeURIComponent(id)}` },
+      { label: '', icon: 'file-text', title: 'New purchase order', href: `#/purchasing/orders/new?vendorId=${encodeURIComponent(id)}` })));
   };
-  const today = ui.today();
-  root.append(ui.page({
-    title: vendorName(v), subtitle: h('span', { class: 'row-inline' }, h('a', { href: '#/purchasing/vendors' }, 'Suppliers'), owed ? ` · ${money(owed)} to pay` : '', qboBadge(ctx, 'vendors', id, { record: v })),
-    actions: [
-      ui.button('New bill', { icon: 'plus', href: `#/purchasing/bills/new?vendorId=${encodeURIComponent(id)}` }),
-      ui.button('New order', { icon: 'file-text', href: `#/purchasing/orders/new?vendorId=${encodeURIComponent(id)}` }),
-      ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete supplier', onClick: remove }),
-    ],
-  },
-  h('div', { class: 'doc-layout' },
-    h('div', { class: 'stack' },
-      h('div', { class: 'card' }, form, h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Save', { variant: 'primary', icon: 'save', onClick: saveIt })))),
-    h('aside', { class: 'doc-side stack' },
-      h('div', { class: 'card' }, h('h3', null, 'Bills and receipts'), bills.length
-        ? h('div', { class: 'list' }, bills.slice(0, 30).map((b) => h('a', { class: 'list-row click', href: '#/purchasing/bills/' + b.id },
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, `${kindLabel(b)} ${b.number || ''}`.trim()), h('div', { class: 'meta' }, ui.fmtDate(b.date))),
-          h('span', { class: 'num' }, money(billTotals(b).totalCents)), statusBadge(ui, billStatusOf(b, today), BILL_STATUS_LABEL))))
-        : h('p', { class: 'muted pu-note' }, 'None yet.')),
-      h('div', { class: 'card' }, h('h3', null, 'Purchase orders'), orders.length
-        ? h('div', { class: 'list' }, orders.slice(0, 30).map((p) => h('a', { class: 'list-row click', href: '#/purchasing/orders/' + p.id },
-          h('div', { class: 'grow' }, h('div', { class: 'title mono' }, p.number), h('div', { class: 'meta' }, ui.fmtDate(p.date))),
-          h('span', { class: 'num' }, money(poTotalCents(p))), statusBadge(ui, p.status || 'draft', PO_STATUS_LABEL))))
-        : h('p', { class: 'muted pu-note' }, 'None yet.'))))));
+  root.append(host);
+  draw();
+  const offs = ['vendors', 'bills', 'purchaseOrders'].map((c) => store.on(c, () => { if (!document.querySelector('.sheet, .dialog')) draw(); }));
+  return () => offs.forEach((f) => f());
 }
 
 // ---------- purchase orders: list ----------
@@ -858,29 +899,27 @@ const PO_TABS = [{ id: 'all', label: 'All' }, { id: 'open', label: 'Open' }, { i
 const inPoTab = (tab, p) => (tab === 'all' ? true : tab === 'open' ? poOpen(p) : (p.status || 'draft') === tab);
 
 function renderOrders(root, ctx) {
-  const { store, ui, nav, auth } = ctx;
+  const { store, ui, auth } = ctx;
   const { h } = ui;
   let tab = 'open', q = '';
   // Opens on the "Working on" job (lib/job-focus.js); "Show all" lifts it until the focus changes.
   let showAll = false;
   const listJob = () => (showAll ? '' : jobFocus(store, auth));
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
+  const host = h('div');
+  const listHost = h('div');
   const money = moneyFormatter(store.settings());
   const draw = () => {
     ui.clear(host);
     const all = store.list('purchaseOrders', focusFilter(listJob()));
     if (!all.some((p) => inPoTab(tab, p)) && tab === 'open' && all.length) tab = 'all';
-    host.append(
-      focusNote(ctx, listJob(), () => { showAll = true; draw(); }) || '',
-      h('div', { class: 'row' },
-        ui.tabs(PO_TABS.map((t) => ({ id: t.id, label: `${t.label} ${all.filter((p) => inPoTab(t.id, p)).length || ''}`.trim() })), tab, (t) => { tab = t; draw(); }),
-        h('span', { class: 'grow' }),
-        ui.searchBox('Search orders', (v) => { q = v; drawTable(); }, q)),
-      tableHost);
-    drawTable();
+    host.append(...[
+      focusNote(ctx, listJob(), () => { showAll = true; draw(); }),
+      h('div', { class: 'pu-filter' }, ui.tabs(PO_TABS.map((t) => ({ id: t.id, label: `${t.label} ${all.filter((p) => inPoTab(t.id, p)).length || ''}`.trim() })), tab, (t) => { tab = t; draw(); })),
+      listHost,
+    ].filter(Boolean));
+    drawList();
   };
-  const drawTable = () => {
+  const drawList = () => {
     const vendors = vendorMap(store), jobs = jobMap(store);
     const bills = store.list('bills', null, { omit: ['receipt'] });
     const all = store.list('purchaseOrders', focusFilter(listJob()));
@@ -889,35 +928,34 @@ function renderOrders(root, ctx) {
       .sort((a, b) => String(b.number || '').localeCompare(String(a.number || ''), undefined, { numeric: true }));
     // Committed cost per job (r1-get-paid.md 6.1): on order, not received or billed yet.
     const committed = [...committedByJob(all, bills)].map(([jobId, cents]) => ({ jobId, cents, job: jobs.get(jobId) })).sort((a, b) => b.cents - a.cents);
-    ui.clear(tableHost);
-    if (committed.length) {
-      tableHost.append(h('div', { class: 'card pu-committed', dataset: { committed: String(committed.length) } },
-        h('strong', null, 'Committed by job'),
-        h('p', { class: 'muted pu-note' }, 'On open orders, not received or billed yet. Shown beside job cost, never added to it.'),
-        h('div', { class: 'stack' }, committed.slice(0, 12).map((c) => h('div', { class: 'row' }, h('a', { class: 'grow', href: `#/reports/jobs/${c.jobId}` }, jobLabel(c.job)), h('span', { class: 'num' }, money(c.cents)))))));
+    ui.clear(listHost);
+    if (!rows.length) {
+      listHost.append(ui.empty({ icon: 'file-text', compact: Boolean(all.length), title: all.length ? (n ? 'No orders match' : 'Nothing here') : 'No purchase orders yet',
+        text: all.length ? 'Try another filter, a number, a supplier or an item.' : 'Make one here, or from the crew’s material requests (Material requests → To order → Create purchase order).',
+        action: all.length ? null : ui.button('New purchase order', { variant: 'primary', icon: 'plus', href: '#/purchasing/orders/new' }) }));
+    } else {
+      listHost.append(ui.listGroup({ header: `${rows.length} order${rows.length === 1 ? '' : 's'}`, className: 'pu-orders' }, rows.map((p) => {
+        const billed = poBilled(p, bills).billedCents;
+        const job = p.jobId ? jobs.get(p.jobId) : null;
+        return ui.listRow({
+          icon: 'file-text', tone: p.status === 'cancelled' ? 'gray' : p.status === 'closed' ? 'green' : p.status === 'draft' ? 'gray' : 'blue',
+          title: `${p.number || 'PO'} · ${vendorName(vendors.get(p.vendorId)) || 'No supplier yet'}`,
+          subtitle: [job?.number, p.expectedDate ? `needed ${ui.fmtDate(p.expectedDate, { month: 'short', day: 'numeric' })}` : ui.fmtDate(p.date, { month: 'short', day: 'numeric' }), billed ? `${money(billed)} billed` : null].filter(Boolean).join(' · '),
+          value: money(poTotalCents(p)),
+          badge: h('span', { class: 'pu-status' }, statusBadge(ui, p.status || 'draft', PO_STATUS_LABEL), qboBadge(ctx, 'purchaseOrders', p.id, { record: p })),
+          href: '#/purchasing/orders/' + p.id, dataset: { order: p.id },
+        });
+      })));
     }
-    tableHost.append(
-      ui.table({
-        columns: [
-          { key: 'number', label: 'Number', render: (p) => h('span', { class: 'mono' }, p.number || '—'), sort: (p) => p.number || '' },
-          { key: 'date', label: 'Date', render: (p) => ui.fmtDate(p.date), sort: (p) => p.date || '' },
-          { key: 'vendor', label: 'Supplier', render: (p) => vendorName(vendors.get(p.vendorId)), sort: (p) => vendorName(vendors.get(p.vendorId)) },
-          { key: 'job', label: 'Job', render: (p) => (p.jobId ? jobs.get(p.jobId)?.number || '—' : '—') },
-          { key: 'expected', label: 'Needed by', render: (p) => ui.fmtDate(p.expectedDate), sort: (p) => p.expectedDate || '' },
-          { key: 'total', label: 'Total', align: 'right', render: (p) => money(poTotalCents(p)), sort: (p) => poTotalCents(p) },
-          { key: 'billed', label: 'Billed', align: 'right', render: (p) => { const c = poBilled(p, bills).billedCents; return c ? money(c) : '—'; } },
-          { key: 'status', label: 'Status', render: (p) => h('span', { class: 'row-inline' }, statusBadge(ui, p.status || 'draft', PO_STATUS_LABEL), qboBadge(ctx, 'purchaseOrders', p.id, { record: p })), sort: (p) => p.status || '' },
-        ],
-        rows,
-        onRowClick: (p) => nav('#/purchasing/orders/' + p.id),
-        empty: ui.empty({ icon: 'file-text', title: all.length ? 'Nothing here' : 'No purchase orders yet',
-          text: all.length ? 'Try another tab or search.' : 'Make one here, or from the crew’s material requests (Material requests → select → Create purchase order).',
-          action: all.length ? null : ui.button('New purchase order', { variant: 'primary', icon: 'plus', href: '#/purchasing/orders/new' }) }),
-      }));
+    if (committed.length) {
+      listHost.append(ui.listGroup({ header: 'Committed by job', className: 'pu-committed', footer: 'On open orders, not received or billed yet. Shown beside job cost, never added to it.' },
+        committed.slice(0, 12).map((c) => ui.listRow({ icon: 'briefcase', tone: 'orange', title: jobLabel(c.job), value: money(c.cents), href: `#/reports/jobs/${c.jobId}` }))));
+      listHost.lastElementChild.dataset.committed = String(committed.length);
+    }
   };
-  root.append(ui.page({ title: 'Purchasing', subtitle: 'Purchase orders to your suppliers',
-    actions: [ui.button('New purchase order', { variant: 'primary', icon: 'plus', href: '#/purchasing/orders/new' })] },
-  subnav(ctx, 'orders'), host));
+  root.append(ui.page({ title: 'Purchase orders', subtitle: 'What you have ordered from suppliers', back: { href: '#/purchasing', label: 'Purchasing' }, className: 'is-reading pu-page',
+    search: ui.searchField({ placeholder: 'Number, supplier, item', label: 'Search purchase orders', onInput: (v) => { q = v; drawList(); } }) },
+  host, ui.actionBar({ label: 'New purchase order', icon: 'plus', href: '#/purchasing/orders/new' })));
   draw();
   const offs = ['purchaseOrders', 'bills', 'vendors'].map((c) => store.on(c, draw));
   offs.push(onJobFocus(() => { showAll = false; draw(); }));
@@ -961,7 +999,7 @@ function renderOrder(root, ctx, id) {
   const { h } = ui;
   const found = store.get('purchaseOrders', id);
   if (!found) {
-    root.append(ui.page({ title: 'Order not found' }, ui.empty({ icon: 'file-text', title: 'This purchase order no longer exists', action: ui.button('Purchase orders', { href: '#/purchasing/orders' }) })));
+    root.append(ui.page({ title: 'Order not found', back: { href: '#/purchasing/orders', label: 'Orders' } }, ui.empty({ icon: 'file-text', title: 'This purchase order no longer exists', action: ui.button('Purchase orders', { href: '#/purchasing/orders' }) })));
     return;
   }
   const doc = found;
@@ -1063,6 +1101,7 @@ function renderOrder(root, ctx, id) {
   };
 
   const sideHost = h('div', { class: 'stack' });
+  const barHost = h('div');
   const setStatus = (status, extra = {}) => {
     ed.write({ status, ...extra }, { summary: `${doc.number} → ${status}` });
     drawAll();
@@ -1107,31 +1146,35 @@ function renderOrder(root, ctx, id) {
     const total = poTotalCents(doc);
     const row = (label, v, cls) => h('div', { class: ['totals-row', cls] }, h('span', null, label), h('span', { class: 'num' }, v));
     const place = () => { if (problems.length) { ui.toast(problems[0], 'error', 4000); return; } setStatus('open'); ui.toast(`${doc.number} placed`, 'success'); };
+    // The one big action: place a draft; enter the supplier's bill for an open order.
+    ui.clear(barHost);
+    const copy = { label: '', icon: 'copy', title: 'Copy for the supplier', onClick: copyText };
+    if (st === 'draft') barHost.append(ui.actionBar({ label: 'Place order', icon: 'check', onClick: place, dataset: { primary: 'place' } }, copy));
+    else if (poOpen(doc)) barHost.append(ui.actionBar({ label: 'Enter bill', icon: 'receipt', onClick: enterBill, dataset: { primary: 'bill' } }, copy));
     h(ui.clear(sideHost), null,
-      h('div', { class: 'card stack' },
-        h('div', { class: 'row' }, h('strong', null, 'Status'), h('span', { class: 'grow' }), qboBadge(ctx, 'purchaseOrders', doc.id, { record: doc }), statusBadge(ui, st, PO_STATUS_LABEL)),
-        st === 'draft' && problems.length ? h('ul', { class: 'pu-problems' }, problems.map((p) => h('li', { class: 'block' }, p))) : null,
-        h('div', { class: 'row pu-actions' },
-          st === 'draft' ? ui.button('Place order', { size: 'sm', variant: 'primary', icon: 'check', onClick: place }) : null,
-          st === 'open' ? ui.button('Mark sent', { size: 'sm', icon: 'send', onClick: () => setStatus('sent', { sentAt: new Date().toISOString() }) }) : null,
-          poOpen(doc) ? ui.button('Enter bill', { size: 'sm', variant: 'primary', icon: 'receipt', onClick: enterBill }) : null,
-          poOpen(doc) && openReceiptLines([doc]).length ? ui.button('Mark received', { size: 'sm', icon: 'truck', onClick: () => {
+      h('section', { class: 'pu-status-card', 'aria-label': 'Status' },
+        h('div', { class: 'card pu-card stack' },
+          h('div', { class: 'row' }, h('strong', null, 'Status'), h('span', { class: 'grow' }), qboBadge(ctx, 'purchaseOrders', doc.id, { record: doc }), statusBadge(ui, st, PO_STATUS_LABEL)),
+          st === 'draft' && problems.length ? h('ul', { class: 'pu-problems' }, problems.map((p) => h('li', { class: 'block' }, p))) : null),
+        ui.listGroup({ className: 'pu-side-actions' },
+          st === 'open' ? ui.listRow({ icon: 'send', tone: 'blue', title: 'Mark sent', onClick: () => setStatus('sent', { sentAt: new Date().toISOString() }) }) : null,
+          poOpen(doc) && openReceiptLines([doc]).length ? ui.listRow({ icon: 'truck', tone: 'teal', title: 'Mark received', subtitle: 'What arrived, line by line', onClick: () => {
             ed.flush();
             receiveSheet(ctx, { poId: doc.id, onDone: () => { const cur = store.get('purchaseOrders', id); if (cur) doc.lines = cur.lines || []; drawLines(); drawSide(); } });
           } }) : null,
-          poOpen(doc) ? ui.button('Close', { size: 'sm', onClick: () => setStatus('closed', { closedAt: new Date().toISOString() }) }) : null,
-          st === 'closed' ? ui.button('Reopen', { size: 'sm', onClick: () => setStatus('open', { closedAt: null }) }) : null,
-          ['draft', 'open', 'sent'].includes(st) ? ui.button('Cancel order', { size: 'sm', variant: 'ghost danger', onClick: cancel }) : null,
-          st === 'cancelled' ? ui.button('Restore', { size: 'sm', onClick: restore }) : null),
-        ui.button('Copy for the supplier', { size: 'sm', variant: 'ghost', icon: 'copy', onClick: copyText }),
-        doc.jobId ? ui.button('Open job', { size: 'sm', variant: 'ghost', icon: 'briefcase', href: '#/jobs/' + doc.jobId }) : null),
-      h('div', { class: 'card' }, h('h3', null, 'Totals'), h('div', { class: 'totals' },
+          poOpen(doc) ? ui.listRow({ icon: 'check', tone: 'green', title: 'Close', subtitle: 'Everything is in and billed', onClick: () => setStatus('closed', { closedAt: new Date().toISOString() }) }) : null,
+          st === 'closed' ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Reopen', onClick: () => setStatus('open', { closedAt: null }) }) : null,
+          st === 'cancelled' ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Restore', subtitle: 'Back to a draft', onClick: restore }) : null,
+          ui.listRow({ icon: 'copy', tone: 'gray', title: 'Copy for the supplier', subtitle: 'To paste into an email or their order form', onClick: copyText }),
+          doc.jobId ? ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Open job', value: store.get('jobs', doc.jobId)?.number || null, href: '#/jobs/' + doc.jobId }) : null)),
+      h('section', { class: 'card pu-card pu-after' }, h('h3', null, 'Totals'), h('div', { class: 'totals' },
         row('Order (before tax)', money(total), 'grand'),
         row('Billed so far', money(billed.billedCents)),
         billed.billIds.length ? h('div', { class: 'stack pu-billed' }, billed.billIds.map((bid) => {
           const b = store.get('bills', bid);
           return b ? h('a', { href: '#/purchasing/bills/' + bid }, `${kindLabel(b)} ${b.number || ui.fmtDate(b.date)} · ${money(billTotals(b).totalCents)}`) : null;
         })) : null)));
+    drawDanger();
   };
 
   const remove = async () => {
@@ -1147,20 +1190,32 @@ function renderOrder(root, ctx, id) {
     ui.clear(bannerHost);
     if (readOnly()) bannerHost.append(h('div', { class: 'card money-void' }, statusBadge(ui, doc.status, PO_STATUS_LABEL), ' This order is read-only.'));
   };
+  // Only a draft can be deleted (a placed order is cancelled and stays on record): a red row, last.
+  const dangerHost = h('div');
+  const drawDanger = () => {
+    ui.clear(dangerHost);
+    const st = doc.status || 'draft';
+    if (!['draft', 'open', 'sent'].includes(st)) return;
+    dangerHost.append(ui.listGroup({ className: 'pu-danger', footer: st === 'draft' ? null : 'A cancelled order stays on record; its material requests go back on the To order list.' },
+      ui.listRow({ title: 'Cancel order', danger: true, onClick: cancel }),
+      st === 'draft' ? ui.listRow({ title: 'Delete purchase order', danger: true, onClick: remove, dataset: { puDelete: id } }) : null));
+  };
   const drawAll = () => { wasReadOnly = readOnly(); drawBanner(); drawHeader(); drawLines(); drawSide(); };
 
   drawAll();
   root.append(ui.page({
     title: doc.number || 'Purchase order',
-    subtitle: h('span', null, h('a', { href: '#/purchasing/orders' }, 'Purchase orders'), ' / ', vendorName(store.get('vendors', doc.vendorId))),
-    actions: [ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete order', onClick: remove })],
+    subtitle: [vendorName(store.get('vendors', doc.vendorId)), doc.date ? ui.fmtDate(doc.date) : null].filter(Boolean).join(' · ') || null,
+    back: { href: '#/purchasing/orders', label: 'Orders' }, className: 'pu-doc-page',
   },
   h('div', { class: 'doc-layout' },
     h('div', { class: 'stack' },
       bannerHost,
-      h('div', { class: 'card' }, headerHost),
-      h('div', { class: 'card' }, h('h3', null, 'Lines'), linesHost)),
-    h('aside', { class: 'doc-side' }, sideHost))));
+      h('section', { class: 'card pu-card', 'aria-label': 'Details' }, headerHost),
+      h('section', { class: 'card pu-card' }, h('h3', null, 'Lines'), linesHost),
+      h('div', { class: 'pu-danger-host' }, dangerHost)),
+    h('aside', { class: 'doc-side' }, sideHost)),
+  barHost));
   return () => {
     ed.stop();
     // "New purchase order" and straight back out: nothing was filled in, so nothing is kept.

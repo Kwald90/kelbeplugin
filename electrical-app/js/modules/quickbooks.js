@@ -46,25 +46,35 @@ export default {
 // Frame
 // ---------------------------------------------------------------------------------------------
 
-function frame(ctx, active, { title = 'QuickBooks', subtitle, actions = [] }, ...body) {
+/**
+ * Every QuickBooks screen: a large title, Back to the overview on the sections (and to the list on
+ * a conflict), the sections as one scrollable row of pills under the title, then the body.
+ */
+function frame(ctx, active, { title, subtitle, trailing = [], back }, ...body) {
   const { ui } = ctx;
   const { h } = ui;
   const offline = Q.isOffline(ctx);
-  return ui.page({ title, subtitle: subtitle ?? 'Two-way sync with QuickBooks Online', actions: offline ? [] : actions },
-    offline ? h('div', { class: 'qbo-banner info', role: 'status' }, ui.icon('alert', 16), h('span', null, "You're offline; QuickBooks needs a connection.")) : null,
-    h('nav', { class: 'qbo-nav', 'aria-label': 'QuickBooks' }, NAV.map((n) => h('a', { href: n.href, class: n.id === active ? 'active' : null, 'aria-current': n.id === active ? 'page' : null }, n.label))),
-    h('div', { class: ['stack', 'qbo-body', offline ? 'qbo-offline' : null] }, body),
-    Q.trademarkLine(ui));
+  const section = NAV.find((n) => n.id === active);
+  return ui.page({
+    title: title || (active === 'overview' ? 'QuickBooks' : section?.label || 'QuickBooks'),
+    subtitle: subtitle ?? 'Two-way sync with QuickBooks Online',
+    back: back || (active === 'overview' ? null : { href: '#/quickbooks', label: 'QuickBooks' }),
+    trailing: offline ? [] : trailing, className: ['qbo-page', `qbo-page-${active}`].join(' '),
+  },
+  offline ? h('div', { class: 'qbo-banner info', role: 'status' }, ui.icon('alert', 16), h('span', null, "You're offline; QuickBooks needs a connection.")) : null,
+  h('nav', { class: 'qbo-nav', 'aria-label': 'QuickBooks' }, NAV.map((n) => h('a', { href: n.href, class: n.id === active ? 'active' : null, 'aria-current': n.id === active ? 'page' : null }, n.label))),
+  h('div', { class: ['stack', 'qbo-body', offline ? 'qbo-offline' : null] }, body),
+  Q.trademarkLine(ui));
 }
 
 function demoNote(root, ctx) {
   const { ui } = ctx;
-  root.append(ui.page({ title: 'QuickBooks' }, ui.empty({ icon: 'link', title: 'QuickBooks needs your company account', text: 'The demo runs on this device only. Sign in to your company to connect QuickBooks Online.' }), Q.trademarkLine(ui)));
+  root.append(ui.page({ title: 'QuickBooks', className: 'is-reading' }, ui.empty({ icon: 'link', title: 'QuickBooks needs your company account', text: 'The demo runs on this device only. Sign in to your company to connect QuickBooks Online.' }), Q.trademarkLine(ui)));
 }
 
 function noAccess(root, ctx) {
   const { ui } = ctx;
-  root.append(ui.page({ title: 'QuickBooks' }, ui.empty({ icon: 'lock', title: 'Office users only', text: 'QuickBooks is for owners, admins and office users.' })));
+  root.append(ui.page({ title: 'QuickBooks', className: 'is-reading' }, ui.empty({ icon: 'lock', title: 'Office users only', text: 'QuickBooks is for owners, admins and office users.' })));
 }
 
 const isAdmin = (ctx) => Q.isAdminRole(ctx.auth.role());
@@ -105,7 +115,7 @@ function renderOverview(root, ctx) {
   const host = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
   // The connect result shows for the connection as it was when the page opened (keepConnectResult).
   let kept = { result: query.connect && query.connect !== '1' ? query.connect : null };
-  root.append(frame(ctx, 'overview', { actions: [ui.button('Setup guide', { icon: 'book', onClick: () => openGuide('quickbooks') })] }, host));
+  root.append(frame(ctx, 'overview', { trailing: [ui.navButton({ icon: 'book', label: 'Setup guide', onClick: () => openGuide('quickbooks') })] }, host));
   // Keep the result on screen but out of the address bar, so a reload doesn't repeat it.
   if (query.connect) history.replaceState(null, '', `${location.pathname}${location.search}#/quickbooks${query.show ? `?show=${encodeURIComponent(query.show)}` : ''}`);
   let alive = true;
@@ -136,15 +146,22 @@ function renderOverview(root, ctx) {
     if (status?.catchingUp) parts.push(banner(ui, 'info', 'Catching up with QuickBooks after a long break: this can take a few passes.'));
     if (status && ['active', 'paused', 'reconnect_needed'].includes(status.state)) {
       const links = Q.countLinks(status.counts);
-      if (links.length) parts.push(h('div', { class: 'card qbo-counts' }, h('h3', null, 'Needs attention'),
-        h('div', { class: 'qbo-count-grid' }, links.map((l) => h('a', { class: ['qbo-count', l.tone], href: l.href }, h('strong', { class: 'num' }, String(l.n)), h('span', null, l.label))))));
+      // What needs a person, as rows with the count on the right (tap to open the filtered list).
+      if (links.length) {
+        parts.push(ui.listGroup({ header: 'Needs attention', className: 'qbo-counts' }, links.map((l) => {
+          const row = ui.listRow({ icon: l.tone === 'danger' ? 'alert' : l.tone === 'warning' ? 'clock' : 'info', tone: l.tone === 'danger' ? 'red' : l.tone === 'warning' ? 'orange' : 'blue',
+            title: l.label, value: String(l.n), href: l.href });
+          row.querySelector('.ios-row').classList.add('qbo-count', l.tone || 'info');
+          return row;
+        })));
+      }
       if ((status.counts?.mismatch || 0) > 0 || query.show === 'mismatch') parts.push(mismatchCard(ctx));
     }
-    parts.push(h('div', { class: 'row qbo-links' },
-      ui.button('Mappings', { size: 'sm', variant: 'ghost', icon: 'sliders', href: '#/quickbooks/mappings' }),
-      ui.button('Activity', { size: 'sm', variant: 'ghost', icon: 'activity', href: '#/quickbooks/activity' }),
-      ui.button('Conflicts', { size: 'sm', variant: 'ghost', icon: 'alert', href: '#/quickbooks/conflicts' }),
-      ui.button('Look up in QuickBooks', { size: 'sm', variant: 'ghost', icon: 'search', href: '#/quickbooks/lookup' })));
+    parts.push(ui.listGroup({ header: 'Sync', className: 'qbo-links' },
+      ui.listRow({ icon: 'sliders', tone: 'blue', title: 'Mappings', subtitle: 'Tax codes, products, accounts and options', href: '#/quickbooks/mappings' }),
+      ui.listRow({ icon: 'activity', tone: 'green', title: 'Activity', subtitle: 'What was sent and received', href: '#/quickbooks/activity' }),
+      ui.listRow({ icon: 'alert', tone: 'orange', title: 'Conflicts', subtitle: 'Records that need a person to decide', href: '#/quickbooks/conflicts' }),
+      ui.listRow({ icon: 'search', tone: 'gray', title: 'Look up in QuickBooks', subtitle: 'Find a record and bring it into Fishtape', href: '#/quickbooks/lookup' })));
     host.append(...parts.filter(Boolean));
   };
 
@@ -975,7 +992,7 @@ function renderConflict(root, ctx, id) {
   const { ui, nav } = ctx;
   const { h } = ui;
   const host = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
-  root.append(frame(ctx, 'conflicts', { title: 'Decide', subtitle: h('a', { href: '#/quickbooks/conflicts' }, '← All conflicts') }, host));
+  root.append(frame(ctx, 'conflicts', { title: 'Decide', subtitle: 'Pick which side wins for each field', back: { href: '#/quickbooks/conflicts', label: 'Conflicts' } }, host));
   let alive = true;
   const picks = {};
   // The note of a noted difference outlives a redraw of the conflict (r1-get-paid.md 9.6).

@@ -298,7 +298,7 @@ try {
   await step('add a supplier', async () => {
     await own.goto('/#/purchasing/vendors');
     await own.waitFor('/No suppliers yet/.test(document.querySelector("main").innerText)', 'empty supplier list');
-    await own.click('New supplier', 'main .page-head');
+    await own.click('New supplier', 'main');
     await own.waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'supplier sheet');
     await own.fill('[role=dialog] input[name=name]', 'Nedco Winnipeg');
     await own.fill('[role=dialog] input[name=email]', 'orders@nedco.example');
@@ -323,7 +323,8 @@ try {
       return true; })()`);
     await synced(own);
     await own.goto('/#/materials');
-    await own.click('To order 2', 'main');
+    await own.evaluate('document.querySelector("main .mr-seg .segment[data-id=sent]").click(); true');
+    await own.waitFor('document.querySelector("main .mr-seg .segment[data-id=sent]")?.textContent === "To order2"', 'To order 2');
     await own.waitFor('document.querySelectorAll("main .mr-job .mr-row").length === 2', 'two requests to order');
     await own.click('Create purchase order', 'main');
     await own.waitFor('!!document.querySelector("[role=dialog] select[name=vendorAll]")', 'purchase order sheet');
@@ -348,7 +349,7 @@ try {
   });
 
   await step('enter the supplier’s bill for the PO, with a photo; it must add up', async () => {
-    await own.click('Enter bill', 'main aside');
+    await own.click('Enter bill', 'main');
     await own.waitFor('location.hash.startsWith("#/purchasing/bills/") && document.querySelectorAll("main .pu-line").length === 2', 'the bill from the PO');
     billId = await own.evaluate('location.hash.split("/")[3].split("?")[0]');
     await own.fill('main input[name=number]', 'INV-88213');
@@ -368,7 +369,7 @@ try {
     await own.waitFor('!document.querySelector("main [data-mismatch]")', 'the warning gone');
     await answerChooser(own, 'Take photo');
     await own.waitFor('!!document.querySelector("main .pu-receipt img")', 'the photo of the bill');
-    await own.click('Enter bill', 'main aside');
+    await own.click('Enter bill', 'main');
     await own.waitFor('/To pay/.test(document.querySelector("main aside")?.innerText || "")', 'entered');
     const page = await mainText(own);
     if (/\b(null|undefined|NaN)\b/.test(page)) throw new Error(`stray text on the bill page: ${page.match(/.{0,40}\b(null|undefined|NaN)\b.{0,40}/)[0]}`);
@@ -397,13 +398,13 @@ try {
     await own.fill('main .pu-line input[name=unitCents]', '15.00');
     await own.fill('main .pu-line input[name=qty]', '2');
     await own.evaluate('document.querySelector("main input[name=refund]").click(); true');
-    await own.click('Save receipt', 'main aside');
+    await own.click('Save receipt', 'main');
     await own.waitFor('/Paid/.test(document.querySelector("main aside")?.innerText || "")', 'saved');
     await synced(own);
     const r = (await row('SELECT data FROM bills WHERE tenant_id = $1 AND id = $2', [tg, id]))[0]?.data;
     if (!r || r.kind !== 'receipt' || r.status !== 'paid' || r.lines[0].amountCents !== -3000 || r.lines[0].unitCents !== -1500) throw new Error(J(r));
     await own.goto('/#/purchasing');
-    await own.waitFor('/Refund/.test(document.querySelector("main table")?.innerText || "")', 'the refund in the list');
+    await own.waitFor('/Refund/.test(document.querySelector("main .pu-bills")?.innerText || "")', 'the refund in the list');
     const list = await mainText(own);
     const toPay = `$${Math.round(billTotal / 100).toLocaleString('en-CA')}`;
     // Stat labels are upper-cased by CSS, which innerText reports.

@@ -10,23 +10,43 @@
 // are own use by default (the office can tag any request own use, with a reason), which feeds the RST
 // self-assessment view; "Receive a delivery" records what arrived against purchase orders, with
 // quantities only (the server's receiving route).
+//
+// Flow (docs/ux/flow-guide.md): asking is as quick as ordering a ride. The crew screen opens on one
+// field ("What do you need?") under the title; the price book suggests as you type, and the quantity,
+// job, note and urgent rows appear once there is something to ask for; "Add request" is the action
+// bar. The office screen is a list: segments by stage, search, one inset group per job, a row per
+// request (swipe to mark ordered or fulfilled, tap for its sheet), and the stage's one bulk action
+// at the bottom (Create purchase order, Mark ordered, Mark fulfilled), the rest under "More".
 import { STATUS_LABEL, requestSettings, nextSendAt, fmtSendAt, groupByJob, purchaseList, stockByLocation, stockHint, matchItems, requestName, qtyText } from '../lib/materials.js';
 import { switchOn } from '../lib/modules.js';
 import { ownUseJob, OWN_USE_REASONS, OWN_USE_REASON_LABEL } from '../lib/rst.js';
 import { applyMove } from './inventory.js';
-import { canPurchase, purchaseOrderSheet, requestOrders, receiveSheet } from './purchasing.js';
+import { canPurchase, purchaseOrderSheet, requestOrders, receiveSheet, ensureStyles } from './purchasing.js';
 import { uid } from '../store.js';
 import { jobFocus, onJobFocus, rankJobs, focusFilter } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
 import { noteUse, topUsed, usageScores } from '../lib/usage-rank.js';
 
 const TABS = [
-  { id: 'requested', label: 'Waiting to send' }, { id: 'sent', label: 'To order' },
+  { id: 'requested', label: 'Waiting' }, { id: 'sent', label: 'To order' },
   { id: 'ordered', label: 'Ordered' }, { id: 'done', label: 'Done' },
 ];
 const ACTIVE_JOB = new Set(['scheduled', 'in-progress', 'on-hold']);
 const statusOf = (r) => r.status || 'requested';
 const inTab = (tab, r) => (tab === 'done' ? ['fulfilled', 'cancelled'].includes(statusOf(r)) : statusOf(r) === tab);
+const STATUS_TONE = { requested: 'warning', sent: 'info', ordered: 'info', fulfilled: 'success', cancelled: 'neutral' };
+const jobText = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : 'No job (shop)');
+
+/** A form control drawn as an inset grouped row: tile, title (and subtitle), then the control. */
+function formRow(ui, { icon, tone = 'gray', title, subtitle, control, tag = 'div', className }) {
+  const { h } = ui;
+  return h('div', { class: ['ios-row-wrap', className], role: 'listitem' },
+    h(tag, { class: 'ios-row mr-form-row' },
+      icon ? h('span', { class: ['ios-tile', `tone-${tone}`], 'aria-hidden': 'true' }, ui.icon(icon, 18)) : null,
+      h('span', { class: 'ios-row-body' },
+        title || subtitle ? h('span', { class: 'ios-row-text' }, title ? h('span', { class: 'ios-row-title' }, title) : null, subtitle ? h('span', { class: 'ios-row-sub' }, subtitle) : null) : null,
+        control)));
+}
 
 export default {
   id: 'materials',
@@ -37,6 +57,7 @@ export default {
   render(root, ctx) {
     const { store, ui, auth, app } = ctx;
     const { h } = ui;
+    ensureStyles();
     const me = auth.current();
     const manager = auth.isManager();
     // Office and managers with money permissions see costs; the crew never do.
@@ -47,14 +68,16 @@ export default {
     let tab = ctx.query.batch ? 'sent' : 'requested';
     let batch = ctx.query.batch || null;
     const selected = new Set();
+    let selecting = false;
     let lastBatch = null;
+    let q = '';
 
     const items = () => new Map(store.list('items').map((i) => [i.id, i]));
     const jobs = () => store.list('jobs');
     const employees = () => new Map(store.list('employees').map((e) => [e.id, e]));
     const mine = (r) => r.employeeId && r.employeeId === me.id;
 
-    // ---- the quick add form (everyone) ----------------------------------------------------
+    // ---- the request composer (everyone) ---------------------------------------------------
     let picked = null; // a price-book item
     // "Working on" a job (lib/job-focus.js): requests default to it and the lists open on it.
     const focus = () => jobFocus(store, auth);
@@ -69,32 +92,102 @@ export default {
       if (today?.jobId) return today.jobId;
       return activeJobs().find((j) => (j.crewIds || []).includes(me.id))?.id || '';
     };
-    const what = h('input', { class: 'input', name: 'what', placeholder: 'What do you need? e.g. two-hole clamps 3/4', autocomplete: 'off', 'aria-label': 'What do you need' });
-    const qty = h('input', { class: 'input', name: 'qty', type: 'number', inputmode: 'decimal', min: '0', step: 'any', value: '1', 'aria-label': 'Quantity' });
-    const unit = h('input', { class: 'input', name: 'unit', placeholder: 'ea, sticks, ft', value: '', 'aria-label': 'Unit' });
-    const jobSel = h('select', { class: 'input', name: 'jobId', 'aria-label': 'Job' });
-    const urgent = h('input', { type: 'checkbox', name: 'urgent' });
-    const note = h('input', { class: 'input', name: 'note', placeholder: 'Note (optional): brand, length, where to drop it', 'aria-label': 'Note' });
+    const what = h('input', { type: 'search', class: 'search-field-input mr-what-input', name: 'what', placeholder: 'What do you need?', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'next', 'aria-label': 'What do you need' });
+    const whatClear = h('button', { type: 'button', class: 'search-field-clear', 'aria-label': 'Clear', hidden: true, onClick: () => { what.value = ''; picked = null; onWhat(); what.focus(); } }, ui.icon('x', 14));
+    const whatField = h('label', { class: 'search-field mr-what' }, ui.icon('search', 20), what, whatClear);
+    const qty = h('input', { class: 'mr-qty-input num', name: 'qty', type: 'number', inputmode: 'decimal', min: '0', step: 'any', value: '1', 'aria-label': 'Quantity' });
+    const unit = h('input', { class: 'mr-unit-input', name: 'unit', placeholder: 'ea', value: '', autocomplete: 'off', 'aria-label': 'Unit' });
+    const step = (d) => { const n = Math.max(0, (Number(qty.value) || 0) + d); qty.value = String(Math.round(n * 100) / 100); ui.haptic('selection'); };
+    const stepper = h('span', { class: 'mr-stepper' },
+      h('button', { type: 'button', class: 'mr-step', 'aria-label': 'One less', onClick: () => step(-1) }, ui.icon('minus', 18)),
+      qty,
+      h('button', { type: 'button', class: 'mr-step', 'aria-label': 'One more', onClick: () => step(1) }, ui.icon('plus', 18)),
+      unit);
+    // The job: a row that opens a searchable picker; the select carries the value (and stays fillable).
+    const jobSel = h('select', { class: 'mr-job-select', name: 'jobId', 'aria-label': 'Job', tabindex: '-1' });
+    const jobValue = h('span', { class: 'ios-row-value mr-job-value' });
+    const showJob = () => { jobValue.textContent = jobText(jobSel.value ? store.get('jobs', jobSel.value) : null); };
+    jobSel.addEventListener('change', showJob);
+    const pickJob = () => {
+      const all = activeJobs();
+      const cur = jobSel.value;
+      const list = h('div');
+      const paint = (text = '') => {
+        const n = text.trim().toLowerCase();
+        const rows = all.filter((j) => !n || `${jobText(j)} ${j.address || ''}`.toLowerCase().includes(n));
+        ui.clear(list).append(ui.listGroup({},
+          !n ? ui.listRow({ icon: 'home', tone: 'gray', title: 'No job (shop)', subtitle: 'Stock for the shop or a van', chevron: false, accessory: cur === '' ? ui.icon('check', 18) : null, onClick: () => done('') }) : null,
+          rows.map((j) => ui.listRow({ icon: 'briefcase', tone: 'orange', title: jobText(j), subtitle: j.address || null, chevron: false, accessory: cur === j.id ? ui.icon('check', 18) : null, onClick: () => done(j.id) })),
+          !rows.length ? ui.listRow({ title: 'No open job matches', subtitle: 'Try a job number, name or street' }) : null));
+      };
+      const done = (id) => { jobSel.value = id; showJob(); sheet.close(); };
+      paint();
+      const sheet = ui.openSheet({
+        title: 'Which job?', detent: all.length > 6 ? 'large' : undefined,
+        body: h('div', { class: 'stack' }, all.length > 6 ? ui.searchField({ placeholder: 'Find a job', onInput: paint }) : null, list),
+        initialFocus: all.length > 6 ? 'input[type=search]' : null,
+      });
+    };
+    const urgent = h('input', { type: 'checkbox', class: 'switch', name: 'urgent', 'aria-label': 'Urgent' });
+    const note = h('input', { class: 'mr-note-input', name: 'note', placeholder: 'Note: brand, length, where to drop it', autocomplete: 'off', 'aria-label': 'Note' });
     const picks = h('div', { class: 'mr-picks', 'aria-label': 'From the price book' });
+    const details = h('div', { class: 'mr-details', hidden: true },
+      h('section', { class: 'ios-group', 'aria-label': 'Request details' },
+        h('div', { class: 'ios-list', role: 'list' },
+          formRow(ui, { icon: 'box', tone: 'teal', title: 'Qty', control: stepper, className: 'mr-qty-row' }),
+          h('div', { class: 'ios-row-wrap', role: 'listitem' },
+            h('button', { type: 'button', class: 'ios-row is-link mr-job-row', onClick: pickJob },
+              h('span', { class: ['ios-tile', 'tone-orange'], 'aria-hidden': 'true' }, ui.icon('briefcase', 18)),
+              h('span', { class: 'ios-row-body' }, h('span', { class: 'ios-row-text' }, h('span', { class: 'ios-row-title' }, 'Job')), jobValue,
+                h('span', { class: 'ios-row-chev', 'aria-hidden': 'true' }, ui.icon('chevron-right', 18)))),
+            jobSel),
+          formRow(ui, { icon: 'pen', tone: 'gray', control: note, className: 'mr-note-row' }),
+          formRow(ui, { icon: 'alert', tone: 'red', title: 'Urgent', subtitle: 'Flag it for the office', control: urgent, tag: 'label' }))));
     const fillJobs = () => {
       const keep = jobSel.value || defaultJob();
-      ui.clear(jobSel).append(h('option', { value: '' }, 'No job (shop)'), ...activeJobs().map((j) => h('option', { value: j.id, selected: j.id === keep }, `${j.number} · ${j.title}`)));
+      const list = activeJobs();
+      ui.clear(jobSel).append(h('option', { value: '' }, 'No job (shop)'), ...list.map((j) => h('option', { value: j.id, selected: j.id === keep }, jobText(j))));
+      // A job that is no longer active stays picked rather than silently becoming "shop".
+      if (keep && !list.some((j) => j.id === keep) && store.get('jobs', keep)) jobSel.append(h('option', { value: keep, selected: true }, jobText(store.get('jobs', keep))));
+      showJob();
     };
     const drawPicks = () => {
       ui.clear(picks);
       const all = store.list('items');
+      const typed = what.value.trim();
       // Nothing typed yet: the items this person asks for most, one tap away.
-      const list = what.value.trim()
+      const list = typed
         ? matchItems(what.value, all, 6, usageScores('materials.items'))
         : topUsed('materials.items', 6).map((id) => all.find((i) => i.id === id)).filter(Boolean);
       if (picked && !list.some((i) => i.id === picked.id)) list.unshift(picked);
-      for (const it of list) {
-        picks.append(h('button', { type: 'button', class: 'mr-pick', 'aria-pressed': String(picked?.id === it.id), dataset: { item: it.id },
-          onClick: () => { picked = picked?.id === it.id ? null : it; if (picked) { what.value = it.name; if (!unit.value || unit.dataset.auto) { unit.value = it.unit || 'ea'; unit.dataset.auto = '1'; } } drawPicks(); } }, it.name));
-      }
+      if (!list.length) return;
+      picks.append(ui.listGroup({ header: typed ? 'From the price book' : 'You often ask for', className: 'mr-picks-group' }, list.map((it) => {
+        const on = picked?.id === it.id;
+        const row = ui.listRow({ icon: on ? 'check' : 'box', tone: on ? 'amber' : 'gray', title: it.name, subtitle: [it.sku, it.unit ? `per ${it.unit}` : null].filter(Boolean).join(' · ') || null, chevron: false,
+          onClick: () => {
+            picked = on ? null : it;
+            if (picked) { what.value = it.name; if (!unit.value || unit.dataset.auto) { unit.value = it.unit || 'ea'; unit.dataset.auto = '1'; } ui.haptic('selection'); }
+            onWhat(true);
+          } });
+        const btn = row.querySelector('.ios-row');
+        btn.classList.add('mr-pick');
+        btn.dataset.item = it.id;
+        btn.setAttribute('aria-pressed', String(on));
+        return row;
+      })));
     };
-    what.addEventListener('input', () => { if (picked && what.value !== picked.name) picked = null; drawPicks(); });
+    let addBtn = null;
+    const onWhat = (keepPick = false) => {
+      if (!keepPick && picked && what.value !== picked.name) picked = null;
+      whatClear.hidden = !what.value;
+      if (addBtn) addBtn.disabled = !what.value.trim();
+      details.hidden = !what.value.trim() && !picked;
+      drawPicks();
+    };
+    what.addEventListener('input', () => onWhat());
+    what.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (what.value.trim()) qty.focus(); } });
     unit.addEventListener('input', () => { delete unit.dataset.auto; });
+    let composerSheet = null;
     const add = () => {
       const text = what.value.trim();
       const n = Number(qty.value);
@@ -112,19 +205,20 @@ export default {
       const rs = requestSettings(store.settings());
       ui.toast(rec.urgent ? 'Added as urgent. Tap Send now if it can’t wait.' : `Added. It goes to the office at ${fmtSendAt(rs.sendAt)}.`, 'success', 3200);
       what.value = ''; qty.value = '1'; unit.value = ''; note.value = ''; urgent.checked = false; picked = null;
-      drawPicks(); what.focus();
+      onWhat();
+      if (composerSheet) { composerSheet.close(); return; }
+      what.focus({ preventScroll: true });
     };
-    const form = h('form', { class: 'card mr-quick', onSubmit: (e) => { e.preventDefault(); add(); } },
-      h('h3', { style: { margin: 0 } }, 'Need something?'),
-      h('label', { class: 'field' }, h('span', null, 'Material'), what), picks,
-      h('div', { class: 'form-grid' },
-        h('label', { class: 'field' }, h('span', null, 'How many'), qty),
-        h('label', { class: 'field' }, h('span', null, 'Unit'), unit),
-        h('label', { class: 'field span-2' }, h('span', null, 'Job'), jobSel),
-        h('label', { class: 'field span-2' }, h('span', null, 'Note'), note),
-        h('label', { class: 'field check' }, urgent, h('span', null, 'Urgent'))),
-      h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Add request', { variant: 'primary', icon: 'plus', type: 'submit' })),
-      h('button', { type: 'submit', hidden: true }));
+    const composer = h('form', { class: 'mr-composer', onSubmit: (e) => { e.preventDefault(); add(); } },
+      manager ? whatField : null, picks, details, h('button', { type: 'submit', hidden: true }));
+    const openComposer = () => {
+      if (composerSheet) return;
+      composerSheet = ui.openSheet({
+        title: 'Request material', detent: 'large', body: composer, initialFocus: 'input[name=what]',
+        actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => composerSheet?.close() }), h('span', { class: 'grow' }), ui.button('Add request', { variant: 'primary', icon: 'plus', onClick: add })],
+        onClose: () => { composerSheet = null; },
+      });
+    };
 
     // ---- send now --------------------------------------------------------------------------
     const sendNow = async (btn) => {
@@ -188,23 +282,23 @@ export default {
       if (v == null) return;
       set(r, { costCents: v.trim() === '' ? null : ui.parseMoney(v) }, 'cost');
     };
+    const cancelRequest = async (r) => {
+      if (!(await ui.confirmDialog(`Cancel ${qtyText(r)} ${requestName(r, items())}?`, { okLabel: 'Cancel request', title: 'Cancel request' }))) return false;
+      store.update('materialRequests', r.id, { status: 'cancelled', cancelledAt: new Date().toISOString() });
+      ui.toast('Request cancelled');
+      return true;
+    };
     const openPurchaseList = (list) => {
       const rows = purchaseList(list, { items: items(), jobs: jobs() });
       const text = rows.map((x) => `${qtyText(x)}  ${x.description}  (${x.jobs.join(', ')})`).join('\n');
       const csv = [['Qty', 'Unit', 'Item', 'Jobs', ...(money ? ['Cost each'] : [])].join(','),
         ...rows.map((x) => [x.qty, x.unit, `"${x.description.replace(/"/g, '""')}"`, `"${x.jobs.join(' ')}"`, ...(money ? [x.costCents != null ? ui.centsToInput(x.costCents) : ''] : [])].join(','))].join('\n');
       const sheet = ui.openSheet({
-        title: `Purchase list · ${rows.length} line${rows.length === 1 ? '' : 's'}`, wide: true,
-        body: h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, 'Same items added up across jobs. Copy it into an email or your supplier’s order form.'),
-          ui.table({
-            columns: [
-              { key: 'q', label: 'Qty', align: 'right', render: (x) => qtyText(x) },
-              { key: 'd', label: 'Item', render: (x) => x.description },
-              { key: 'j', label: 'Jobs', render: (x) => x.jobs.join(', ') },
-              money ? { key: 'c', label: 'Cost each', align: 'right', render: (x) => (x.costCents != null ? ui.fmtMoney(x.costCents) : '—') } : null,
-            ].filter(Boolean),
-            rows,
-          })),
+        title: 'Purchase list', subtitle: `${rows.length} line${rows.length === 1 ? '' : 's'}, the same items added up across jobs`, detent: 'large',
+        body: ui.listGroup({ footer: 'Copy it into an email or your supplier’s order form.', className: 'mr-purchase-list' }, rows.map((x) => ui.listRow({
+          title: x.description, subtitle: [x.jobs.join(', '), money && x.costCents != null ? `${ui.fmtMoney(x.costCents)} each` : null].filter(Boolean).join(' · ') || null,
+          value: qtyText(x), multiline: true,
+        }))),
         actions: [
           ui.button('Copy', { icon: 'copy', onClick: async () => { try { await navigator.clipboard.writeText(text); ui.toast('Copied', 'success'); } catch { ui.toast('Copying is blocked here; use the CSV', 'error'); } } }),
           ui.button('CSV', { icon: 'download', onClick: () => { ui.download(`purchase-list-${ui.today()}.csv`, csv, 'text/csv'); store.log('export', 'Material purchase list', 'materialRequests'); } }),
@@ -214,104 +308,221 @@ export default {
       });
     };
 
+    /** Everything about one request, and what can be done with it (every swipe action is here too). */
+    const detailSheet = (r0) => {
+      const r = store.get('materialRequests', r0.id) || r0;
+      const it = r.itemId ? items().get(r.itemId) : null;
+      const job = r.jobId ? store.get('jobs', r.jobId) : null;
+      const st = statusOf(r);
+      const office = manager;
+      const orders = purchasing() ? requestOrders(store) : null;
+      const hint = office && stock() && it ? stockHint(it, store.list('locations')) : null;
+      const open = ['requested', 'sent', 'ordered'].includes(st);
+      const act = (fn) => () => { sheet.close(); fn(); };
+      const sheet = ui.openSheet({
+        title: `${qtyText(r)} ${requestName(r, items())}`, subtitle: STATUS_LABEL[st],
+        body: h('div', { class: 'stack mr-detail', dataset: { request: r.id } },
+          ui.listGroup({},
+            ui.listRow({ icon: 'briefcase', tone: 'orange', title: job ? jobText(job) : 'No job (shop)', subtitle: job?.address || null, href: job ? `#/jobs/${job.id}` : null }),
+            ui.listRow({ icon: 'user', tone: 'purple', title: 'Asked by', value: employees().get(r.employeeId)?.name || '—' }),
+            ui.listRow({ icon: 'clock', tone: 'gray', title: 'Asked', value: ui.fmtDateTime(r.createdAt) }),
+            r.note ? ui.listRow({ icon: 'pen', tone: 'gray', title: r.note, subtitle: 'Note', multiline: true }) : null,
+            r.urgent ? ui.listRow({ icon: 'alert', tone: 'red', title: 'Urgent' }) : null,
+            orders?.get(r.id) ? ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Purchase order', value: orders.get(r.id) }) : null,
+            hint ? ui.listRow({ icon: 'box', tone: 'green', title: hint, subtitle: 'In stock', multiline: true }) : null,
+            office && money && it?.costCents != null ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'Cost each', value: ui.fmtMoney(it.costCents) }) : null),
+          office && st !== 'cancelled' ? ui.listGroup({ header: 'Actions' },
+            st === 'requested' || st === 'sent' ? ui.listRow({ icon: 'check', tone: 'blue', title: 'Mark ordered', onClick: act(() => markOrdered([r])) }) : null,
+            open ? ui.listRow({ icon: 'check', tone: 'green', title: 'Mark fulfilled', onClick: act(() => markFulfilled([r])) }) : null,
+            open && stock() && it ? ui.listRow({ icon: 'box', tone: 'teal', title: 'Take from stock', onClick: act(() => fromStock(r)) }) : null,
+            money && !it ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'Cost', value: r.costCents != null ? ui.fmtMoney(r.costCents) : 'Set', onClick: act(() => setCost(r)) }) : null,
+            ui.listRow({ icon: 'receipt', tone: 'gray', title: 'Use', value: r.use === 'own-use' ? `Own use: ${OWN_USE_REASON_LABEL[r.ownUseReason] || 'other'}` : 'Billed to the job', onClick: act(() => setUse(r)) })) : null,
+          !office && st === 'requested' && mine(r) ? ui.listGroup({ className: 'mr-danger' }, ui.listRow({ title: 'Cancel request', danger: true, onClick: async () => { if (await cancelRequest(r)) sheet.close(); } })) : null),
+      });
+    };
+
     // ---- drawing ------------------------------------------------------------------------------
-    const host = h('div', { class: 'stack' });
-    const schedHost = h('div');
+    const host = h('div', { class: 'mr-list' });
+    const statusHost = h('div');
+    const barHost = h('div');
     const drawSchedule = () => {
       const rs = requestSettings(store.settings());
       const next = nextSendAt(new Date(), rs);
       const waiting = store.count('materialRequests', (r) => statusOf(r) === 'requested');
       const when = next.at.toLocaleString('en-CA', { timeZone: rs.timeZone, weekday: next.day === new Date().toLocaleDateString('en-CA', { timeZone: rs.timeZone }) ? undefined : 'short', hour: 'numeric', minute: '2-digit' });
-      const btn = ui.button(manager ? 'Send now' : 'Send now (urgent)', { variant: waiting ? 'primary' : 'secondary', icon: 'send', onClick: () => sendNow(btn), disabled: !waiting });
-      ui.clear(schedHost).append(h('div', { class: 'card mr-sched' }, ui.icon('clock', 20),
-        h('div', { class: 'grow' }, h('strong', null, waiting ? `${waiting} waiting to go to the office` : 'Nothing waiting'),
-          h('div', { class: 'muted' }, `The list goes out at ${fmtSendAt(rs.sendAt)} (${rs.timeZone.replace('America/', '').replace(/_/g, ' ')} time). Next: ${when}.${lastBatch ? ` Last sent ${ui.fmtDateTime(lastBatch.at)} (${lastBatch.count}).` : ''}`)),
-        btn));
+      const zone = rs.timeZone.replace('America/', '').replace(/_/g, ' ');
+      const btn = waiting ? ui.button(manager ? 'Send now' : 'Send now (urgent)', { variant: 'primary', icon: 'send', onClick: () => sendNow(btn) }) : null;
+      ui.clear(statusHost).append(ui.statusCard({
+        tone: waiting ? 'accent' : 'neutral', icon: 'clock', eyebrow: waiting ? 'Waiting to send' : 'Daily list', label: 'Daily send',
+        title: waiting ? `${waiting} waiting to go to the office` : 'Nothing waiting',
+        meta: `The list goes out at ${fmtSendAt(rs.sendAt)} (${zone} time). Next: ${when.replace(/\.$/, '')}.${lastBatch ? ` Last sent ${ui.fmtDateTime(lastBatch.at)} (${lastBatch.count}).` : ''}`,
+        action: btn, dataset: { mrSchedule: String(waiting) },
+      }));
     };
 
     const row = (r, { office, orders }) => {
       const it = r.itemId ? items().get(r.itemId) : null;
       const who = employees().get(r.employeeId)?.name;
+      const job = r.jobId ? store.get('jobs', r.jobId) : null;
       const hint = office && stock() && it ? stockHint(it, store.list('locations')) : null;
       const st = statusOf(r);
-      const actions = [];
-      if (office) {
-        if (st === 'requested' || st === 'sent') actions.push(ui.button('Ordered', { size: 'sm', icon: 'check', onClick: () => markOrdered([r]) }));
-        if (['requested', 'sent', 'ordered'].includes(st)) actions.push(ui.button('Fulfilled', { size: 'sm', onClick: () => markFulfilled([r]) }));
-        if (['requested', 'sent', 'ordered'].includes(st) && stock() && it) actions.push(ui.button('From stock', { size: 'sm', icon: 'box', onClick: () => fromStock(r) }));
-        if (money && !it && st !== 'cancelled') actions.push(ui.button(r.costCents != null ? ui.fmtMoney(r.costCents) : 'Cost…', { size: 'sm', variant: 'ghost', onClick: () => setCost(r) }));
-        if (st !== 'cancelled') actions.push(ui.button(r.use === 'own-use' ? `Own use: ${OWN_USE_REASON_LABEL[r.ownUseReason] || 'other'}` : 'Own use…', { size: 'sm', variant: 'ghost', onClick: () => setUse(r) }));
-      } else if (st === 'requested' && mine(r)) {
-        actions.push(ui.button('Cancel', { size: 'sm', variant: 'ghost danger', onClick: async () => {
-          if (!(await ui.confirmDialog(`Cancel ${qtyText(r)} ${requestName(r, items())}?`, { okLabel: 'Cancel request', title: 'Cancel request' }))) return;
-          store.update('materialRequests', r.id, { status: 'cancelled', cancelledAt: new Date().toISOString() });
-        } }));
-      }
-      return h('div', { class: 'list-row mr-row', dataset: { request: r.id } },
-        office ? h('input', { type: 'checkbox', class: 'mr-check', 'aria-label': 'Select', checked: selected.has(r.id), onChange: (e) => { if (e.target.checked) selected.add(r.id); else selected.delete(r.id); drawBulk(); } }) : null,
-        h('span', { class: 'qty num' }, qtyText(r)),
-        h('div', { class: 'grow' },
-          h('div', { class: 'title' }, requestName(r, items()), r.urgent ? h('span', { class: 'mr-urgent' }, ' · urgent') : null),
-          h('div', { class: 'meta' }, [who, r.note ? `“${r.note}”` : null, ui.fmtDateTime(r.createdAt), office ? null : STATUS_LABEL[st], orders?.get(r.id) ? `on ${orders.get(r.id)}` : null].filter(Boolean).join(' · ')),
-          hint ? h('div', { class: 'mr-stock' }, hint) : null,
-          office && money && it?.costCents != null ? h('div', { class: 'meta' }, `${ui.fmtMoney(it.costCents)} each at cost`) : null),
-        h('div', { class: 'mr-actions' }, actions));
+      const open = ['requested', 'sent', 'ordered'].includes(st);
+      const picking = selecting && office;
+      const on = selected.has(r.id);
+      const name = `${qtyText(r)} ${requestName(r, items())}`;
+      const meta = [office ? who : job?.number || (r.jobId ? null : 'Shop'), r.note ? `“${r.note}”` : null, ui.fmtDateTime(r.createdAt), orders?.get(r.id) ? `on ${orders.get(r.id)}` : null].filter(Boolean).join(' · ');
+      const swipe = office
+        ? [st === 'requested' || st === 'sent' ? { label: 'Ordered', icon: 'check', tone: 'info', onClick: () => markOrdered([r]) } : null,
+          open ? { label: 'Fulfilled', icon: 'check', tone: 'success', onClick: () => markFulfilled([r]) } : null,
+          open && stock() && it ? { label: 'Stock', icon: 'box', tone: 'neutral', ariaLabel: `Take from stock: ${name}`, onClick: () => fromStock(r) } : null]
+        : [st === 'requested' && mine(r) ? { label: 'Cancel', icon: 'x', tone: 'danger', onClick: () => cancelRequest(r) } : null];
+      const el = ui.listRow({
+        leading: picking ? h('span', { class: ['mr-check', on ? 'on' : null], 'aria-hidden': 'true' }, on ? ui.icon('check', 16) : null) : null,
+        icon: 'truck', tone: r.urgent ? 'orange' : 'teal',
+        title: name,
+        subtitle: hint ? h('span', { class: 'mr-sub' }, h('span', null, meta), h('span', { class: 'mr-stock' }, hint)) : meta,
+        multiline: Boolean(hint),
+        // The crew's groups already say "Waiting to send"; the badge says where the rest are.
+        badge: r.urgent && open ? ui.badge('Urgent', 'danger') : office ? (r.use === 'own-use' ? ui.badge('Own use', 'neutral') : null) : st === 'requested' ? null : ui.badge(STATUS_LABEL[st], STATUS_TONE[st]),
+        label: picking ? `${on ? 'Selected' : 'Not selected'}: ${name}` : null,
+        onClick: picking ? () => { if (on) selected.delete(r.id); else selected.add(r.id); ui.haptic('selection'); drawList(); } : () => detailSheet(r),
+        chevron: !picking,
+        swipe: picking ? [] : swipe,
+      });
+      el.classList.add('mr-row');
+      el.dataset.request = r.id;
+      if (picking) el.querySelector('.ios-row').setAttribute('aria-pressed', String(on));
+      return el;
     };
 
-    const bulkHost = h('div');
     let current = [];
-    const drawBulk = () => {
-      const list = selected.size ? current.filter((r) => selected.has(r.id)) : current;
-      ui.clear(bulkHost);
-      if (!manager || !list.length || tab === 'done') return;
-      bulkHost.append(h('div', { class: 'row' },
-        h('span', { class: 'muted grow' }, selected.size ? `${list.length} selected` : `All ${list.length} in this list`),
-        tab !== 'ordered' ? ui.button('Mark ordered', { size: 'sm', icon: 'check', onClick: () => { markOrdered(list); selected.clear(); } }) : null,
-        ui.button('Mark fulfilled', { size: 'sm', onClick: () => { markFulfilled(list); selected.clear(); } }),
-        ui.button('Purchase list', { size: 'sm', icon: 'list', onClick: () => openPurchaseList(list) }),
-        purchasing() && ['requested', 'sent'].includes(tab) ? ui.button('Create purchase order', { size: 'sm', icon: 'file-text', onClick: () => purchaseOrderSheet(ctx, list, { onDone: () => { selected.clear(); draw(); } }) }) : null));
+    const target = () => (selected.size ? current.filter((r) => selected.has(r.id)) : current);
+    const createPo = () => purchaseOrderSheet(ctx, target(), { onDone: () => { selected.clear(); selecting = false; draw(); } });
+    const moreSheet = () => {
+      const list = target();
+      const act = (fn) => () => { s.close(); fn(); };
+      const s = ui.openSheet({
+        title: selected.size ? `${list.length} selected` : `All ${list.length} in this list`,
+        body: ui.listGroup({},
+          tab !== 'ordered' ? ui.listRow({ icon: 'check', tone: 'blue', title: 'Mark ordered', onClick: act(() => { markOrdered(list); selected.clear(); }) }) : null,
+          ui.listRow({ icon: 'check', tone: 'green', title: 'Mark fulfilled', onClick: act(() => { markFulfilled(list); selected.clear(); }) }),
+          ui.listRow({ icon: 'list', tone: 'gray', title: 'Purchase list', subtitle: 'Added up across jobs, to copy or download', onClick: act(() => openPurchaseList(list)) }),
+          purchasing() && ['requested', 'sent'].includes(tab) ? ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Create purchase order', onClick: act(createPo) }) : null),
+      });
     };
-
-    const draw = () => {
-      ui.clear(host);
-      fillJobs();
-      drawSchedule();
-      const all = store.list('materialRequests', focusFilter(jobFilter));
-      const note = focusNote(ctx, jobFilter, () => { jobFilter = ''; draw(); });
-      if (note) host.append(note);
+    const drawBar = () => {
+      ui.clear(barHost);
       if (!manager) {
-        const own = all.filter((r) => mine(r) || !r.employeeId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-        host.append(...ui.section('Your requests'), own.length
-          ? h('div', { class: 'list card flat', style: { padding: 0 } }, own.slice(0, 50).map((r) => row(r, { office: false })))
-          : ui.empty({ icon: 'truck', title: 'No requests yet', text: jobFilter ? 'No requests for this job yet. Add what you need above.' : 'Add what you need above. It goes to the office with everyone else’s at the end of the day.' }));
+        barHost.append(ui.actionBar({ label: 'Add request', icon: 'plus', onClick: add, dataset: { primary: 'add-request' } }));
+        addBtn = barHost.querySelector('[data-primary=add-request]');
+        if (addBtn) addBtn.disabled = !what.value.trim();
         return;
       }
-      const counts = Object.fromEntries(TABS.map((t) => [t.id, all.filter((r) => inTab(t.id, r)).length]));
-      host.append(h('div', { class: 'row' }, ui.tabs(TABS.map((t) => ({ id: t.id, label: `${t.label} ${counts[t.id] || ''}`.trim() })), tab, (t) => { tab = t; batch = null; selected.clear(); draw(); })));
-      current = all.filter((r) => inTab(tab, r) && (!batch || r.batchId === batch));
-      if (batch) host.append(h('div', { class: 'row muted' }, ui.icon('info', 16), h('span', { class: 'grow' }, `The list sent ${ui.fmtDateTime(current[0]?.sentAt)}.`), ui.button('Show all', { size: 'sm', variant: 'ghost', onClick: () => { batch = null; draw(); } })));
-      for (const id of [...selected]) if (!current.some((r) => r.id === id)) selected.delete(id);
-      host.append(bulkHost);
-      drawBulk();
-      if (!current.length) {
-        host.append(ui.empty({ icon: 'truck', title: tab === 'requested' ? 'Nothing waiting' : tab === 'sent' ? 'Nothing to order' : tab === 'ordered' ? 'Nothing on order' : 'Nothing done yet',
-          text: tab === 'requested' ? 'Requests from the crew collect here until the daily send.' : 'Requests move here as the office handles them.' }));
+      if (!current.length || tab === 'done') return;
+      const more = { label: '', icon: 'more', title: 'More actions', onClick: moreSheet };
+      const primary = purchasing() && ['requested', 'sent'].includes(tab)
+        ? { label: 'Create purchase order', icon: 'file-text', onClick: createPo }
+        : tab === 'ordered'
+          ? { label: 'Mark fulfilled', icon: 'check', onClick: () => { markFulfilled(target()); selected.clear(); } }
+          : { label: 'Mark ordered', icon: 'check', onClick: () => { markOrdered(target()); selected.clear(); } };
+      barHost.append(ui.actionBar(primary, more));
+    };
+
+    const drawList = () => {
+      ui.clear(host);
+      const all = store.list('materialRequests', focusFilter(jobFilter));
+      const fnote = focusNote(ctx, jobFilter, () => { jobFilter = ''; draw(); });
+      if (fnote) host.append(fnote);
+      if (!manager) {
+        const own = all.filter((r) => mine(r) || !r.employeeId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 50);
+        if (!own.length) {
+          host.append(ui.empty({ icon: 'truck', compact: true, title: 'No requests yet', text: jobFilter ? 'No requests for this job yet. Type what you need above.' : 'Type what you need above. It goes to the office with everyone else’s at the end of the day.' }));
+          return;
+        }
+        const groups = [
+          { header: 'Waiting to send', rows: own.filter((r) => statusOf(r) === 'requested'), footer: 'Swipe a request left to cancel it before it goes.' },
+          { header: 'With the office', rows: own.filter((r) => ['sent', 'ordered'].includes(statusOf(r))) },
+          { header: 'Done', rows: own.filter((r) => ['fulfilled', 'cancelled'].includes(statusOf(r))) },
+        ];
+        for (const g of groups) if (g.rows.length) host.append(ui.listGroup({ header: g.header, footer: g.footer, className: 'mr-own' }, g.rows.map((r) => row(r, { office: false }))));
         return;
+      }
+      const n = q.trim().toLowerCase();
+      const its = items();
+      const people = employees();
+      const matches = (r) => !n || [requestName(r, its), r.note, people.get(r.employeeId)?.name, jobText(r.jobId ? store.get('jobs', r.jobId) : null)].join(' ').toLowerCase().includes(n);
+      current = all.filter((r) => inTab(tab, r) && (!batch || r.batchId === batch) && matches(r));
+      for (const id of [...selected]) if (!current.some((r) => r.id === id)) selected.delete(id);
+      if (batch) host.append(h('div', { class: 'focus-note', role: 'status' }, ui.icon('info', 16), h('span', { class: 'grow' }, `The list sent ${ui.fmtDateTime(current[0]?.sentAt)}.`),
+        h('button', { type: 'button', class: 'btn sm ghost focus-note-all', onClick: () => { batch = null; draw(); } }, 'Show all')));
+      if (!current.length) {
+        host.append(ui.empty({ icon: 'truck', compact: true,
+          title: n ? 'No requests match' : tab === 'requested' ? 'Nothing waiting' : tab === 'sent' ? 'Nothing to order' : tab === 'ordered' ? 'Nothing on order' : 'Nothing done yet',
+          text: n ? 'Try an item, a job or a name.' : tab === 'requested' ? 'Requests from the crew collect here until the daily send.' : 'Requests move here as the office handles them.' }));
+        drawBar(); drawTrailing();
+        return;
+      }
+      if (tab !== 'done') {
+        host.append(h('p', { class: 'ios-group-footer mr-scope', role: 'status' }, selecting
+          ? (selected.size ? `${selected.size} selected. The action below uses them.` : 'Tap requests to pick them.')
+          : `The action below uses all ${current.length} in this list. Tap Select to pick some.`));
       }
       const orders = purchasing() ? requestOrders(store) : null;
       for (const g of groupByJob(current, jobs())) {
-        host.append(h('section', { class: 'mr-job', dataset: { job: g.jobId || '' } },
-          h('div', { class: 'mr-job-head' }, h('h3', null, g.jobId ? h('a', { href: `#/jobs/${g.jobId}` }, g.label) : g.label), g.address ? h('span', { class: 'muted' }, g.address) : null,
-            h('span', { class: 'grow' }), h('span', { class: 'muted' }, `${g.requests.length} item${g.requests.length === 1 ? '' : 's'}`)),
-          h('div', { class: 'list card flat', style: { padding: 0 } }, g.requests.map((r) => row(r, { office: true, orders })))));
+        const grp = ui.listGroup({
+          header: g.label, footer: g.address || null, className: 'mr-job',
+          action: g.jobId ? h('a', { class: 'mr-job-link', href: `#/jobs/${g.jobId}` }, 'Job') : null,
+        }, g.requests.map((r) => row(r, { office: true, orders })));
+        grp.dataset.job = g.jobId || '';
+        host.append(grp);
       }
+      drawBar(); drawTrailing();
     };
 
-    root.append(ui.page({ title: 'Material requests', subtitle: manager ? 'What the crew need, grouped by job' : 'Ask for material; the office gets one list a day',
-      actions: [ui.button('Receive a delivery', { icon: 'box', onClick: () => receiveSheet(ctx, { jobId: ctx.query.jobId || focus() || null }) })] },
-    form, schedHost, host));
-    fillJobs(); drawPicks(); draw();
-    if (ctx.query.new) setTimeout(() => what.focus(), 50);
+    // ---- the page --------------------------------------------------------------------------
+    const trailing = h('span', { class: 'mr-trailing' });
+    const drawTrailing = () => {
+      if (!manager) return;
+      ui.clear(trailing).append(
+        (tab !== 'done' && current.length) || selecting ? ui.navButton({ text: selecting ? 'Done' : 'Select', label: selecting ? 'Done selecting' : 'Select requests', onClick: () => { selecting = !selecting; if (!selecting) selected.clear(); drawList(); } }) : null,
+        ui.navButton({ icon: 'plus', label: 'Request material', onClick: openComposer }));
+    };
+    const segHost = h('div', { class: 'mr-seg-host' });
+    const drawSeg = () => {
+      const all = store.list('materialRequests', focusFilter(jobFilter));
+      ui.clear(segHost).append(ui.segmented(TABS.map((t) => ({ id: t.id, label: t.label, count: all.filter((r) => inTab(t.id, r)).length || null })), tab,
+        (t) => { tab = t; batch = null; selected.clear(); selecting = false; drawList(); }, { label: 'Which requests', className: 'mr-seg' }));
+    };
+    const draw = () => {
+      fillJobs();
+      drawSchedule();
+      if (manager) drawSeg();
+      drawList();
+      drawBar();
+    };
+    const extras = ui.listGroup({ header: 'More', className: 'mr-more' },
+      ui.listRow({ icon: 'box', tone: 'blue', title: 'Receive a delivery', subtitle: 'What arrived against a purchase order', onClick: () => receiveSheet(ctx, { jobId: ctx.query.jobId || focus() || null }) }),
+      manager && purchasing() ? ui.listRow({ icon: 'file-text', tone: 'gray', title: 'Purchase orders', href: '#/purchasing/orders' }) : null,
+      manager && stock() ? ui.listRow({ icon: 'box', tone: 'gray', title: 'Stock in the shop and vans', href: '#/inventory/stock' }) : null);
+
+    if (manager) {
+      root.append(ui.page({
+        title: 'Material requests', subtitle: 'What the crew need, grouped by job', className: 'is-reading mr-page',
+        trailing: [trailing],
+        search: ui.searchField({ placeholder: 'Items, jobs, people', label: 'Search requests', onInput: (v) => { q = v; drawList(); } }),
+      }, statusHost, segHost, host, extras, barHost));
+    } else {
+      root.append(ui.page({
+        title: 'Material', subtitle: 'Ask for it here. The office gets one list a day.', className: 'is-reading mr-page mr-crew',
+        search: whatField,
+      }, composer, statusHost, host, extras, barHost));
+    }
+    onWhat();
+    draw();
+    if (ctx.query.new) {
+      if (manager) setTimeout(openComposer, 50);
+      else setTimeout(() => what.focus(), 50);
+    }
     if (manager && auth.synced && app?.api) {
       app.api.get('/api/v1/material-requests/schedule').then((r) => { if (r.lastBatch) { lastBatch = { at: r.lastBatch.at, count: r.lastBatch.count }; drawSchedule(); } }).catch(() => { /* offline: the local schedule stands */ });
     }
@@ -323,7 +534,7 @@ export default {
       t = setTimeout(() => { if (!document.querySelector('.sheet, .dialog')) draw(); }, 120);
     });
     const tick = setInterval(drawSchedule, 60_000);
-    const offFocus = onJobFocus((id) => { jobFilter = id; fillJobs(); jobSel.value = id || defaultJob(); draw(); });
+    const offFocus = onJobFocus((id) => { jobFilter = id; fillJobs(); jobSel.value = id || defaultJob(); showJob(); draw(); });
     return () => { off(); offFocus(); clearTimeout(t); clearInterval(tick); };
   },
 };

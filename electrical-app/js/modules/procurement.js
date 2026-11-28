@@ -34,6 +34,11 @@ export default {
 
 const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '—');
 
+/**
+ * The log (docs/ux/flow-guide.md): a status card with what is at risk, a Job row that opens a
+ * picker, segments (Outstanding, Delivered, All), search, then one inset group per job with a row
+ * per item. Tap an item to edit it in a sheet; swipe to mark it delivered. "Add item" is the action bar.
+ */
 function listView(root, ctx) {
   const { store, ui, query, auth } = ctx;
   const { h } = ui;
@@ -41,84 +46,113 @@ function listView(root, ctx) {
   let jobId = query.jobId || jobFocus(store, auth);
   const newJobId = () => (jobId === '__none' ? null : jobId || jobFocus(store, auth) || null);
   let status = 'outstanding';
+  let q = '';
   const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
   const jobById = new Map(jobs.map((j) => [j.id, j]));
+  const host = h('div', { class: 'pr-list' });
+  const add = () => editItem(ctx, null, { jobId: newJobId(), onDraw: draw });
+  const jobName = (id) => (id === '__none' ? 'Not linked to a job' : id ? jobLabel(jobById.get(id)) : 'All jobs');
+  const setJob = (id) => { jobId = id; history.replaceState(null, '', '#/procurement' + (id ? '?jobId=' + id : '')); draw(); };
 
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
-
-  const jobSelect = h('select', {
-    class: 'input pr-filter', 'aria-label': 'Filter by job',
-    onChange: (e) => { jobId = e.target.value; history.replaceState(null, '', '#/procurement' + (jobId ? '?jobId=' + jobId : '')); draw(); },
-  },
-  h('option', { value: '' }, 'All jobs'),
-  h('option', { value: '__none', selected: jobId === '__none' }, 'Not linked to a job'),
-  jobs.map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
-  const setJob = (id) => { jobId = id; jobSelect.value = id; history.replaceState(null, '', '#/procurement' + (id ? '?jobId=' + id : '')); draw(); };
+  /** Which job's log: a sheet with search, the current one checked. */
+  function pickJob() {
+    const list = h('div');
+    const choose = (id) => { sheet.close(); setJob(id); };
+    const paint = (text = '') => {
+      const n = text.trim().toLowerCase();
+      const rows = jobs.filter((j) => !n || `${jobLabel(j)} ${j.address || ''}`.toLowerCase().includes(n));
+      const check = (id) => (jobId === id ? ui.icon('check', 18) : null);
+      ui.clear(list).append(ui.listGroup({},
+        !n ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All jobs', chevron: false, accessory: check(''), onClick: () => choose('') }) : null,
+        !n ? ui.listRow({ icon: 'x', tone: 'gray', title: 'Not linked to a job', chevron: false, accessory: check('__none'), onClick: () => choose('__none') }) : null,
+        rows.map((j) => ui.listRow({ icon: 'briefcase', tone: 'orange', title: jobLabel(j), subtitle: j.address || null, chevron: false, accessory: check(j.id), onClick: () => choose(j.id) })),
+        !rows.length ? ui.listRow({ title: 'No job matches', subtitle: 'Try a job number, name or street' }) : null));
+    };
+    paint();
+    const sheet = ui.openSheet({
+      title: 'Which job?', detent: jobs.length > 6 ? 'large' : undefined,
+      body: h('div', { class: 'stack' }, jobs.length > 6 ? ui.searchField({ placeholder: 'Find a job', onInput: paint }) : null, list),
+      initialFocus: jobs.length > 6 ? 'input[type=search]' : null,
+    });
+  }
 
   function draw() {
     ui.clear(host);
     const asOf = ui.today();
     const all = store.list('procurementItems');
     const forJob = filterItems(all, { jobId });
-    const shown = sortItems(filterItems(forJob, { status: status === 'all' ? '' : status }), asOf);
     const sum = summarize(forJob, asOf);
+    const n = q.trim().toLowerCase();
+    const shown = sortItems(filterItems(forJob, { status: status === 'all' ? '' : status }), asOf)
+      .filter((it) => !n || [it.description, it.vendor, it.notes, jobLabel(jobById.get(it.jobId)), store.get('purchaseOrders', it.purchaseOrderId)?.number].join(' ').toLowerCase().includes(n));
 
-    h(host, null,
+    const risky = forJob.filter((it) => !isDelivered(it) && isAtRisk(it, asOf));
+    const next = forJob.filter((it) => !isDelivered(it) && it.needByDate).sort((a, b) => a.needByDate.localeCompare(b.needByDate))[0];
+    host.append(...[
       focusNote(ctx, jobId, () => setJob('')),
-      h('div', { class: 'grid pr-stats' },
-        ui.stat({ label: 'Outstanding', value: String(sum.outstanding), hint: jobId && jobId !== '__none' ? jobLabel(jobById.get(jobId)) : 'All jobs' }),
-        ui.stat({ label: 'At risk', value: String(sum.atRisk), tone: sum.atRisk ? 'danger' : 'neutral' }),
-        ui.stat({ label: 'Delivered', value: String(sum.delivered), tone: 'success' }),
-        ui.stat({ label: 'Items', value: String(sum.total), hint: 'In the log' })),
-      h('div', { class: 'row pr-toolbar' },
-        jobSelect,
-        ui.button('Print log', { icon: 'printer', onClick: () => printLog(ctx, { jobId, jobById }) }),
-        h('span', { class: 'grow' }),
-        ui.button('Add item', { variant: 'primary', icon: 'plus', onClick: () => editItem(ctx, null, { jobId: newJobId(), onDraw: draw }) })),
-      h('div', { class: 'row pr-tabs' }, tabsRow()),
-      tableHost);
+      ui.statusCard(sum.atRisk
+        ? { tone: 'danger', icon: 'alert', eyebrow: 'At risk', title: `${sum.atRisk} item${sum.atRisk === 1 ? ' is' : 's are'} at risk of being late`,
+          meta: risky.slice(0, 2).map((it) => `${procurementLabel(it)}: ${riskLabel(atRiskReason(it, asOf))}`).join(' · '), dataset: { prAtRisk: String(sum.atRisk) } }
+        : sum.outstanding
+          ? { tone: 'info', icon: 'truck', eyebrow: 'On track', title: `${sum.outstanding} item${sum.outstanding === 1 ? '' : 's'} on the way`,
+            meta: next ? `Next needed: ${procurementLabel(next)} by ${ui.fmtDate(next.needByDate)}` : `${sum.delivered} delivered`, dataset: { prAtRisk: '0' } }
+          : { tone: 'success', icon: 'check', eyebrow: 'Procurement', title: sum.total ? 'Everything is delivered' : 'Nothing to track yet',
+            meta: sum.total ? `${sum.delivered} item${sum.delivered === 1 ? '' : 's'} in the log` : 'Log switchgear, transformers and panels with long lead times.', dataset: { prAtRisk: '0' } }),
+      ui.listGroup({ className: 'pr-filter-group' },
+        ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Job', value: jobName(jobId), onClick: pickJob, dataset: { prJob: jobId || '' } })),
+      ui.segmented([
+        { id: 'outstanding', label: 'Outstanding', count: sum.outstanding },
+        { id: 'delivered', label: 'Delivered', count: sum.delivered },
+        { id: 'all', label: 'All', count: sum.total },
+      ], status, (v) => { status = v; draw(); }, { label: 'Which items', className: 'pr-seg' }),
+    ].filter(Boolean));
 
-    drawTable(shown, asOf);
-
-    function tabsRow() {
-      return ui.tabs(
-        [{ id: 'outstanding', label: `Outstanding (${sum.outstanding})` }, { id: 'delivered', label: `Delivered (${sum.delivered})` }, { id: 'all', label: `All (${sum.total})` }],
-        status, (v) => { status = v; draw(); });
-    }
-
-    function drawTable(rows, day) {
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'item', label: 'Item', render: (it) => h('div', null, h('div', { class: 'pr-desc' }, procurementLabel(it)), it.vendor ? h('div', { class: 'muted pr-sub' }, it.vendor) : null), sort: (it) => (it.description || '').toLowerCase() },
-          { key: 'job', label: 'Job', render: (it) => jobLabel(jobById.get(it.jobId)), sort: (it) => jobById.get(it.jobId)?.number || '' },
-          { key: 'qty', label: 'Qty', align: 'right', render: (it) => (it.quantity ?? '—') },
-          { key: 'lead', label: 'Lead', align: 'right', render: (it) => leadTimeLabel(it.leadTimeWeeks) || '—', sort: (it) => Number(it.leadTimeWeeks) || 0 },
-          { key: 'needby', label: 'Need by', render: (it) => (it.needByDate ? h('span', { class: isAtRisk(it, day) ? 'pr-risk' : null }, ui.fmtDate(it.needByDate)) : '—'), sort: (it) => it.needByDate || '9999' },
-          { key: 'promised', label: 'Promised', render: (it) => (it.promisedDate ? ui.fmtDate(it.promisedDate) : '—'), sort: (it) => it.promisedDate || '9999' },
-          { key: 'status', label: 'Status', render: (it) => {
-            const reason = atRiskReason(it, day);
-            return h('span', { class: 'pr-statuscell' }, ui.badge(statusLabel(it.status), statusTone(it.status)), reason ? ui.badge('at risk', 'danger') : null);
-          }, sort: (it) => statusRank(it.status) },
-        ],
-        rows,
-        onRowClick: (it) => editItem(ctx, it.id, { onDraw: draw }),
-        empty: ui.empty({
-          icon: 'truck',
-          title: all.length ? 'Nothing here' : 'No long-lead items yet',
-          text: all.length ? 'No items match this job and status.' : 'Track the gear with long lead times — switchgear, transformers, panels — so nothing holds up the job. Log the vendor, the PO, the need-by date and the lead time, and the log flags anything at risk of being late.',
-          action: ui.button('Add item', { variant: 'primary', icon: 'plus', onClick: () => editItem(ctx, null, { jobId: newJobId(), onDraw: draw }) }),
-        }),
+    if (!shown.length) {
+      host.append(ui.empty({
+        icon: 'truck', compact: Boolean(all.length),
+        title: n ? 'No items match' : all.length ? 'Nothing here' : 'No long-lead items yet',
+        text: n ? 'Try a description, a vendor or a PO number.' : all.length ? 'No items match this job and status.' : 'Track the gear with long lead times (switchgear, transformers, panels) so nothing holds up the job. Log the vendor, the PO, the need-by date and the lead time, and the log flags anything at risk of being late.',
+        action: n ? null : ui.button('Add item', { variant: 'primary', icon: 'plus', onClick: add }),
       }));
+      return;
     }
+    // One group per job, in the order the log sorts (at risk and soonest first).
+    const groups = new Map();
+    for (const it of shown) { const k = it.jobId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+    for (const [jid, list] of groups) {
+      const job = jobById.get(jid);
+      host.append(ui.listGroup({ header: jid ? jobLabel(job) : 'Not linked to a job', className: 'pr-group', footer: job?.address || null }, list.map((it) => {
+        const reason = atRiskReason(it, asOf);
+        const delivered = isDelivered(it);
+        const po = it.purchaseOrderId ? store.get('purchaseOrders', it.purchaseOrderId)?.number : null;
+        const dates = delivered
+          ? (it.deliveredDate ? `delivered ${ui.fmtDate(it.deliveredDate)}` : 'delivered')
+          : [it.needByDate ? `need by ${ui.fmtDate(it.needByDate)}` : null, it.promisedDate ? `promised ${ui.fmtDate(it.promisedDate)}` : null].filter(Boolean).join(', ');
+        return ui.listRow({
+          icon: 'truck', tone: reason ? 'red' : delivered ? 'green' : 'teal',
+          title: `${it.quantity != null && Number(it.quantity) !== 1 ? `${it.quantity} × ` : ''}${procurementLabel(it)}`,
+          subtitle: [it.vendor, po, leadTimeLabel(it.leadTimeWeeks), dates].filter(Boolean).join(' · ') || null,
+          badge: reason ? ui.badge('At risk', 'danger') : ui.badge(statusLabel(it.status), statusTone(it.status)),
+          label: `${procurementLabel(it)}, ${statusLabel(it.status)}${reason ? `, at risk: ${riskLabel(reason)}` : ''}`,
+          onClick: () => editItem(ctx, it.id, { onDraw: draw }), dataset: { procurement: it.id },
+          swipe: delivered ? [] : [{ label: 'Delivered', icon: 'check', tone: 'success', onClick: () => {
+            store.update('procurementItems', it.id, markDeliveredPatch({ date: ui.today() }));
+            ui.toast(`${procurementLabel(it)} delivered`, 'success');
+            draw();
+          } }],
+        });
+      })));
+    }
+    host.append(h('p', { class: 'ios-group-footer pr-hint' }, 'Swipe an item left to mark it delivered, or tap it for the dates, the PO and notes.'));
   }
 
   root.append(ui.page({
-    title: 'Procurement log',
-    subtitle: 'Track long-lead gear from quote to delivery, and flag anything at risk of being late.',
-    actions: [ui.button('Add item', { variant: 'primary', icon: 'plus', onClick: () => editItem(ctx, null, { jobId: newJobId(), onDraw: draw }) })],
-  }, host));
+    title: 'Procurement',
+    subtitle: 'Long-lead gear from quote to delivery',
+    className: 'is-reading pr-page',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print the log', onClick: () => printLog(ctx, { jobId, jobById }) })],
+    search: ui.searchField({ placeholder: 'Items, vendors, POs', label: 'Search the log', onInput: (v) => { q = v; draw(); } }),
+  }, host, ui.actionBar({ label: 'Add item', icon: 'plus', onClick: add })));
   draw();
   const offStore = store.on('procurementItems', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus((id) => setJob(id));
@@ -202,7 +236,7 @@ function editItem(ctx, id, { jobId = null, onDraw } = {}) {
   drawRisk();
 
   const deliverBtn = ui.button(isDelivered(it) ? 'Reopen' : 'Mark delivered', {
-    variant: isDelivered(it) ? 'ghost' : 'primary', icon: isDelivered(it) ? 'undo' : 'check',
+    variant: isDelivered(it) ? 'ghost' : 'secondary', icon: isDelivered(it) ? 'undo' : 'check',
     onClick: () => {
       const extra = isDelivered(it) ? reopenPatch() : markDeliveredPatch({ date: ui.today() });
       Object.assign(it, extra);

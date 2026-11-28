@@ -815,7 +815,7 @@ try {
     const badge = await own.evaluate('document.querySelector("main .qbo-badge").textContent');
     await bothWidths(own, 'shot-bill', 'a purchasing bill', '!!document.querySelector("main .qbo-badge")');
     await own.goto('/#/purchasing');
-    await own.waitFor('!!document.querySelector("main table .qbo-badge")', 'the badge in the bills list');
+    await own.waitFor('!!document.querySelector("main .pu-bills .qbo-badge")', 'the badge in the bills list');
     await noSideScroll(own, '#/purchasing');
     return `bill ${billId}: link ${l ? `${l.state}${l.reason ? `/${l.reason}` : ''}` : 'none'}, badge "${badge}", no Mark paid`;
   });
