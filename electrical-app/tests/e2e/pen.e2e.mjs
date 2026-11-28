@@ -88,7 +88,8 @@ async function openCanvas() {
   if (!inApp) {
     for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/index.html`)).ok) break; } catch {} await sleep(200); }
     await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
-    await waitFor(`[...document.querySelectorAll('button')].some((b) => /Try the demo/.test(b.textContent))`);
+    // The first load parses every module; on a busy machine that takes well over 10 s.
+    await waitFor(`[...document.querySelectorAll('button')].some((b) => /Try the demo/.test(b.textContent))`, 60000);
     // answer the first-run "How do you measure?" sheet up front so it doesn't cover the canvas
     await ev(`localStorage.setItem('ft.units', 'imperial')`);
     await ev(`[...document.querySelectorAll('button')].find((b) => /Try the demo/.test(b.textContent)).click()`);

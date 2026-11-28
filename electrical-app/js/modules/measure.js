@@ -40,39 +40,38 @@ export default {
     primeAr();
     const { store, ui } = ctx;
     const { h } = ui;
-    const host = h('div', { class: 'stack' });
+    const host = h('div', { class: 'measure-list' });
+    const subtitle = h('span');
+    let q = '';
+    const typeLength = () => saveSheet({ kind: 'length', lengthM: null, method: 'manual' });
 
+    // Saved measurements as an inset list, grouped by job; tap one for its sheet.
     const draw = () => {
       ui.clear(host);
       const units = getUnits();
-      const all = sortMeasurements(store.list('measurements'));
+      const saved = sortMeasurements(store.list('measurements'));
       const jobById = new Map(store.list('jobs').map((j) => [j.id, j]));
-
-      host.append(h('section', { class: 'card measure-capture' },
-        h('p', { class: 'muted', style: { marginTop: 0 } }, 'Measure a length (tap two ends) or an area (tap each corner, then Done). Save it with a label — and a job — to keep it. AR is an estimate; check critical cuts with a tape.'),
-        h('div', { class: 'row' },
-          ui.button('Measure length', { variant: 'primary', icon: ICON_AR, onClick: () => startMeasure('length') }),
-          ui.button('Measure area', { icon: ICON_AREA, onClick: () => startMeasure('area') }),
-          ui.button('Type a length', { icon: 'plus', onClick: () => saveSheet({ kind: 'length', lengthM: null, method: 'manual' }) }))));
-
-      host.append(ui.table({
-        columns: [
-          { key: 'label', label: 'Measurement', render: (m) => measurementTitle(m), sort: (m) => measurementTitle(m).toLowerCase() },
-          { key: 'kind', label: '', render: (m) => (m.kind === 'area' ? ui.badge('area') : ui.badge('length', 'neutral')) },
-          { key: 'val', label: 'Value', align: 'right', render: (m) => valueText(m, units), sort: (m) => (m.kind === 'area' ? Number(m.areaM2) : Number(m.lengthM)) || 0 },
-          { key: 'job', label: 'Job', render: (m) => (m.jobId ? jobLabel(jobById.get(m.jobId)) : '—') },
-          { key: 'when', label: 'Taken', render: (m) => ui.fmtDate(m.takenAt || m.createdAt), sort: (m) => m.takenAt || m.createdAt || '' },
-          { key: 'how', label: '', align: 'right', render: (m) => (m.method === 'manual' ? ui.badge('typed') : ui.badge('AR', 'info')) },
-        ],
-        rows: all,
-        onRowClick: (m) => saveSheet({ id: m.id }),
-        empty: ui.empty({
-          icon: 'ruler',
-          title: 'No saved measurements yet',
-          text: 'Measure a length or an area with the camera (or type a length in) and save it here — label it, tie it to a job, and read it back any time.',
-          action: ui.button('Measure length', { variant: 'primary', icon: ICON_AR, onClick: () => startMeasure('length') }),
-        }),
-      }));
+      const needle = q.trim().toLowerCase();
+      const all = needle ? saved.filter((m) => `${measurementTitle(m)} ${m.note || ''} ${jobLabel(jobById.get(m.jobId))}`.toLowerCase().includes(needle)) : saved;
+      subtitle.textContent = saved.length ? `${saved.length} saved measurement${saved.length === 1 ? '' : 's'}` : 'Measure with the camera, then save it';
+      (searchHost.closest('.page-search') || searchHost).hidden = saved.length < 6 && !q;
+      if (!all.length) {
+        host.append(needle ? ui.empty({ icon: 'search', title: 'Nothing matches', text: 'Try a label, a note or a job number.' })
+          : ui.empty({ icon: 'ruler', title: 'No saved measurements yet', text: 'Measure a length or an area with the camera (or type a length in) and save it here: label it, tie it to a job, and read it back any time.' }));
+      } else {
+        const groups = new Map();
+        for (const m of all) { const k = m.jobId && jobById.has(m.jobId) ? m.jobId : ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); }
+        for (const [k, list] of groups) {
+          host.append(ui.listGroup({ header: k ? jobLabel(jobById.get(k)) : 'Not on a job' }, list.map((m) => ui.listRow({
+            icon: m.kind === 'area' ? ICON_AREA : 'ruler', tone: m.kind === 'area' ? 'teal' : 'orange',
+            title: measurementTitle(m),
+            subtitle: [m.kind === 'area' ? `Area · ${fmtArea(m.areaM2, { units }).other}` : 'Length', m.method === 'manual' ? 'typed' : 'AR', ui.fmtDate(m.takenAt || m.createdAt)].join(' · '),
+            value: m.kind === 'area' ? fmtArea(m.areaM2, { units }).primary : valueText(m, units), onClick: () => saveSheet({ id: m.id }), dataset: { measure: m.id },
+          }))));
+        }
+      }
+      host.append(ui.listGroup({ className: 'measure-more', footer: 'AR is an estimate; check critical cuts with a tape.' },
+        ui.listRow({ icon: 'pencil', tone: 'gray', title: 'Type a length in', subtitle: 'No camera needed', onClick: typeLength, dataset: { measureType: '1' } })));
     };
 
     // Run the AR session, then open the save sheet prefilled with what was measured.
@@ -85,8 +84,8 @@ export default {
             h('p', null, arSupport.reason || 'This device has no AR support.'),
             h('p', { class: 'muted', style: { margin: 0 } }, 'AR needs the Fishtape app on a LiDAR-equipped iPhone or iPad, or Chrome on an Android phone that supports ARCore. You can still type a length in.')),
           actions: [
-            ui.button('Type a length', { variant: 'primary', icon: 'plus', onClick: () => { s.close(); saveSheet({ kind: 'length', lengthM: null, method: 'manual' }); } }),
             ui.button('Close', { variant: 'ghost', onClick: () => s.close() }),
+            ui.button('Type a length', { variant: 'primary', icon: 'plus', onClick: () => { s.close(); saveSheet({ kind: 'length', lengthM: null, method: 'manual' }); } }),
           ],
         });
         return;
@@ -133,13 +132,17 @@ export default {
       fields.push({ label: 'Note', name: 'note', type: 'textarea', value: existing?.note || '', span: true, placeholder: 'What this measures, anything to remember' });
       const grid = ui.formGrid(fields);
 
+      const del = existing ? ui.listGroup({ className: 'measure-del' }, ui.listRow({ title: 'Delete measurement', danger: true, onClick: async () => {
+        if (!(await ui.confirmDialog(`Delete "${measurementTitle(existing)}"?`, { title: 'Delete measurement', okLabel: 'Delete' }))) return;
+        store.remove('measurements', existing.id); ui.toast('Measurement deleted'); s.close(); draw();
+      } })) : null;
       const s = ui.openSheet({
         title: existing ? 'Edit measurement' : (theKind === 'area' ? 'Save area' : 'Save measurement'),
-        body: readout ? h('div', { class: 'stack' }, readout, grid) : grid,
+        subtitle: existing ? valueText(existing, units) : null,
+        body: h('div', { class: 'stack' }, readout, grid, del),
         actions: [
-          existing ? ui.button('Delete', { variant: 'ghost danger', icon: 'trash', onClick: () => {
-            store.remove('measurements', existing.id); ui.toast('Measurement deleted'); s.close(); draw();
-          } }) : ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }),
+          ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }),
+          h('span', { class: 'grow' }),
           ui.button(existing ? 'Save changes' : 'Save', { variant: 'primary', icon: 'check', onClick: () => {
             const v = ui.readForm(grid);
             if (!String(v.label || '').trim()) { ui.toast('Give it a label so you can find it later', 'error'); return; }
@@ -163,7 +166,11 @@ export default {
       });
     };
 
-    root.append(ui.page({ title: 'AR tape measure', subtitle: 'Measure a length or an area with the camera, then save it with a label and a job.' }, host));
+    const searchHost = ui.searchField({ placeholder: 'Labels, notes, jobs', label: 'Search measurements', onInput: (v) => { q = v; draw(); } });
+    root.append(ui.page({ title: 'AR tape measure', subtitle, className: 'is-reading measure-page', search: searchHost },
+      host,
+      ui.actionBar({ label: 'Measure length', icon: ICON_AR, onClick: () => startMeasure('length'), dataset: { primary: 'measure-length' } },
+        { label: 'Area', icon: ICON_AREA, title: 'Measure an area: tap each corner, then Done', onClick: () => startMeasure('area'), dataset: { measureArea: '1' } })));
     draw();
     return store.on('measurements', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   },

@@ -17,6 +17,7 @@ import { firstName } from '../lib/drawing-collab.js';
 import { isPdf, openPdf, pickPages, importPages, chooseDialog } from '../canvas/plansets-ui.js';
 import { jobFocus, onJobFocus, rankJobs, noteJobUse } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
 
 const PAPER_LABEL = { none: 'Blank', dots: 'Dots', grid: 'Grid', iso: 'Isometric' };
 /** What the gallery doesn't need from a drawing: copying every sheet's underlay would cost megabytes per card. */
@@ -60,6 +61,11 @@ export function lastEdited(ui, d) {
   return `Edited ${ui.fmtDate(d?.updatedAt)}`;
 }
 
+/**
+ * The gallery (#/drawings): large title, search, a Job filter (a sheet, not a <select>), then the
+ * drawings as thumbnails grouped by job, like iOS Files in icon view. A plan set is one stacked card.
+ * New drawing is the one big action at the bottom; Import plan set (PDF) sits beside it.
+ */
 function gallery(root, ctx) {
   const { store, ui, nav, query, auth } = ctx;
   const { h, icon } = ui;
@@ -72,18 +78,31 @@ function gallery(root, ctx) {
   const newJob = () => (jobFilter === '__none' ? '' : jobFilter || focus());
   const jobs = rankJobs(store.list('jobs'), { focus: focus() });
   const jobById = new Map(jobs.map((j) => [j.id, j]));
-  const grid = h('div');
+  const grid = h('div', { class: 'dw-body' });
   const expanded = new Set(query.set ? [query.set] : []);
   let all = [];
   const reload = () => { all = store.list('drawings', null, { omit: GALLERY_OMIT }); };
+  const jobText = (j) => `${j.number} · ${j.title}`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  const jobSelect = h('select', { class: 'input', 'aria-label': 'Filter by job', style: { width: 'auto', minWidth: '180px', borderRadius: '999px' },
-    onChange: (e) => { jobFilter = e.target.value; if (jobFilter !== '__none') noteJobUse(jobFilter); history.replaceState(null, '', '#/drawings' + (jobFilter ? '?jobId=' + jobFilter : '')); draw(); } },
-  h('option', { value: '' }, 'All jobs'), h('option', { value: '__none', selected: jobFilter === '__none' }, 'Not linked to a job'),
-  jobs.map((j) => h('option', { value: j.id, selected: j.id === jobFilter }, `${j.number} · ${j.title}`)));
+  const filterHost = h('div', { class: 'dw-filters' });
+  const paintFilter = () => {
+    const value = jobFilter === '__none' ? 'Not linked to a job' : jobFilter ? (jobById.get(jobFilter)?.number || 'This job') : 'All jobs';
+    const client = clientFilter ? store.get('clients', clientFilter) : null;
+    ui.clear(filterHost);
+    h(filterHost, null,
+      filterButton(ui, { label: 'Job', value, dataset: { dwFilter: 'job' }, onClick: pickJobFilter }),
+      client ? h('span', { class: 'dw-filter-note' }, icon('users', 14), h('span', null, client.name)) : null);
+  };
+  async function pickJobFilter() {
+    const id = await pickSheet(ui, { title: 'Show drawings for', items: jobItems(jobs, { label: jobText }), current: jobFilter || '', searchPlaceholder: 'Job number, name or street' });
+    if (id == null) return;
+    if (id && id !== '__none') noteJobUse(id);
+    setFilter(id);
+  }
 
   const newDrawing = () => nav('#/drawings/new' + (newJob() ? '?jobId=' + newJob() : '?jobId='));
-  const setFilter = (id) => { jobFilter = id; jobSelect.value = id; history.replaceState(null, '', '#/drawings' + (id ? '?jobId=' + id : '')); draw(); };
+  const setFilter = (id) => { jobFilter = id; history.replaceState(null, '', '#/drawings' + (id ? '?jobId=' + id : '')); paintFilter(); draw(); };
   const thumbOf = (d, emptyIcon = 'pen') => (d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'dw-thumb-empty' }, icon(emptyIcon, 28)));
   const countSymbols = (list) => list.reduce((a, d) => a + (d.objects || []).length, 0);
 
@@ -91,28 +110,25 @@ function gallery(root, ctx) {
     const job = d.jobId && jobById.get(d.jobId);
     const symbols = (d.objects || []).length;
     const rooms = (d.rooms || []).length;
-    return h('a', { class: 'card click dw-card', href: '#/drawings/' + d.id, 'aria-label': `Open ${d.name}` },
+    const layers = (d.layers || []).length;
+    return h('a', { class: 'dw-card', href: '#/drawings/' + d.id, 'aria-label': `Open ${d.name}` },
       h('div', { class: ['dw-thumb', `paper-${d.paper || 'grid'}`] },
         thumbOf(d),
         Number(d.underlayW) > 0 ? h('span', { class: 'dw-flag' }, icon('image', 14), 'Plan') : null),
       h('div', { class: 'dw-meta' },
         h('div', { class: 'dw-name' }, d.name || 'Untitled'),
-        h('div', { class: 'meta muted dw-edited' }, [job ? `${job.number} · ` : '', lastEdited(ui, d)].join('')),
-        h('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
-          ui.badge(PAPER_LABEL[d.paper] || 'Grid'),
-          symbols ? ui.badge(`${symbols} symbol${symbols === 1 ? '' : 's'}`, 'accent') : null,
-          rooms ? ui.badge(`${rooms} room${rooms === 1 ? '' : 's'}`) : null,
-          (d.layers || []).length > 1 ? ui.badge(`${d.layers.length} layers`) : null)));
+        h('div', { class: 'dw-edited' }, [job ? `${job.number} · ` : '', lastEdited(ui, d)].join('')),
+        h('div', { class: 'dw-facts' }, [PAPER_LABEL[d.paper] || 'Grid', symbols ? plural(symbols, 'symbol') : null, rooms ? plural(rooms, 'room') : null, layers > 1 ? `${layers} layers` : null].filter(Boolean).join(' · '))));
   }
 
   function sheetCard(d) {
     const symbols = (d.objects || []).length;
-    return h('a', { class: 'card click dw-card dw-sheet', href: '#/drawings/' + d.id, 'aria-label': `Open ${d.name}` },
+    return h('a', { class: 'dw-card dw-sheet', href: '#/drawings/' + d.id, 'aria-label': `Open ${d.name}` },
       h('div', { class: ['dw-thumb', `paper-${d.paper || 'grid'}`] }, thumbOf(d, 'image')),
       h('div', { class: 'dw-meta' },
         h('div', { class: 'dw-name' }, sheetLabel(d.planSet)),
-        h('div', { class: 'meta muted' }, [d.planSet?.label && !d.planSet.customer ? `p.${d.planSet.page}` : null, hasOwnScale(d) ? 'Scale set' : 'No scale yet', symbols ? `${symbols} symbol${symbols === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')),
-        d.editedBy ? h('div', { class: 'meta muted dw-edited' }, lastEdited(ui, d)) : null));
+        h('div', { class: 'dw-facts' }, [d.planSet?.label && !d.planSet.customer ? `p.${d.planSet.page}` : null, hasOwnScale(d) ? 'Scale set' : 'No scale yet', symbols ? plural(symbols, 'symbol') : null].filter(Boolean).join(' · ')),
+        d.editedBy ? h('div', { class: 'dw-edited' }, lastEdited(ui, d)) : null));
   }
 
   /** A plan set: one card (first sheet's thumbnail, sheet count) that opens up to its sheets. */
@@ -124,38 +140,35 @@ function gallery(root, ctx) {
     const scaled = g.sheets.filter(hasOwnScale).length;
     const latest = [...g.sheets].sort((a, b) => String(b.editedAt || b.updatedAt || '').localeCompare(String(a.editedAt || a.updatedAt || '')))[0];
     const customer = Boolean(first.planSet?.customer);
-    const toggle = ui.button(open ? 'Hide sheets' : `Show ${g.sheets.length} sheets`, { variant: 'ghost', icon: open ? 'chevron-down' : 'chevron-right', onClick: () => { if (open) expanded.delete(g.id); else expanded.add(g.id); draw(); } });
-    toggle.setAttribute('aria-expanded', String(open));
-    const out = [h('div', { class: ['card', 'dw-card', 'dw-set', open ? 'open' : null], dataset: { set: g.id } },
+    const toggle = h('button', { type: 'button', class: 'dw-set-toggle', 'aria-expanded': String(open), onClick: () => { if (open) expanded.delete(g.id); else expanded.add(g.id); draw(); } },
+      h('span', null, open ? 'Hide sheets' : `Show ${g.sheets.length} sheets`), icon(open ? 'chevron-up' : 'chevron-down', 16));
+    const out = [h('div', { class: ['dw-card', 'dw-set', open ? 'open' : null], dataset: { set: g.id } },
       h('a', { class: 'dw-set-open', href: '#/drawings/' + first.id, 'aria-label': `Open ${g.name} at ${sheetLabel(first.planSet)}` },
         h('div', { class: ['dw-thumb', 'dw-thumb-set', `paper-${first.paper || 'grid'}`] },
           thumbOf(first, 'image'),
           h('span', { class: 'dw-flag' }, icon('layers', 14), `${customer ? 'Customer set' : 'Plan set'} · ${g.sheets.length} sheets`)),
         h('div', { class: 'dw-meta' },
           h('div', { class: 'dw-name' }, g.name),
-          h('div', { class: 'meta muted dw-edited' }, [job ? `${job.number} · ` : '', lastEdited(ui, latest)].join('')),
-          h('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
-            ui.badge(`${sheetLabel(first.planSet)} – ${sheetLabel(g.sheets[g.sheets.length - 1].planSet)}`),
-            symbols ? ui.badge(`${symbols} symbol${symbols === 1 ? '' : 's'}`, 'accent') : null,
-            ui.badge(scaled === g.sheets.length ? 'All scaled' : `${scaled}/${g.sheets.length} scaled`, scaled === g.sheets.length ? 'success' : 'neutral')))),
+          h('div', { class: 'dw-edited' }, [job ? `${job.number} · ` : '', lastEdited(ui, latest)].join('')),
+          h('div', { class: 'dw-facts' }, [`${sheetLabel(first.planSet)} – ${sheetLabel(g.sheets[g.sheets.length - 1].planSet)}`, symbols ? plural(symbols, 'symbol') : null,
+            scaled === g.sheets.length ? 'All scaled' : `${scaled}/${g.sheets.length} scaled`].filter(Boolean).join(' · ')))),
       h('div', { class: 'dw-set-actions' },
         toggle,
-        h('span', { class: 'grow' }),
-        ui.button('', { variant: 'ghost', icon: 'more', title: `Options for ${g.name}`, onClick: () => setMenu(g) })))];
+        h('button', { type: 'button', class: 'dw-set-more', title: `Options for ${g.name}`, 'aria-label': `Options for ${g.name}`, onClick: () => setMenu(g) }, icon('more', 20))))];
     if (open) out.push(h('div', { class: 'dw-set-sheets', role: 'group', 'aria-label': `Sheets in ${g.name}` }, g.sheets.map(sheetCard)));
     return out;
   }
 
   function setMenu(g) {
-    const row = (ic, title, meta, fn, danger) => h('button', { class: ['list-row', 'click', 'dw-menu-row', danger ? 'danger' : null], type: 'button', onClick: () => { s.close(); fn(); } },
-      icon(ic, 20), h('span', { class: 'grow' }, h('span', { class: 'title' }, title), meta ? h('span', { class: 'meta' }, meta) : null));
-    const s = ui.openSheet({
-      title: g.name,
-      body: h('div', { class: 'list' },
-        row('pen', 'Open the first sheet', sheetLabel(g.sheets[0].planSet), () => nav('#/drawings/' + g.sheets[0].id)),
-        row('edit', 'Rename set', 'Sheet names follow', () => renameSet(g)),
-        row('trash', 'Delete…', 'Every sheet, or just one', () => deleteSet(g), true)),
-    });
+    const act = (fn) => () => { s.close(); fn(); };
+    const s = grouped(ui.openSheet({
+      title: g.name, subtitle: `${g.sheets.length} sheets`,
+      body: h('div', { class: 'dw-menu' },
+        ui.listGroup({},
+          ui.listRow({ icon: 'pen', tone: 'orange', title: 'Open the first sheet', subtitle: sheetLabel(g.sheets[0].planSet), onClick: act(() => nav('#/drawings/' + g.sheets[0].id)) }),
+          ui.listRow({ icon: 'edit', tone: 'blue', title: 'Rename set', subtitle: 'Sheet names follow', onClick: act(() => renameSet(g)) })),
+        ui.listGroup({ footer: 'Delete every sheet, or just one.' }, ui.listRow({ title: 'Delete…', danger: true, onClick: act(() => deleteSet(g)) }))),
+    }));
   }
 
   async function renameSet(g) {
@@ -180,13 +193,14 @@ function gallery(root, ctx) {
     } else if (pick === 'one') {
       const sheetId = await new Promise((resolve) => {
         let chosen = null;
-        const s = ui.openSheet({
-          title: 'Delete which sheet?',
-          body: h('div', { class: 'list' }, g.sheets.map((d) => h('button', { class: ['list-row', 'click', 'dw-menu-row'], type: 'button', onClick: () => { chosen = d.id; s.close(); } },
-            h('span', { class: 'cv-sheet-thumb' }, d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : icon('image', 20)),
-            h('span', { class: 'grow' }, h('span', { class: 'title' }, sheetLabel(d.planSet)), h('span', { class: 'meta' }, d.name))))),
+        const s = grouped(ui.openSheet({
+          title: 'Delete which sheet?', subtitle: g.name,
+          body: ui.listGroup({}, g.sheets.map((d) => ui.listRow({
+            leading: h('span', { class: 'cv-sheet-thumb' }, d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : icon('image', 20)),
+            title: sheetLabel(d.planSet), subtitle: d.name, chevron: false, onClick: () => { chosen = d.id; s.close(); },
+          }))),
           onClose: () => resolve(chosen),
-        });
+        }));
       });
       const d = sheetId && g.sheets.find((x) => x.id === sheetId);
       if (!d || !(await ui.confirmDialog(`Delete "${d.name}"? The other ${g.sheets.length - 1} sheets stay. This can't be undone.`, { okLabel: 'Delete sheet' }))) return;
@@ -223,7 +237,7 @@ function gallery(root, ctx) {
         firstId ||= added.id;
       });
       if (!res.done.length) return;
-      if (base.jobId && jobFilter !== base.jobId) { jobFilter = base.jobId; jobSelect.value = base.jobId; history.replaceState(null, '', '#/drawings?jobId=' + base.jobId); }
+      if (base.jobId && jobFilter !== base.jobId) { jobFilter = base.jobId; history.replaceState(null, '', '#/drawings?jobId=' + base.jobId); paintFilter(); }
       expanded.add(setId);
       reload(); draw();
       if (res.done.length === 1) { nav('#/drawings/' + firstId); return; }
@@ -237,6 +251,7 @@ function gallery(root, ctx) {
   }
 
   const noteHost = h('div');
+  const subtitle = h('span');
   function draw() {
     ui.clear(grid);
     ui.clear(noteHost).append(focusNote(ctx, jobFilter, () => setFilter('')) || '');
@@ -248,31 +263,30 @@ function gallery(root, ctx) {
     }
     if (jobFilter === '__none') rows = rows.filter((d) => !d.jobId);
     else if (jobFilter) rows = rows.filter((d) => d.jobId === jobFilter);
+    const scoped = rows.length;
     if (needle) rows = rows.filter((d) => `${d.name} ${d.planSet?.name || ''} ${jobById.get(d.jobId)?.title || ''} ${jobById.get(d.jobId)?.number || ''}`.toLowerCase().includes(needle));
     rows = [...rows].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    subtitle.textContent = scoped ? plural(scoped, 'drawing') : 'Sketch a layout, or import the plans';
 
-    const newTile = h('button', { class: 'card dw-card dw-new', type: 'button', onClick: newDrawing },
-      h('span', { class: 'dw-new-ico' }, icon('plus', 28)), h('strong', null, 'New drawing'),
-      h('span', { class: 'muted' }, newJob() ? `For ${jobById.get(newJob())?.number || 'this job'}` : 'Blank paper, grid or isometric'));
+    // One set per customer: open it (or start it) from here when a job or customer is on screen.
     const forJob = jobFilter && jobFilter !== '__none' ? jobById.get(jobFilter) : null;
     const custClient = clientFilter ? store.get('clients', clientFilter) : forJob?.clientId ? store.get('clients', forJob.clientId) : null;
-    const customerTile = custClient || forJob ? h('button', { class: 'card dw-card dw-new dw-customer', type: 'button',
-      onClick: () => { const to = openCustomerSet(store, { clientId: custClient?.id || null, jobId: forJob?.id || null }); if (to) nav('#/drawings/' + to); } },
-    h('span', { class: 'dw-new-ico' }, icon('users', 28)), h('strong', null, `${custClient?.name || forJob.title}'s drawings`),
-    h('span', { class: 'muted' }, 'One set per customer: open it, or start it')) : null;
-    const importTile = h('button', { class: 'card dw-card dw-new', type: 'button', onClick: () => importPlanSet() },
-      h('span', { class: 'dw-new-ico' }, icon(UPLOAD_SET_ICON, 28)), h('strong', null, 'Import plan set'),
-      h('span', { class: 'muted' }, 'A PDF of the plans: one drawing per sheet'));
+    if ((custClient || forJob) && !needle) {
+      grid.append(ui.listGroup({ className: 'dw-customer' }, ui.listRow({
+        icon: 'users', tone: 'blue', title: `${custClient?.name || forJob.title}'s drawings`, subtitle: 'One set per customer: open it, or start it',
+        dataset: { dwCustomer: custClient?.id || forJob.id },
+        onClick: () => { const to = openCustomerSet(store, { clientId: custClient?.id || null, jobId: forJob?.id || null }); if (to) nav('#/drawings/' + to); },
+      })));
+    }
 
     if (!rows.length && (needle || jobFilter)) {
-      grid.append(h('div', { class: 'dw-grid' }, customerTile, newTile, importTile), ui.empty({ icon: 'search', title: 'No drawings match', text: 'Try another search or job.' }));
+      grid.append(ui.empty({ icon: 'search', title: 'No drawings match', text: needle ? 'Try a drawing name, plan set or job number.' : 'Nothing here yet. Start a drawing for it, or show every job.',
+        action: !needle ? ui.button('Show all jobs', { onClick: () => setFilter('') }) : null }));
       return;
     }
     if (!rows.length) {
       grid.append(ui.empty({ icon: 'pen', title: 'No drawings yet', text: 'Sketch a layout, or import the plans (a PDF set becomes one drawing per sheet) and mark them up with receptacles, switches, lights and wiring.',
-        action: h('div', { class: 'row dw-empty-actions' },
-          ui.button('Import plan set (PDF)', { icon: 'upload', onClick: () => importPlanSet() }),
-          ui.button('New drawing', { variant: 'primary', icon: 'plus', onClick: newDrawing })) }));
+        action: ui.button('Import plan set (PDF)', { icon: 'upload', onClick: () => importPlanSet() }) }));
       return;
     }
     // group by job, like projects in a sketchbook gallery; within a job, a plan set is one card
@@ -282,31 +296,28 @@ function gallery(root, ctx) {
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(d);
     }
-    let first = true;
     for (const [k, list] of groups) {
       const job = jobById.get(k);
       const entries = groupDrawings(list);
-      grid.append(h('div', { class: 'dw-group' },
-        h('h2', { class: 'section dw-group-head' },
-          job ? h('a', { href: '#/jobs/' + job.id }, `${job.number} · ${job.title}`) : 'Not linked to a job',
-          h('span', { class: 'muted' }, ` ${list.length}`)),
-        h('div', { class: 'dw-grid' }, first ? [customerTile, newTile, importTile] : null, entries.map((e) => (e.kind === 'set' ? setCard(e) : card(e.drawing))))));
-      first = false;
+      grid.append(h('section', { class: 'dw-group', 'aria-label': job ? jobText(job) : 'Not linked to a job' },
+        h('div', { class: 'dw-group-head' },
+          h('h2', null, job ? jobText(job) : 'Not linked to a job', h('span', { class: 'dw-group-count' }, ` ${list.length}`)),
+          job ? h('a', { class: 'dw-group-link', href: '#/jobs/' + job.id, 'aria-label': `Open job ${job.number}` }, 'Job', icon('chevron-right', 16)) : null),
+        h('div', { class: 'dw-grid' }, entries.map((e) => (e.kind === 'set' ? setCard(e) : card(e.drawing))))));
     }
   }
 
   root.append(ui.page({
-    title: 'Plans & drawings',
-    subtitle: 'Sketch, import plans, draw rooms, auto-place boxes, check them against the CEC, then count symbols into a quote.',
-    actions: [
-      ui.button('Import plan set (PDF)', { icon: 'upload', onClick: () => importPlanSet() }),
-      ui.button('New drawing', { variant: 'primary', icon: 'plus', onClick: newDrawing }),
-    ],
+    title: 'Plans & drawings', subtitle, className: 'dw-page',
+    search: ui.searchField({ placeholder: 'Drawings, plan sets, jobs', label: 'Search drawings', onInput: (v) => { q = v; draw(); } }),
   },
-  h('div', { class: 'row', style: { marginBottom: '16px' } }, ui.searchBox('Search drawings', (v) => { q = v; draw(); }), jobSelect),
+  filterHost,
   noteHost,
-  grid));
+  grid,
+  ui.actionBar({ label: 'New drawing', icon: 'plus', onClick: newDrawing, dataset: { primary: 'new-drawing' } },
+    { label: 'Import', icon: UPLOAD_SET_ICON, title: 'Import plan set (PDF)', onClick: () => importPlanSet(), dataset: { dwImport: '1' } })));
   reload();
+  paintFilter();
   draw();
   // exposed for tests
   globalThis.kelbeDrawings = { importFile: (file) => importPlanSet(file) };
