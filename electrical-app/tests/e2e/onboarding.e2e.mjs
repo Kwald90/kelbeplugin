@@ -367,7 +367,8 @@ try {
       kelbe.store.add('invoices', { number: 'INV-E2E-1', clientId: ${J(clientId)}, jobId: null, status: 'sent', issueDate: ${J(lastMonth)}, dueDate: ${J(lastMonth)}, notes: 'E2E',
         lines: [{ description: 'Receptacles', qty: 12, unitCents: 1200, labourHours: 0, kind: 'material' }, { description: 'Labour', qty: 4, unitCents: 11000, labourHours: 0, kind: 'labour' }], ...newDocTax(s, ${J(lastMonth)}) }); })()`);
     await evaluate('location.hash = "#/import/export"');
-    await waitFor('document.body.innerText.includes("Bringing it into QuickBooks Online")', 'export screen');
+    // textContent: the group header is uppercased by CSS, which innerText reflects.
+    await waitFor('document.querySelector("main")?.textContent.includes("Bringing it into QuickBooks Online")', 'export screen');
     await waitFor('!!document.querySelector("input[data-tax-key]")', 'tax code table');
     const codes = await evaluate('[...document.querySelectorAll("input[data-tax-key]")].map((i) => i.dataset.taxKey + "=" + i.value).join(", ")');
     await click('Invoices (QuickBooks)', 'main');
