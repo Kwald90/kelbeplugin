@@ -79,7 +79,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const bad = contrastReport(t).filter((r) => !r.ok);
   for (const r of bad) console.error(`contrast FAIL ${r.mode}: ${r.fg} on ${r.bg} ${r.ratio}:1 (${r.size})${r.error ? ' ' + r.error : ''}`);
   if (process.argv.includes('--check')) {
-    const now = readFileSync(CSS_PATH, 'utf8');
+    const now = readFileSync(CSS_PATH, 'utf8').replace(/\r\n/g, '\n'); // git may check it out with CRLF
     if (now !== css) { console.error('tokens.css is out of date: run node tools/gen-tokens.mjs'); process.exit(1); }
     console.log('tokens.css is up to date');
   } else {

@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import { buildCss, contrastReport, readTokens, CSS_PATH } from '../../tools/gen-tokens.mjs';
 
 test('tokens.css matches tokens.json (run node tools/gen-tokens.mjs)', () => {
-  assert.equal(readFileSync(CSS_PATH, 'utf8'), buildCss(readTokens()));
+  // git may check the file out with CRLF line endings
+  assert.equal(readFileSync(CSS_PATH, 'utf8').replace(/\r\n/g, '\n'), buildCss(readTokens()));
 });
 
 test('every colour pair passes WCAG AA in light and dark', () => {
