@@ -534,34 +534,55 @@ function listView(root, ctx) {
     });
   };
 
+  const jobOf = (p) => jobs.find((x) => x.id === p.jobId);
+  let q = '';
+  const listHost = h('div', { class: 'panel-list' });
+  const draw = () => {
+    ui.clear(listHost);
+    const needle = q.trim().toLowerCase();
+    const rows = panels.filter((p) => !needle || [p.name, p.location, jobName(p.jobId), sysLabel(p.voltage), p.manufacturer, p.line].join(' ').toLowerCase().includes(needle))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true }));
+    if (!rows.length) {
+      listHost.append(panels.length
+        ? ui.empty({ icon: 'panel', title: 'No panels match', text: 'Try a panel name, a location or a job number.' })
+        : ui.empty({ icon: 'panel', title: jobId ? 'No panel schedules for this job' : 'No panel schedules yet', text: 'Lay out breakers slot by slot and watch the phase balance as you go.', action: ui.button('New panel', { variant: 'primary', icon: 'plus', onClick: create }) }));
+      return;
+    }
+    listHost.append(ui.listGroup({ header: `${rows.length} panel${rows.length === 1 ? '' : 's'}` }, rows.map((p) => {
+      const s = summary(p);
+      const j = jobOf(p);
+      return ui.listRow({
+        icon: 'panel', tone: 'blue',
+        title: p.name || 'Panel',
+        subtitle: [p.location, j && !jobId ? j.number || j.title : null, sysLabel(p.voltage), `${p.mainAmps || '—'} A`, `${(p.circuits || []).length} circuit${(p.circuits || []).length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+        value: `${ui.fmtNum(s.b.totalVA / 1000, 1)} kVA`,
+        badge: s.b.imbalancePct > 10 ? ui.badge(`${ui.fmtNum(s.b.imbalancePct, 0)}% off`, 'warning') : null,
+        href: '#/panels/' + p.id, dataset: { panel: p.id }, multiline: true,
+      });
+    })));
+  };
+
+  const focusSeg = (ctx.query.jobId || jobFocus(store, ctx.auth)) ? ui.segmented(
+    [{ id: 'job', label: jobName(ctx.query.jobId || jobFocus(store, ctx.auth)).split(' · ')[0] || 'This job' }, { id: 'all', label: 'All panels' }],
+    jobId ? 'job' : 'all',
+    (id) => ctx.nav(id === 'all' ? '#/panels?all=1' : '#/panels' + (ctx.query.jobId ? '?jobId=' + ctx.query.jobId : '')),
+    { label: 'Which panels', className: 'panel-seg' }) : null;
+
   root.append(ui.page(
     {
       title: 'Panel schedules',
       subtitle: jobId ? `For ${jobName(jobId)}` : 'Directories, phase balance and load per panel',
-      actions: [
-        jobId ? ui.button('All panels', { variant: 'ghost', href: '#/panels?all=1' }) : null,
-        ui.button('Import .xlsx', { variant: 'ghost', icon: 'upload', title: 'Import a filled panel schedule spreadsheet', onClick: importXlsx }),
-        ui.button('New panel', { variant: 'primary', icon: 'plus', onClick: create }),
-      ].filter(Boolean),
+      className: 'is-reading panel-list-page',
+      trailing: [ui.navButton({ icon: 'upload', label: 'Import a filled panel schedule (.xlsx)', onClick: importXlsx })],
+      search: panels.length > 3 ? ui.searchField({ placeholder: 'Panels, locations, jobs', label: 'Search panels', onInput: (v) => { q = v; draw(); } }) : null,
     },
-    ui.table({
-      columns: [
-        { key: 'name', label: 'Panel', sort: (p) => p.name, render: (p) => h('strong', null, p.name) },
-        { key: 'job', label: 'Job', sort: (p) => jobName(p.jobId), render: (p) => jobName(p.jobId) },
-        { key: 'voltage', label: 'System', render: (p) => sysLabel(p.voltage) },
-        { key: 'main', label: 'Main', align: 'right', sort: (p) => Number(p.mainAmps) || 0, render: (p) => `${p.mainAmps || '—'} A` },
-        { key: 'circuits', label: 'Circuits', align: 'right', render: (p) => String((p.circuits || []).length) },
-        { key: 'va', label: 'Load', align: 'right', sort: (p) => summary(p).b.totalVA, render: (p) => `${ui.fmtNum(summary(p).b.totalVA)} VA` },
-        {
-          key: 'bal', label: 'Imbalance', align: 'right', sort: (p) => summary(p).b.imbalancePct,
-          render: (p) => { const s = summary(p); return ui.badge(`${ui.fmtNum(s.b.imbalancePct, 1)}%`, s.b.imbalancePct > 10 ? 'warning' : 'success'); },
-        },
-      ],
-      rows: panels,
-      onRowClick: (p) => ctx.nav('#/panels/' + p.id),
-      empty: ui.empty({ icon: 'panel', title: 'No panel schedules yet', text: 'Lay out breakers slot by slot and watch the phase balance as you go.', action: ui.button('New panel', { variant: 'primary', icon: 'plus', onClick: create }) }),
-    }),
+    focusSeg,
+    listHost,
+    ui.listGroup({ className: 'panel-import', footer: 'A schedule filled in Excel or Google Sheets, in the company template, comes back in as a new panel.' },
+      ui.listRow({ icon: 'upload', tone: 'green', title: 'Import a filled schedule (.xlsx)', onClick: importXlsx })),
+    ui.actionBar({ label: 'New panel', icon: 'plus', onClick: create, dataset: { primary: 'new-panel' } }),
   ));
+  draw();
 }
 
 // ---------------------------------------------------------------------------
@@ -639,7 +660,7 @@ function editorView(root, ctx, id) {
   };
 
   // header form
-  const head = h('form', { class: 'card panel-head no-print', onSubmit: (e) => e.preventDefault() }, ui.formGrid([
+  const head = h('form', { class: 'panel-head no-print', onSubmit: (e) => e.preventDefault() }, ui.formGrid([
     { label: 'Panel name', name: 'name', value: panel.name, required: true },
     { label: 'Location', name: 'location', value: panel.location || '', placeholder: 'e.g. Mechanical room, east wall' },
     { label: 'Job', name: 'jobId', type: 'select', value: panel.jobId || '', options: ui.recordOptions(jobs, (j) => `${j.number} · ${j.title}`) },
@@ -677,6 +698,8 @@ function editorView(root, ctx, id) {
   });
 
   const summaryEl = h('div', { class: 'panel-summary' });
+  const heroEl = h('div', { class: 'panel-hero no-print' });
+  const detailsEl = h('div', { class: 'no-print' });
   const gridEl = h('div', { class: 'ps-grid no-print' });
   const printEl = h('div', { class: 'print-only panel-print' });
   const labelPrintEl = h('div', { class: 'panel-label-print' });
@@ -1134,9 +1157,7 @@ function editorView(root, ctx, id) {
         h('div', { class: 'ps-seg', role: 'group', 'aria-label': 'Numbering direction' },
           seg('1 at bottom', ss.bottomUp, 'Circuits 1 and 2 at the bottom, counting up (the template)', () => setSheet({ bottomUp: true })),
           seg('1 at top', !ss.bottomUp, 'Circuits 1 and 2 at the top, counting down', () => setSheet({ bottomUp: false }))),
-        h('span', { class: 'grow' }),
-        ui.button('Excel', { size: 'sm', icon: 'download', title: 'Download this schedule as an Excel file (.xlsx)', onClick: exportXlsx }),
-        ui.button('Google Sheets', { size: 'sm', variant: 'ghost', icon: 'info', title: 'How to open the schedule in Google Sheets', onClick: openGoogleHint })),
+        h('span', { class: 'grow' })),
       (panel.breakerFamily || panel.line) ? h('div', { class: 'panel-line-note muted small' },
         ui.icon('info', 14), ' ',
         `${panel.manufacturer ? panel.manufacturer + ' ' : ''}${panel.line || ''}${panel.breakerWidth ? ' · ' + panel.breakerWidth + ' breakers' : ''}`,
@@ -1504,31 +1525,52 @@ function editorView(root, ctx, id) {
     if (hot.length) warnings.push(`${hot.length} breaker${hot.length > 1 ? 's are' : ' is'} loaded over 80% (${contRef}): ${hot.map((c) => `${c.slot}${halfOf(c) || ''}`).join(', ')}.`);
     if (!sys.neutral && (panel.circuits || []).some((c) => (Number(c.poles) || 1) < 2)) warnings.push('1-pole breakers on a system with no neutral: change them to 2- or 3-pole.');
 
-    summaryEl.append(
-      h('div', { class: 'card panel-phases' },
-        h('div', { class: 'calc-label' }, `Phase loads · ${sys.label}`),
-        Object.entries(b.perPhase).map(([p, va]) => h('div', { class: 'phase-row' },
-          h('span', { class: ['slot-phase', 'ph-' + p] }, p),
-          h('div', { class: 'progress grow' }, h('i', { class: 'ph-fill-' + p, style: { width: `${(va / maxPhase) * 100}%` } })),
-          h('span', { class: 'num phase-val' }, `${ui.fmtNum(va)} VA · ${ui.fmtNum(b.amps[p], 1)} A`))),
-        sys.neutral ? null : h('div', { class: 'calc-note muted' }, `No neutral: per-phase amps use ${ui.fmtNum(S.phaseVolts(panel.voltage), 0)} V (${sys.llVolts} V ÷ √3).`)),
-      h('div', { class: 'panel-stats' },
-        ui.stat({ label: 'Connected load', value: `${ui.fmtNum(b.totalVA / 1000, 1)} kVA`, hint: `${ui.fmtNum(totalAmps, 1)} A ${sys.three ? '3φ at ' + sys.llVolts + ' V' : 'at ' + sys.llVolts + ' V'}` }),
-        ui.stat({ label: 'Imbalance', value: `${ui.fmtNum(b.imbalancePct, 1)}%`, tone: b.imbalancePct > 10 ? 'danger' : 'success', hint: 'Max deviation from average' }),
-        h('div', { class: 'card stat' },
-          h('span', { class: 'label' }, 'Load vs main'),
-          h('span', { class: 'value' }, main ? `${ui.fmtNum(loadPct, 0)}%` : '—'),
-          h('div', { class: 'progress' }, h('i', { style: { width: `${Math.min(100, loadPct)}%`, background: loadPct > 80 ? 'var(--danger)' : '' } })),
-          h('span', { class: 'hint' }, main ? `${ui.fmtNum(b.maxAmps, 1)} A of ${main} A, heaviest phase` : 'Set the main size'))),
+    // The hero: load against the main and the phase balance, with any warnings under it.
+    const tone = warnings.length ? 'warning' : main ? 'success' : 'neutral';
+    ui.clear(heroEl).append(
+      ui.statusCard({
+        tone, icon: warnings.length ? 'alert' : 'activity', eyebrow: `Load · ${sys.label}`, label: 'Panel load',
+        title: main ? `${ui.fmtNum(loadPct, 0)}% of the ${main} A main` : 'Set the main size',
+        meta: [`${ui.fmtNum(b.totalVA / 1000, 1)} kVA connected (${ui.fmtNum(totalAmps, 1)} A ${sys.three ? '3φ at ' + sys.llVolts + ' V' : 'at ' + sys.llVolts + ' V'})`,
+          `${ui.fmtNum(b.imbalancePct, 1)}% imbalance`, main ? `heaviest phase ${ui.fmtNum(b.maxAmps, 1)} A` : null].filter(Boolean).join(' · '),
+        children: h('div', { class: 'panel-phases' },
+          Object.entries(b.perPhase).map(([p, va]) => h('div', { class: 'phase-row' },
+            h('span', { class: ['slot-phase', 'ph-' + p] }, p),
+            h('div', { class: 'progress grow' }, h('i', { class: 'ph-fill-' + p, style: { width: `${(va / maxPhase) * 100}%` } })),
+            h('span', { class: 'num phase-val' }, `${ui.fmtNum(va)} VA · ${ui.fmtNum(b.amps[p], 1)} A`))),
+          sys.neutral ? null : h('div', { class: 'calc-note muted' }, `No neutral: per-phase amps use ${ui.fmtNum(S.phaseVolts(panel.voltage), 0)} V (${sys.llVolts} V ÷ √3).`)),
+      }),
+      warnings.length
+        ? h('div', { class: 'card panel-warn', role: 'status' }, warnings.map((w) => h('div', { class: 'row' }, ui.icon('alert', 16), h('span', null, w))))
+        : h('div', { class: 'panel-ok' }, ui.icon('check', 16), ' No load or balance warnings.'));
+
+    summaryEl.append(...[
       progressCard(),
       breakerListCard(),
       labelCard(),
       main ? serviceCard({ sys, b, main, totalAmps, cec }) : null,
       colourLegendCard(),
-      warnings.length
-        ? h('div', { class: 'card panel-warn', role: 'status' }, warnings.map((w) => h('div', { class: 'row' }, ui.icon('alert', 16), h('span', null, w))))
-        : h('div', { class: 'card panel-ok' }, ui.icon('check', 16), ' No load or balance warnings.'),
-    );
+    ].filter(Boolean));
+    drawDetails();
+  }
+
+  /** The panel's own facts as rows; tapping one opens them in a sheet (they save as you change them). */
+  function drawDetails() {
+    const job = jobs.find((j) => j.id === panel.jobId);
+    const open = () => openDetails();
+    ui.clear(detailsEl).append(ui.listGroup({ header: 'Panel', className: 'panel-details' },
+      ui.listRow({ icon: 'map-pin', tone: 'red', title: 'Location', value: panel.location || 'Not set', onClick: open }),
+      ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Job', value: job ? `${job.number}` : 'None', onClick: open }),
+      ui.listRow({ icon: 'zap', tone: 'amber', title: 'System', value: sysLabel(panel.voltage), onClick: open }),
+      ui.listRow({ icon: 'panel', tone: 'blue', title: panel.mainType === 'MLO' ? 'Main lug only' : 'Main breaker', value: `${panel.mainAmps || '—'} A · bus ${panel.busAmps || '—'} A`, onClick: open }),
+      ui.listRow({ icon: 'grid', tone: 'gray', title: 'Spaces', value: `${slotCount(panel)}${panel.feedThrough ? ' · feed-through' : ''}`, onClick: open }),
+      (panel.manufacturer || panel.line) ? ui.listRow({ icon: 'info', tone: 'gray', title: 'Make', value: [panel.manufacturer, panel.line].filter(Boolean).join(' '), multiline: true }) : null));
+  }
+
+  /** Name, location, job, system, main, bus and spaces in a sheet; each change applies at once. */
+  function openDetails() {
+    syncHead();
+    ui.openSheet({ title: 'Panel details', subtitle: 'Changes save as you make them', body: head, detent: 'large', onClose: () => redraw() });
   }
 
   /** Fill-as-you-go progress: a completion bar plus a count of each wiring status. */
@@ -1786,20 +1828,25 @@ function editorView(root, ctx, id) {
     ctx.nav('#/panels' + (panel.jobId ? '?jobId=' + panel.jobId : ''));
   };
 
+  const allHref = '#/panels' + (panel.jobId ? '?jobId=' + panel.jobId : '');
   root.append(ui.page(
     {
       title: panel.name,
-      subtitle: 'Fill it in like the sheet: tap a cell and type. Phases follow the bus.',
-      actions: [
-        ui.button('', { variant: 'ghost', icon: 'chevron-left', title: 'All panels', href: '#/panels' + (panel.jobId ? '?jobId=' + panel.jobId : '') }),
-        !S.systemOf(panel.voltage).three ? ui.button('Residential essentials', { variant: 'ghost', icon: 'home', onClick: fillResidential }) : null,
-        ui.button('Print options', { variant: 'ghost', icon: 'sliders', onClick: openPrintOptions }),
-        ui.button('Panel label', { variant: 'ghost', icon: 'qr', onClick: printLabel }),
-        ui.button('Print', { icon: 'printer', title: 'Print the schedule (or save it as a PDF)', onClick: () => window.print() }),
-        ui.button('', { variant: 'ghost danger', icon: 'trash', title: 'Delete panel', onClick: del }),
-      ],
+      subtitle: 'Tap a cell and type, like the sheet. Phases follow the bus.',
+      back: { href: allHref, label: 'Panels' },
+      trailing: [ui.navButton({ text: 'Details', label: 'Panel details', onClick: openDetails })],
     },
-    gridEl, head, summaryEl, printEl, labelPrintEl,
+    heroEl, gridEl, summaryEl, detailsEl,
+    ui.listGroup({ header: 'Fill, print and share', className: 'panel-tools no-print' },
+      !S.systemOf(panel.voltage).three ? ui.listRow({ icon: 'home', tone: 'green', title: 'Residential essentials', subtitle: 'Drop the common house circuits into the empty spaces', onClick: fillResidential }) : null,
+      ui.listRow({ icon: 'download', tone: 'green', title: 'Download Excel (.xlsx)', subtitle: 'The schedule in the company template', onClick: exportXlsx }),
+      ui.listRow({ icon: 'info', tone: 'blue', title: 'Open in Google Sheets', onClick: openGoogleHint }),
+      ui.listRow({ icon: 'qr', tone: 'gray', title: 'Print the panel label', subtitle: 'A QR sticker for inside the door', onClick: printLabel }),
+      ui.listRow({ icon: 'sliders', tone: 'gray', title: 'Print options', onClick: openPrintOptions })),
+    ui.listGroup({ className: 'panel-danger no-print' }, ui.listRow({ title: 'Delete panel', danger: true, onClick: del })),
+    printEl, labelPrintEl,
+    ui.actionBar({ label: 'Print schedule', icon: 'printer', title: 'Print the schedule (or save it as a PDF)', onClick: () => window.print(), dataset: { primary: 'print-panel' } },
+      { label: '', icon: 'download', title: 'Download Excel (.xlsx)', onClick: exportXlsx }),
   ));
   root.lastElementChild.classList.add('panel-page');
   redraw();

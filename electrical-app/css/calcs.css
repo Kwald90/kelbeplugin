@@ -477,3 +477,10 @@ html.is-printing .panel-print { display: block; }
 .af-row .af-k { color: #333; }
 .af-row .af-v { font-weight: 700; text-align: right; }
 .af-foot { padding: 8px 10px; border-top: 2px solid #000; font-size: 9px; line-height: 1.3; color: #000; }
+
+/* Tools screens with long titles (a run, a panel): the hidden nav-bar title reserves up to 60vw in
+   app.css, which squeezes the back label ("‹ Pan…") on a phone. Keep the back label whole here.
+   (Asked for as a shared change: the nav-bar title should give way to the back label everywhere.) */
+@media (max-width: 600px) {
+  :is(.calc-page, .bend-page, .wr-run-page, .panel-page, .cp-page) > .navbar .navbar-title { max-width: 44vw; }
+}

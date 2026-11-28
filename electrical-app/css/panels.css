@@ -99,3 +99,23 @@
   .ps-print { page-break-inside: avoid; break-inside: avoid; }
 }
 html.is-printing .ps-print { page-break-inside: avoid; break-inside: avoid; }
+
+/* ---------- Apple-style list and panel screen (docs/ux/flow-guide.md) ---------- */
+.panel-seg { margin: 0 0 var(--s5); }
+.panel-import { margin-top: var(--s2); }
+/* the hero: load against the main, the phase bars inside the status card, then any warnings */
+.panel-hero { display: flex; flex-direction: column; gap: var(--s3); margin-bottom: var(--s5); }
+.panel-hero .status-card { margin: 0; }
+.panel-hero .panel-phases { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s4); }
+.panel-hero .phase-val { color: var(--text-muted); }
+.panel-hero .panel-warn { border: 0; border-radius: var(--r-group); }
+.panel-hero .panel-ok { display: flex; align-items: center; gap: var(--s2); margin: 0 var(--s4); color: var(--success); font-size: var(--fs-subhead); font-weight: 600; }
+/* the cards under the sheet: borderless, inset */
+.panel-summary > .card { border: 0; box-shadow: none; border-radius: var(--r-group); }
+.panel-summary .calc-label { font-size: var(--fs-footnote); }
+.panel-details, .panel-tools { margin-top: var(--s2); }
+/* the details form, in its sheet */
+.sheet .panel-head .form-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.sheet .panel-head input:not([type=checkbox]), .sheet .panel-head select { min-height: var(--tap); }
+@media print { .panel-hero, .panel-details, .panel-tools, .panel-danger { display: none !important; } }
+html.is-printing :is(.panel-hero, .panel-details, .panel-tools, .panel-danger) { display: none !important; }
