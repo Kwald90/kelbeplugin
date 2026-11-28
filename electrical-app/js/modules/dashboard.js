@@ -1,5 +1,9 @@
 // S11 Dashboard: today at a glance, plus every alert the other modules raise.
-import { invoiceShown, entryHours, moneyFormatter } from '../lib/money.js';
+// Apple-style flow (docs/ux/flow-guide.md): one status card on top (your clock and the day's read),
+// Working on, what needs attention as an inset list, quick actions, the business in rows, and the
+// supporting detail (who is on site, crew progress, drawings, activity) behind disclosure rows.
+// New quote is the one big action, in the action bar.
+import { invoiceShown, moneyFormatter } from '../lib/money.js';
 import { onboardingCard } from './onboarding.js';
 import { workplanTiles } from './workplan.js';
 import { weekHoursTile } from './time.js';
@@ -31,6 +35,10 @@ function varianceCount(costing, store) {
   return n;
 }
 
+// Tile colours: attention rows by tone, quick actions by shortcut (the same as Today).
+const TONE_TILE = { danger: 'red', warning: 'orange', accent: 'amber', info: 'blue' };
+const QUICK_TONE = { clock: 'amber', draw: 'orange', lead: 'blue', quote: 'blue', job: 'orange', material: 'teal', receipt: 'green', invoice: 'green', calc: 'gray', sops: 'purple' };
+
 export default {
   id: 'dashboard',
   title: 'Dashboard',
@@ -41,10 +49,9 @@ export default {
     const { store, ui, auth } = ctx;
     const { h } = ui;
     const moduleEnabled = typeof ctx.on === 'function' ? ctx.on : () => true;
-    let timer;
     const expanded = new Set();
     let costing = null;
-    // Money roles only: the ready-to-bill and price-variance cards (4.7).
+    // Money roles only: the ready-to-bill and price-variance rows (4.7).
     const billing = () => auth.can('invoices') && (auth.seesMoney?.() ?? true) && moduleOn(store.settings(), 'invoices');
     if (billing() && store.count('bills') > 0) import('../lib/costing.js').then((m) => { costing = m; if (root.isConnected) draw(); }).catch(() => {});
 
@@ -56,18 +63,20 @@ export default {
     const picker = workingOnPicker(ctx);
 
     const draw = () => {
+      const keep = root.closest?.('.main')?.scrollTop;
       ui.clear(root);
       const focus = jobFocus(store, auth);
       picker.refresh();
       const me = auth.current();
       const settings = store.settings();
       const money = moneyFormatter(settings);
-      // Tiles, alerts and buttons for turned-off modules are left out (Settings → Modules).
+      // Rows, alerts and buttons for turned-off modules are left out (Settings → Modules).
       const on = (m) => moduleOn(settings, m);
       const allowed = (href) => dashboardRouteAllowed(settings, (p) => auth.can(p), href);
       const moneyVisible = auth.seesMoney();
-      const detail = (id, label, ...content) => h('details', { class: 'dash-details', open: expanded.has(id),
-        onToggle: (e) => { if (e.currentTarget.open) expanded.add(id); else expanded.delete(id); } },
+      // A quiet disclosure row (inset grouped) for supporting detail; it remembers being open.
+      const detail = (id, label, ...content) => h('details', { class: 'dash-details', open: expanded.has(id), dataset: { dashDetail: id },
+        onToggle: (e) => { if (!e.currentTarget.isConnected) return; if (e.currentTarget.open) expanded.add(id); else expanded.delete(id); } },
       h('summary', null, label), h('div', { class: 'dash-details-body' }, ...content));
       const day = ui.today();
       const hour = new Date().getHours();
@@ -75,6 +84,7 @@ export default {
       const jobs = store.list('jobs');
       const jobById = new Map(jobs.map((j) => [j.id, j]));
       const empById = new Map(store.list('employees').map((e) => [e.id, e]));
+      const avatar = (e, size = 28) => h('span', { class: 'avatar dash-avatar', 'aria-hidden': 'true', style: { background: e?.color || '#5f5a51', width: `${size}px`, height: `${size}px` } }, ui.initials(e?.name || 'System'));
 
       // ---- numbers ----
       const openLeads = store.list('leads', (l) => !['won', 'lost'].includes(l.stage));
@@ -90,26 +100,21 @@ export default {
       const ready = billing() ? readyToBill({ jobs, invoices: store.list('invoices'), payments: store.list('payments'), ...tmSources(store), settings, dayOf: ui.localDay }, { asOf: day }) : null;
       const variances = billing() ? varianceCount(costing, store) : null;
 
-      const stats = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' } },
-        moneyVisible && allowed('#/leads') ? ui.stat({ label: 'Open pipeline', value: money(pipeline, { whole: true }), hint: `${openLeads.length} open leads` }) : null,
-        allowed('#/jobs') ? ui.stat({ label: 'Jobs in progress', value: String(active.length), hint: `${jobs.filter((j) => j.status === 'scheduled').length} scheduled` }) : null,
-        moneyVisible && allowed('#/invoices') ? ui.stat({ label: 'Owed to you', value: money(outstanding, { whole: true }), hint: overdue.length ? `${overdue.length} overdue` : 'nothing overdue', tone: overdue.length ? 'danger' : null }) : null,
-        unbilled ? h('a', { href: '#/jobs', class: 'dash-stat-link', style: { color: 'inherit', textDecoration: 'none' }, dataset: { unbilledTm: String(unbilled.cents) } },
-          ui.stat({ label: 'Unbilled T&M', value: money(unbilled.cents, { whole: true }), hint: unbilled.count ? `${unbilled.count} time & material job${unbilled.count === 1 ? '' : 's'} · ${unbilled.hours} h` : 'all billed', tone: unbilled.cents ? 'accent' : null })) : null,
-        ready ? h('a', { href: '#/invoices/ready', class: 'dash-stat-link', dataset: { readyToBill: String(ready.length) } },
-          ui.stat({ label: 'Ready to bill', value: String(ready.length), hint: ready.length ? `oldest ${ready[0].ageDays} day${ready[0].ageDays === 1 ? '' : 's'}` : 'nothing waiting', tone: ready.length ? 'accent' : null })) : null,
-        variances != null ? h('a', { href: '#/purchasing', class: 'dash-stat-link', dataset: { variances: String(variances) } },
-          ui.stat({ label: 'Price variances', value: String(variances), hint: variances ? 'bills above the PO or price book' : 'none to check', tone: variances ? 'warning' : null })) : null,
-        allowed('#/time') ? ui.stat({ label: 'On the clock', value: String(onClock.length), hint: onClock.map((e) => empById.get(e.employeeId)?.name.split(' ')[0]).filter(Boolean).join(', ') || 'nobody yet', tone: onClock.length ? 'success' : null }) : null,
-      );
-
-      // ---- my clock (lives inside the hero band) ----
-      const heroClock = auth.can('time') && on('time') ? h('div', { class: ['dash-hero-clock', myOpen ? 'is-running' : ''] },
-        h('span', { class: 'avatar', 'aria-hidden': 'true', style: { background: me.color || '#5f5a51', width: '38px', height: '38px' } }, ui.initials(me.name)),
-        h('div', { class: 'dash-hero-clock-copy' },
-          h('strong', null, myOpen ? `${myOpen.kind === 'travel' ? 'Travelling' : 'On the clock'} · ${jobById.get(myOpen.jobId)?.title || 'no job'}` : 'Not clocked in'),
-          h('span', { class: 'num', id: 'dash-clock' }, myOpen ? ui.fmtHours(entryHours(myOpen)) + ` since ${ui.fmtTime(myOpen.clockIn)}` : 'Tap to start your day')),
-        ui.button(myOpen ? 'Open' : 'Clock in', { variant: myOpen ? 'secondary' : 'primary', icon: 'clock', href: '#/time' })) : null;
+      const stat = (o) => ui.listRow({ ...o, multiline: false });
+      const overview = [
+        moneyVisible && allowed('#/leads') ? stat({ icon: 'funnel', tone: 'purple', title: 'Open pipeline', subtitle: `${openLeads.length} open leads`, value: money(pipeline, { whole: true }), href: '#/leads' }) : null,
+        allowed('#/jobs') ? stat({ icon: 'briefcase', tone: 'orange', title: 'Jobs in progress', subtitle: `${jobs.filter((j) => j.status === 'scheduled').length} scheduled`, value: String(active.length), href: '#/jobs' }) : null,
+        moneyVisible && allowed('#/invoices') ? stat({ icon: 'receipt', tone: overdue.length ? 'red' : 'green', title: 'Owed to you', subtitle: overdue.length ? `${overdue.length} overdue` : 'nothing overdue',
+          value: h('span', { class: overdue.length ? 'dash-value-danger' : null }, money(outstanding, { whole: true })), href: '#/invoices' }) : null,
+        unbilled ? stat({ icon: 'clock', tone: 'amber', title: 'Unbilled T&M', subtitle: unbilled.count ? `${unbilled.count} time & material job${unbilled.count === 1 ? '' : 's'} · ${unbilled.hours} h` : 'all billed',
+          value: money(unbilled.cents, { whole: true }), href: '#/jobs', dataset: { unbilledTm: String(unbilled.cents) } }) : null,
+        ready ? stat({ icon: 'file-text', tone: ready.length ? 'amber' : 'gray', title: 'Ready to bill', subtitle: ready.length ? `oldest ${ready[0].ageDays} day${ready[0].ageDays === 1 ? '' : 's'}` : 'nothing waiting',
+          value: String(ready.length), href: '#/invoices/ready', dataset: { readyToBill: String(ready.length) } }) : null,
+        variances != null ? stat({ icon: 'alert', tone: variances ? 'orange' : 'gray', title: 'Price variances', subtitle: variances ? 'bills above the PO or price book' : 'none to check',
+          value: String(variances), href: '#/purchasing', dataset: { variances: String(variances) } }) : null,
+        allowed('#/time') ? stat({ icon: 'users', tone: onClock.length ? 'green' : 'gray', title: 'On the clock', subtitle: onClock.map((e) => empById.get(e.employeeId)?.name.split(' ')[0]).filter(Boolean).join(', ') || 'nobody yet',
+          value: String(onClock.length), href: '#/time' }) : null,
+      ].filter(Boolean);
 
       // ---- quick actions (home's own shortcut list, scope 'home' — independent of the + wheel) ----
       const wprefs = wheelPrefs(auth.current?.()?.id, 'home');
@@ -122,30 +127,25 @@ export default {
         renderWheelEditor(host, { ui, auth, on: moduleEnabled, modules: MODULES, scope: 'home' });
         const s = ui.openSheet({ title: 'Edit quick actions', body: host, actions: [ui.button('Done', { variant: 'primary', onClick: () => s.close() })] });
       };
-      const quickGrid = quickPool.length ? h('section', { class: 'dash-quick', 'aria-labelledby': 'dash-quick-title' },
-        h('div', { class: 'dash-section-head' },
-          h('h2', { id: 'dash-quick-title' }, 'Quick actions'),
-          ui.button('Edit', { size: 'sm', variant: 'ghost', icon: 'sliders', onClick: openQuickEditor })),
-        quick.length ? h('div', { class: 'dash-quick-grid' }, quick.map((w) =>
-          h('a', { class: 'dash-quick-tile', href: '#/' + w.go, onClick: () => noteUse('quick', w.id) },
-            h('span', { class: 'dash-quick-icon', 'aria-hidden': 'true' }, ui.icon(w.icon, 20)),
-            h('span', { class: 'dash-quick-label' }, w.label))))
-          : h('p', { class: 'dash-section-intro' }, 'No shortcuts shown — tap Edit to add some.')) : null;
+      const quickGrid = quickPool.length ? h('section', { class: 'ios-group prominent dash-quick', 'aria-labelledby': 'dash-quick-title' },
+        h('div', { class: 'ios-group-header' }, h('h2', { id: 'dash-quick-title' }, 'Quick actions'),
+          h('button', { type: 'button', class: 'dash-link-btn', onClick: openQuickEditor, 'aria-label': 'Edit quick actions' }, 'Edit')),
+        quick.length ? ui.quickActions(quick.map((w) => ({ label: w.label, icon: w.icon, tone: QUICK_TONE[w.id] || 'gray', href: '#/' + w.go, onClick: () => noteUse('quick', w.id), dataset: { quick: w.id } })))
+          : h('p', { class: 'ios-group-footer' }, 'No shortcuts shown. Tap Edit to add some.')) : null;
 
       // ---- today's crew board ----
       const todays = allowed('#/schedule') && allowed('#/jobs') ? store.list('schedule', (s) => s.date === day) : [];
       const byJob = new Map();
       for (const s of todays) { if (!byJob.has(s.jobId)) byJob.set(s.jobId, []); byJob.get(s.jobId).push(s); }
-      const today = h('div', { class: 'list' }, byJob.size ? [...byJob].map(([jobId, rows]) => {
+      const onSite = ui.listGroup({ className: 'dash-sites', footer: byJob.size ? null : 'Nobody is scheduled today.' }, [...byJob].map(([jobId, rows]) => {
         const j = jobById.get(jobId);
-        return h('a', { class: 'list-row click', href: `#/jobs/${jobId}`, style: { color: 'inherit', textDecoration: 'none' } },
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, j ? `${j.number} · ${j.title}` : 'Job removed'), h('div', { class: 'meta' }, j?.address || '')),
-          h('div', { class: 'dash-crew' }, [...new Set(rows.map((r) => r.employeeId))].map((employeeId) => {
-            const e = empById.get(employeeId);
-            return h('span', { class: 'dash-person' }, h('span', { class: 'avatar', 'aria-hidden': 'true', style: { background: e?.color || '#5f5a51', width: '28px', height: '28px', fontSize: '11px' } }, ui.initials(e?.name)), h('span', null, e?.name || 'Unassigned'));
-          })),
-          j ? ui.statusBadge(j.status) : null);
-      }) : h('div', { class: 'list-row muted' }, 'Nobody is scheduled today.'));
+        const people = [...new Set(rows.map((r) => r.employeeId))].map((id) => empById.get(id));
+        return ui.listRow({
+          leading: h('span', { class: 'dash-avatars', 'aria-hidden': 'true' }, people.slice(0, 3).map((e) => avatar(e))),
+          title: j ? `${j.number} · ${j.title}` : 'Job removed', subtitle: [people.map((e) => e?.name || 'Unassigned').join(', '), j?.address].filter(Boolean).join(' · '),
+          badge: j ? ui.statusBadge(j.status) : null, href: `#/jobs/${jobId}`,
+        });
+      }), ui.listRow({ icon: 'calendar', tone: 'red', title: 'Open the schedule', href: '#/schedule' }));
 
       // ---- alerts ----
       const alerts = [];
@@ -200,80 +200,80 @@ export default {
         tmSources: moneyVisible && allowed('#/invoices') ? { ...tmSources(store), dayOf: ui.localDay } : {}, money });
       const attentionRows = [...priorities, ...alerts.map((a) => ({ ...a, title: a.text, action: 'Review' }))]
         .sort((a, b) => toneOrder[a.tone] - toneOrder[b.tone]);
-      const actionRow = (a) => h('a', { class: 'dash-action', href: a.href },
-        h('span', { class: ['dash-action-icon', a.tone], 'aria-hidden': 'true' }, ui.icon(a.iconName, 19)),
-        h('span', { class: 'dash-action-copy' }, h('strong', null, a.title), a.detail ? h('span', null, a.detail) : null),
-        h('span', { class: 'dash-action-label' }, a.action, ui.icon('chevron-right', 16)));
-      const alertList = h('div', { class: 'dash-actions' }, attentionRows.length ? [
-        attentionRows.slice(0, 5).map(actionRow),
-        attentionRows.length > 5 ? detail('attention', `Show ${attentionRows.length - 5} more items`, attentionRows.slice(5).map(actionRow)) : null,
-      ] : h('div', { class: 'dash-clear' }, ui.icon('check', 22), h('div', null,
-        h('strong', null, "You're up to date"), h('p', null, 'No action items in the modules you can access.'))));
+      const actionRow = (a) => ui.listRow({ icon: a.iconName, tone: TONE_TILE[a.tone] || 'gray', title: a.title, subtitle: a.detail || null, value: a.action, href: a.href, multiline: true, dataset: { attention: a.tone } });
+      const showAll = expanded.has('attention');
+      const attention = ui.listGroup({ header: 'Needs attention', className: 'prominent dash-attention',
+        footer: attentionRows.length ? 'Keep work moving: review a blocker, plan the next visit, or follow up.' : null },
+      attentionRows.length ? [
+        (showAll ? attentionRows : attentionRows.slice(0, 5)).map(actionRow),
+        attentionRows.length > 5 ? ui.listRow({ icon: showAll ? 'chevron-up' : 'chevron-down', tone: 'gray', chevron: false, dataset: { attentionMore: '1' },
+          title: showAll ? 'Show fewer' : `Show ${attentionRows.length - 5} more item${attentionRows.length - 5 === 1 ? '' : 's'}`,
+          onClick: () => { if (showAll) expanded.delete('attention'); else expanded.add('attention'); draw(); } }) : null,
+      ] : ui.listRow({ icon: 'check', tone: 'green', title: "You're up to date", subtitle: 'No action items in the modules you can access.', multiline: true }));
 
       // ---- recent drawings ----
       const drawings = store.list('drawings', (d) => !focus || d.jobId === focus, { omit: ['underlay', 'strokes', 'texts', 'rooms'] }).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 4);
-      const drawingCards = auth.can('drawings') && on('drawings') ? h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' } },
-        drawings.map((d) => h('a', { class: 'card click', href: `#/drawings/${d.id}`, style: { padding: '8px', color: 'inherit', textDecoration: 'none' } },
-          h('div', { class: 'dash-thumb', style: { aspectRatio: '4 / 3', borderRadius: '12px', background: 'var(--paper)', border: '1px solid var(--border)', backgroundSize: 'cover', backgroundPosition: 'center', backgroundImage: d.thumb ? `url(${d.thumb})` : 'none', display: 'grid', placeItems: 'center', color: 'var(--text-muted)' } }, d.thumb ? null : ui.icon('pen', 28)),
-          h('div', { style: { padding: '8px 4px 2px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, d.name),
-          h('div', { class: 'muted', style: { padding: '0 4px', fontSize: '12px' } }, jobById.get(d.jobId)?.number || 'No job'))),
-        h('a', { class: 'card click', href: '#/drawings/new' + (focus ? `?jobId=${encodeURIComponent(focus)}` : ''), style: { display: 'grid', placeItems: 'center', minHeight: '160px', borderStyle: 'dashed', color: 'var(--text-muted)', textDecoration: 'none' } },
-          h('div', { class: 'stack', style: { alignItems: 'center', gap: '6px' } }, ui.icon('plus', 28), 'New drawing'))) : null;
+      const drawingCards = auth.can('drawings') && on('drawings') ? h('div', { class: 'dash-drawings' },
+        drawings.map((d) => h('a', { class: 'dash-drawing', href: `#/drawings/${d.id}` },
+          h('div', { class: 'dash-thumb', style: { backgroundImage: d.thumb ? `url(${d.thumb})` : 'none' } }, d.thumb ? null : ui.icon('pen', 28)),
+          h('div', { class: 'dash-drawing-name' }, d.name),
+          h('div', { class: 'dash-drawing-sub' }, jobById.get(d.jobId)?.number || 'No job'))),
+        h('a', { class: 'dash-drawing dash-drawing-new', href: '#/drawings/new' + (focus ? `?jobId=${encodeURIComponent(focus)}` : '') },
+          ui.icon('plus', 28), h('span', null, 'New drawing'))) : null;
 
       // ---- activity ----
       const log = allowed('#/security') ? store.list('auditLog').slice(0, 8) : [];
-      const activity = log.length ? h('div', { class: 'list' }, log.map((a) => h('div', { class: 'list-row' },
-        h('span', { class: 'avatar', style: { background: empById.get(a.userId)?.color || '#5f5a51', width: '28px', height: '28px', fontSize: '11px' } }, ui.initials(empById.get(a.userId)?.name || 'System')),
-        h('div', { class: 'grow' }, h('div', null, h('strong', null, empById.get(a.userId)?.name || 'System'), ` ${a.action} ${a.collection === 'app' ? '' : a.collection.replace(/s$/, '')} `, h('span', { class: 'muted' }, a.summary)),
-          h('div', { class: 'meta' }, ui.fmtDateTime(a.at)))))) : null;
+      const activity = log.length ? ui.listGroup({ className: 'dash-activity' }, log.map((a) => {
+        const who = empById.get(a.userId);
+        return ui.listRow({ leading: avatar(who), multiline: true,
+          title: h('span', null, h('strong', null, who?.name || 'System'), ` ${a.action} ${a.collection === 'app' ? '' : a.collection.replace(/s$/, '')} `, h('span', { class: 'dash-muted' }, a.summary)),
+          subtitle: ui.fmtDateTime(a.at) });
+      })) : null;
 
       const wp = allowed('#/workplan') && allowed('#/today') && auth.can('kpis') ? workplanTiles(ctx) : null;
       const hours = allowed('#/time') ? weekHoursTile(ctx) : null;
 
-      // ---- hero welcome band: greeting, a one-line read on the day, and the clock CTA ----
+      // ---- the status card: your clock and a one-line read on the day ----
       const needs = attentionRows.length;
-      const heroBits = [];
-      if (needs) heroBits.push(`${needs} thing${needs === 1 ? '' : 's'} need${needs === 1 ? 's' : ''} you`);
-      if (active.length) heroBits.push(`${active.length} job${active.length === 1 ? '' : 's'} on the go`);
-      const heroSub = heroBits.length ? heroBits.join(' · ') : "You're all clear — nice.";
-      const hero = h('section', { class: 'dash-hero' },
-        h('div', { class: 'dash-hero-main' },
-          h('span', { class: 'dash-hero-eyebrow' }, [new Date().toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' }), settings.company?.name].filter(Boolean).join(' · ')),
-          h('h2', { class: 'dash-hero-title' }, `${hello}, ${me.name.split(' ')[0]}`),
-          h('p', { class: 'dash-hero-sub' }, heroSub)),
-        heroClock);
+      const bits = [];
+      if (needs) bits.push(`${needs} thing${needs === 1 ? '' : 's'} need${needs === 1 ? 's' : ''} you`);
+      if (active.length) bits.push(`${active.length} job${active.length === 1 ? '' : 's'} on the go`);
+      const read = bits.length ? bits.join(' · ') : "You're all clear.";
+      const clock = auth.can('time') && on('time');
+      const status = myOpen && clock
+        ? ui.statusCard({ tone: 'live', icon: myOpen.kind === 'travel' ? 'truck' : 'zap', eyebrow: myOpen.kind === 'travel' ? 'Travelling' : 'On the clock', since: myOpen.clockIn, label: 'Your day',
+          title: jobById.get(myOpen.jobId)?.title || 'No job picked', meta: `Since ${ui.fmtTime(myOpen.clockIn)} · ${read}`,
+          action: ui.button('Open time clock', { href: '#/time', size: 'lg' }), dataset: { dashClock: 'on' } })
+        : ui.statusCard({ tone: needs ? 'accent' : 'neutral', icon: clock ? 'clock' : 'home', eyebrow: clock ? 'Not clocked in' : 'Today', label: 'Your day',
+          title: `${hello}, ${me.name.split(' ')[0]}`, meta: read,
+          action: clock ? ui.button('Clock in', { href: '#/time', size: 'lg', icon: 'clock' }) : null, dataset: { dashClock: clock ? 'off' : 'none' } });
+
+      const newQuote = allowed('#/estimates');
+      const newLead = allowed('#/leads');
+      const bar = newQuote || newLead ? ui.actionBar(
+        newQuote ? { label: 'New quote', icon: 'file-text', href: '#/estimates/new' } : { label: 'New lead', icon: 'funnel', href: '#/leads?new=1' },
+        newQuote && newLead ? { label: '', icon: 'funnel', title: 'New lead', href: '#/leads?new=1' } : null) : null;
 
       root.append(ui.page({
         title: 'Dashboard',
-        actions: [
-          allowed('#/leads') ? ui.button('New lead', { icon: 'funnel', href: '#/leads?new=1' }) : null,
-          allowed('#/estimates') ? ui.button('New quote', { icon: 'file-text', variant: 'primary', href: '#/estimates/new' }) : null,
-        ].filter(Boolean),
+        subtitle: [new Date().toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' }), settings.company?.name].filter(Boolean).join(' · '),
+        className: 'is-reading dash-page',
       },
-      hero,
+      status,
       picker,
+      attention,
       quickGrid,
-      h('section', { class: 'dash-focus', 'aria-labelledby': 'dash-attention-title' },
-        h('div', { class: 'dash-section-head' }, h('h2', { id: 'dash-attention-title' }, 'Needs attention'),
-          attentionRows.length ? h('span', { class: 'dash-count', 'aria-label': `${attentionRows.length} action items` }, attentionRows.length) : null),
-        h('p', { class: 'dash-section-intro' }, 'Keep work moving. Review a blocker, plan the next visit, or follow up.'), alertList),
-      stats.childNodes.length ? h('section', { class: 'dash-stats', 'aria-labelledby': 'dash-stats-title' },
-        h('div', { class: 'dash-section-head' }, h('h2', { id: 'dash-stats-title' }, 'Business overview')), stats) : null,
+      overview.length ? ui.listGroup({ header: 'Business overview', className: 'prominent dash-stats' }, overview) : null,
       onboardingCard(ctx),
-      allowed('#/schedule') && allowed('#/jobs') ? detail('sites', byJob.size ? `Today on site · ${byJob.size}` : 'Today on site',
-        h('div', { class: 'dash-section-head', style: { marginBottom: 'var(--s3)' } }, h('span', { class: 'grow' }), ui.button('Schedule', { href: '#/schedule', variant: 'ghost', icon: 'calendar' })), today) : null,
+      allowed('#/schedule') && allowed('#/jobs') ? detail('sites', byJob.size ? `Today on site · ${byJob.size}` : 'Today on site', onSite) : null,
       wp || hours ? detail('crew', 'Crew progress & hours', wp, hours) : null,
       drawingCards ? detail('drawings', focus ? `Recent plans & drawings · ${jobLabel(jobById.get(focus))}` : 'Recent plans & drawings', drawingCards) : null,
-      activity ? detail('activity', 'Recent activity', activity) : null));
+      activity ? detail('activity', 'Recent activity', activity) : null,
+      bar));
+      if (keep != null) { const m = root.closest?.('.main'); if (m) m.scrollTop = keep; }
     };
 
     draw();
-    // keep the clock line ticking without redrawing everything
-    timer = setInterval(() => {
-      const el = root.querySelector('#dash-clock');
-      const open = store.list('timeEntries', (e) => !e.clockOut && e.employeeId === auth.current().id)[0];
-      if (el && open) el.textContent = ui.fmtHours(entryHours(open)) + ` since ${ui.fmtTime(open.clockIn)}`;
-    }, 30000);
     let pending = null;
     const off = store.on('*', () => { clearTimeout(pending); pending = setTimeout(draw, 50); });
     // Quick-action edits live in localStorage (not the store), so redraw the home when they change.
@@ -281,6 +281,6 @@ export default {
     const onWheel = (e) => { if ((e.detail?.scope || 'wheel') !== 'home') return; clearTimeout(pending); pending = setTimeout(draw, 50); };
     addEventListener('ft:wheel-changed', onWheel);
     const offFocus = onJobFocus(() => { clearTimeout(pending); pending = setTimeout(draw, 50); });
-    return () => { clearInterval(timer); clearTimeout(pending); off(); offFocus(); removeEventListener('ft:wheel-changed', onWheel); };
+    return () => { clearTimeout(pending); off(); offFocus(); removeEventListener('ft:wheel-changed', onWheel); };
   },
 };
