@@ -161,6 +161,7 @@ button.day-part:focus-visible { outline: 2px solid var(--accent-fill); outline-o
 @media (prefers-reduced-motion: reduce) { .clk-switch, .clk-switch-thumb { transition: none; } }
 
 /* Supplier stops (office, Time clock settings). */
+.supplier-stops .ios-group-header { align-items: center; }
 .supplier-stops .ios-group-header .btn { flex: none; }
 
 /* ---------- location (lib/location-ui.js) ---------- */
