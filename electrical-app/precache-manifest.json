@@ -162,6 +162,7 @@
   "./js/lib/memberships.js",
   "./js/lib/minimap.js",
   "./js/lib/modules.js",
+  "./js/lib/money-ui.js",
   "./js/lib/money.js",
   "./js/lib/month-end.js",
   "./js/lib/native.js",

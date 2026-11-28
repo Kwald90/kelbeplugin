@@ -38,7 +38,8 @@ try {
   const ctx = { params: ['e1'], query: {}, store, ui, nav: to => { route = to; }, on: () => true, auth: { synced: false, can: () => true, role: () => 'owner' } };
   let cleanup;
   const render = (readOnly = false) => { cleanup?.(); root.replaceChildren(); cleanup = estimates.render(root, { ...ctx, readOnly }); };
-  const button = (text, scope = root) => [...scope.querySelectorAll('button, a')].find(el => el.textContent.trim() === text);
+  // A button, a link, or a list row (ui.listRow) whose title is the text; rows carry a subtitle too.
+  const button = (text, scope = root) => [...scope.querySelectorAll('button, a')].find(el => el.textContent.trim() === text || el.querySelector(':scope > .ios-row-body .ios-row-title')?.textContent.trim() === text);
   render();
   ok(root.querySelector('.estimate-next h2')?.textContent === 'Review before sending', 'draft explains the next step');
   ok(root.querySelector('.estimate-pricing')?.open === false, 'advanced pricing starts collapsed');
