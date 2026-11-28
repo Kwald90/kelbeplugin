@@ -57,18 +57,30 @@ export default {
     const { h } = ui;
     ensureCountStyles();
     const seesMoney = auth.seesMoney?.() ?? true;
-    const tabs = stockOn(store) ? TABS.filter((t) => t.id !== 'valuation' || seesMoney) : TABS.filter((t) => t.id === 'book');
+    const withStock = stockOn(store);
+    const tabs = withStock ? TABS.filter((t) => t.id !== 'valuation' || seesMoney) : TABS.filter((t) => t.id === 'book');
+    // Printable QR stickers are their own screen (#/inventory/labels?kind=items|bins), with Back.
+    if (ctx.params[0] === 'labels') return labelsPage(root, ctx, ctx.query.kind === 'bins' && withStock ? 'bins' : 'items');
     let tab = tabs.some((t) => t.id === ctx.params[0]) ? ctx.params[0] : ctx.query.tab && tabs.some((t) => t.id === ctx.query.tab) ? ctx.query.tab : 'book';
     let q = ctx.query.q || '', lowOnly = ctx.query.low === '1';
-    let labelsView = null; // 'items' | 'bins' when the printable label sheet is open
-    const tabHost = h('div');
-    const actions = h('div', { class: 'row' });
-    const body = h('div', { class: 'stack' });
+    let locFilter = ctx.query.loc && store.get('locations', ctx.query.loc) ? ctx.query.loc : '';
+    const tabHost = h('div', { class: 'inv-tabs-row' });
+    const body = h('div', { class: 'inv-body' });
+    const barHost = h('div');
+    const SEARCH = { book: 'Name, SKU or category', stock: 'Search stock', moves: 'Item, job or note' };
+    const search = ui.searchField({ placeholder: SEARCH[tab] || 'Search', value: q, label: 'Search', onInput: (v) => { q = v; drawBody(); } });
 
     const draw = () => {
-      ui.clear(tabHost); ui.clear(actions); ui.clear(body);
-      if (labelsView) { drawLabels(labelsView); return; }
-      if (tabs.length > 1) tabHost.append(ui.tabs(tabs, tab, (t) => { tab = t; q = ''; history.replaceState(null, '', '#/inventory/' + t); draw(); }));
+      ui.clear(tabHost); ui.clear(barHost);
+      if (tabs.length > 1) tabHost.append(ui.tabs(tabs, tab, (t) => { tab = t; q = ''; search.input.value = ''; search.querySelector('.search-field-clear').hidden = true; history.replaceState(null, '', '#/inventory/' + t); draw(); }));
+      const searchWrap = search.closest('.page-search');
+      if (searchWrap) searchWrap.hidden = !SEARCH[tab];
+      search.input.placeholder = SEARCH[tab] || 'Search';
+      search.input.setAttribute('aria-label', SEARCH[tab] || 'Search');
+      drawBody();
+    };
+    const drawBody = () => {
+      ui.clear(body); ui.clear(barHost);
       if (tab === 'book') drawBook();
       else if (tab === 'stock') drawStock();
       else if (tab === 'moves') drawMoves();
@@ -78,42 +90,44 @@ export default {
     };
     const locks = () => locksFrom(store.settings(), store.list('payrollRuns'));
     const zone = () => zoneFor(store.settings().company?.province);
+    const needle = () => q.trim().toLowerCase();
+    const bar = (...a) => barHost.append(ui.actionBar(...a));
+    /** The screen's secondary actions, as a quiet group of rows at the bottom. */
+    const tools = (...rows) => ui.listGroup({ header: 'Tools', className: 'inv-tools' }, rows);
+    const labelsHref = (kind) => `#/inventory/labels?kind=${kind}`;
 
     // ----- price book -----
     function drawBook() {
-      actions.append(
-        ui.button('Export CSV', { icon: 'download', onClick: exportCsv }),
-        ui.button('Print labels', { icon: 'qr', onClick: () => { labelsView = 'items'; draw(); } }),
-        ui.button('New item', { variant: 'primary', icon: 'plus', onClick: () => editItem() }));
       const items = store.list('items');
-      const tableHost = h('div');
-      const drawTable = () => {
-        const n = q.trim().toLowerCase();
-        const rows = items.filter((i) => !n || [i.name, i.sku, i.category].some((s) => (s || '').toLowerCase().includes(n)))
-          .sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
-        ui.clear(tableHost);
-        tableHost.append(ui.table({
-          columns: [
-            { key: 'sku', label: 'SKU', render: (i) => h('span', { class: 'mono' }, i.sku || '—'), sort: (i) => i.sku || '' },
-            { key: 'name', label: 'Name', sort: (i) => i.name },
-            { key: 'category', label: 'Category', sort: (i) => i.category || '' },
-            { key: 'unit', label: 'Unit' },
-            { key: 'cost', label: 'Cost', align: 'right', render: (i) => ui.fmtMoney(i.costCents), sort: (i) => i.costCents },
-            { key: 'price', label: 'Price', align: 'right', render: (i) => ui.fmtMoney(i.priceCents), sort: (i) => i.priceCents },
-            { key: 'margin', label: 'Margin', align: 'right', render: (i) => marginCell(ui, i), sort: (i) => margin(i) ?? -1 },
-            { key: 'labour', label: 'Labour h', align: 'right', render: (i) => ui.fmtNum(i.labourHours, 2), sort: (i) => i.labourHours || 0 },
-            { key: 'symbol', label: 'Canvas symbol', render: (i) => (i.symbol ? ui.badge(i.symbol, 'info') : h('span', { class: 'muted' }, '—')), sort: (i) => i.symbol || '' },
-          ],
-          rows,
-          onRowClick: (i) => editItem(i),
-          empty: ui.empty({ icon: 'box', title: items.length ? 'No items match' : 'Your price book is empty',
-            text: items.length ? 'Try another search.' : 'Add the devices, wire and gear you install, with your sell price.',
-            action: items.length ? null : ui.button('New item', { variant: 'primary', icon: 'plus', onClick: () => editItem() }) }),
-        }));
-      };
-      body.append(h('div', { class: 'row' }, ui.searchBox('Search name, SKU or category', (v) => { q = v; drawTable(); }, q),
-        h('span', { class: 'muted' }, `${items.length} items`)), tableHost);
-      drawTable();
+      const n = needle();
+      const rows = items.filter((i) => !n || [i.name, i.sku, i.category, i.barcode].some((s) => (s || '').toLowerCase().includes(n)))
+        .sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
+      if (!rows.length) {
+        body.append(ui.empty({ icon: 'box', title: items.length ? 'No items match' : 'Your price book is empty',
+          text: items.length ? 'Try a name, a SKU or a category.' : 'Add the devices, wire and gear you install, with your sell price.',
+          action: items.length ? null : ui.button('New item', { variant: 'primary', icon: 'plus', onClick: () => editItem() }) }));
+      } else {
+        const groups = new Map();
+        for (const i of rows) { const k = i.category || 'No category'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+        for (const [cat, list] of groups) {
+          body.append(ui.listGroup({ header: `${cat} · ${list.length}`, className: 'inv-book' }, list.map((i) => {
+            const m = margin(i);
+            return ui.listRow({
+              icon: i.symbol ? 'zap' : 'box', tone: i.symbol ? 'amber' : 'gray',
+              title: i.name,
+              subtitle: [i.sku, `cost ${ui.fmtMoney(i.costCents)}`, m == null ? null : `${ui.fmtNum(m, 0)}%`, Number(i.labourHours) ? `${ui.fmtNum(i.labourHours, 2)} h` : null].filter(Boolean).join(' · '),
+              value: `${ui.fmtMoney(i.priceCents)}${i.unit && i.unit !== 'ea' ? `/${i.unit}` : ''}`,
+              badge: m != null && m < 20 ? ui.badge('Low margin', 'danger') : null,
+              onClick: () => editItem(i), dataset: { item: i.id },
+            });
+          })));
+        }
+        body.append(h('p', { class: 'ios-group-footer inv-count' }, `${rows.length} of ${items.length} item${items.length === 1 ? '' : 's'}. Prices are the installed sell price shown on estimates.`));
+      }
+      body.append(tools(
+        ui.listRow({ icon: 'qr', tone: 'gray', title: 'Print labels', subtitle: 'QR stickers for bins, shelves and reels', href: labelsHref('items') }),
+        ui.listRow({ icon: 'download', tone: 'gray', title: 'Export CSV', onClick: exportCsv })));
+      bar({ label: 'New item', icon: 'plus', onClick: () => editItem() });
     }
 
     function editItem(item) {
@@ -147,7 +161,7 @@ export default {
         danger: isNew ? null : { label: 'Delete item', onClick: () => deleteItem(it) },
         onSubmit: (v) => {
           const rec = { ...v, symbol: v.symbol || null, labourHours: v.labourHours || 0, reorderPoint: v.reorderPoint || 0, maxStock: v.maxStock || 0, barcode: (v.barcode || '').trim() || null, preferredVendorId: v.preferredVendorId || null };
-          if (isNew) { store.add('items', { ...rec, stock: {} }); ui.toast('Item added', 'success'); }
+          if (isNew) { store.add('items', { ...rec, stock: {} }); ui.toast(`${rec.name} added`, 'success'); }
           else { store.update('items', it.id, rec); ui.toast('Item saved', 'success'); }
         },
       });
@@ -169,44 +183,48 @@ export default {
 
     // ----- stock -----
     function drawStock() {
-      actions.append(
-        ui.button('Scan', { icon: 'qr', onClick: () => scanToFind() }),
-        ui.button('Receive', { icon: 'box', onClick: () => receiveSheet(ctx, {}) }),
-        ui.button('Reorder low', { icon: 'receipt', onClick: () => draftRestock() }),
-        ui.button('Print labels', { icon: 'qr', onClick: () => { labelsView = 'items'; draw(); } }),
-        ui.button('Record move', { variant: 'primary', icon: 'truck', onClick: () => recordMove() }));
       const locs = store.list('locations').sort((a, b) => a.name.localeCompare(b.name));
       const items = store.list('items');
       const low = items.filter(isLow);
-      const tableHost = h('div');
-      const drawTable = () => {
-        const n = q.trim().toLowerCase();
-        const rows = items.filter((i) => (!lowOnly || isLow(i)) && (!n || [i.name, i.sku, i.category].some((s) => (s || '').toLowerCase().includes(n))))
-          .sort((a, b) => a.name.localeCompare(b.name));
-        ui.clear(tableHost);
-        tableHost.append(ui.table({
-          columns: [
-            { key: 'name', label: 'Item', render: (i) => h('div', null, h('div', null, i.name), h('div', { class: 'muted mono inv-sku' }, i.sku || '')), sort: (i) => i.name },
-            ...locs.map((l) => ({ key: 'loc-' + l.id, label: l.name, align: 'right', render: (i) => ui.fmtNum(i.stock?.[l.id] || 0), sort: (i) => i.stock?.[l.id] || 0 })),
-            { key: 'total', label: 'Total', align: 'right', render: (i) => h('strong', null, ui.fmtNum(itemTotal(i))), sort: itemTotal },
-            { key: 'reorder', label: 'Reorder at', align: 'right', render: (i) => (i.reorderPoint ? ui.fmtNum(i.reorderPoint) : '—'), sort: (i) => i.reorderPoint || 0 },
-            { key: 'state', label: '', render: (i) => (isLow(i) ? ui.badge('low stock', 'danger') : ''), sort: (i) => (isLow(i) ? 0 : 1) },
-          ],
-          rows,
-          onRowClick: (i) => recordMove({ itemId: i.id }),
-          empty: ui.empty({ icon: 'box', title: lowOnly ? 'Nothing is low' : 'No items', text: lowOnly ? 'Every item is at or above its reorder point.' : 'Add items in the price book first.' }),
-        }));
-      };
-      h(body, null,
-        h('div', { class: 'grid money-stats' },
-          ui.stat({ label: 'Items stocked', value: ui.fmtNum(items.filter((i) => itemTotal(i) > 0).length) }),
-          ui.stat({ label: 'Low stock', value: ui.fmtNum(low.length), tone: low.length ? 'danger' : 'success', hint: low.length ? 'below reorder point' : 'all good' }),
-          ui.stat({ label: 'Stock value (cost)', value: ui.fmtMoney(items.reduce((s, i) => s + itemTotal(i) * (i.costCents || 0), 0), { whole: true }) })),
-        h('div', { class: 'row' },
-          ui.searchBox('Search stock', (v) => { q = v; drawTable(); }, q),
-          h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: lowOnly, onChange: (e) => { lowOnly = e.target.checked; drawTable(); } }), h('span', null, 'Low stock only'))),
-        tableHost);
-      drawTable();
+      const value = items.reduce((s, i) => s + itemTotal(i) * (i.costCents || 0), 0);
+      const stocked = items.filter((i) => itemTotal(i) > 0).length;
+      body.append(ui.statusCard(low.length
+        ? { tone: 'warning', icon: 'alert', eyebrow: 'Low stock', title: `${low.length} item${low.length === 1 ? ' is' : 's are'} below the reorder point`,
+          meta: `${ui.fmtNum(stocked)} items stocked · ${ui.fmtMoney(value, { whole: true })} at cost`,
+          action: ui.button('Reorder low stock', { variant: 'primary', icon: 'receipt', onClick: () => draftRestock() }), dataset: { invLow: String(low.length) } }
+        : { tone: 'success', icon: 'check', eyebrow: 'Stock', title: 'Everything is at or above its reorder point',
+          meta: `${ui.fmtNum(stocked)} items stocked · ${ui.fmtMoney(value, { whole: true })} at cost`, dataset: { invLow: '0' } }));
+      body.append(ui.segmented([{ id: 'all', label: 'All items', count: items.length }, { id: 'low', label: 'Low stock', count: low.length }], lowOnly ? 'low' : 'all',
+        (id) => { lowOnly = id === 'low'; drawBody(); }, { label: 'Which items', className: 'inv-seg' }));
+      const loc = locFilter ? store.get('locations', locFilter) : null;
+      if (loc) {
+        body.append(h('div', { class: 'focus-note', role: 'status' }, ui.icon('map-pin', 16), h('span', { class: 'grow' }, 'Showing ', h('strong', null, loc.name)),
+          h('button', { type: 'button', class: 'btn sm ghost focus-note-all', onClick: () => { locFilter = ''; history.replaceState(null, '', '#/inventory/stock'); drawBody(); } }, 'Show all')));
+      }
+      const n = needle();
+      const rows = items.filter((i) => (!lowOnly || isLow(i)) && (!loc || Number(i.stock?.[loc.id]) || 0) && (!n || [i.name, i.sku, i.category, i.barcode].some((s) => (s || '').toLowerCase().includes(n))))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      if (!rows.length) {
+        body.append(ui.empty({ icon: 'box', compact: true, title: n ? 'No items match' : lowOnly ? 'Nothing is low' : loc ? `Nothing in ${loc.name}` : 'No items',
+          text: n ? 'Try a name or a SKU.' : lowOnly ? 'Every item is at or above its reorder point.' : 'Add items in the price book first.' }));
+      } else {
+        body.append(ui.listGroup({ header: `${rows.length} item${rows.length === 1 ? '' : 's'}`, footer: 'Tap an item to record a move: restock a van, receive, or use it on a job.', className: 'inv-stock' }, rows.map((i) => {
+          const where = locs.map((l) => ({ l, n: Number(i.stock?.[l.id]) || 0 })).filter((x) => x.n);
+          return ui.listRow({
+            icon: 'box', tone: isLow(i) ? 'red' : 'teal',
+            title: i.name,
+            subtitle: [i.sku, where.length ? where.map((x) => `${x.l.name} ${ui.fmtNum(x.n)}`).join(' · ') : 'None on hand', i.reorderPoint ? `reorder at ${ui.fmtNum(i.reorderPoint)}` : null].filter(Boolean).join(' · '),
+            value: loc ? `${ui.fmtNum(i.stock?.[loc.id] || 0)} ${i.unit || ''}`.trim() : `${ui.fmtNum(itemTotal(i))} ${i.unit || ''}`.trim(),
+            badge: isLow(i) ? ui.badge('Low', 'danger') : null,
+            onClick: () => recordMove({ itemId: i.id }), dataset: { item: i.id },
+          });
+        })));
+      }
+      body.append(tools(
+        ui.listRow({ icon: 'truck', tone: 'blue', title: 'Receive a delivery', subtitle: 'What arrived against a purchase order', onClick: () => receiveSheet(ctx, { locationId: loc?.id || null }) }),
+        ui.listRow({ icon: 'receipt', tone: 'green', title: 'Reorder low stock', subtitle: 'Draft purchase orders by preferred supplier', onClick: () => draftRestock() }),
+        ui.listRow({ icon: 'qr', tone: 'gray', title: 'Print labels', href: labelsHref('items') })));
+      bar({ label: 'Record move', icon: 'truck', onClick: () => recordMove() }, { label: '', icon: 'qr', title: 'Scan item or bin', onClick: () => scanToFind() });
     }
 
     function recordMove(pre = {}) {
@@ -221,7 +239,7 @@ export default {
         fields: [
           { label: 'Type', name: 'type', type: 'select', value: pre.type || 'transfer', options: MOVE_TYPES, span: true },
           { label: 'Item', name: 'itemId', type: 'select', rank: 'materials.items', value: pre.itemId || '', options: ui.recordOptions(items, (i) => `${i.name}${i.sku ? ` (${i.sku})` : ''}`, '— pick an item —'), required: true, span: true },
-          { label: 'From location', name: 'fromLocationId', type: 'select', value: locs.find((l) => l.kind === 'shop')?.id || '', options: locOpts },
+          { label: 'From location', name: 'fromLocationId', type: 'select', value: locFilter || locs.find((l) => l.kind === 'shop')?.id || '', options: locOpts },
           { label: 'To location', name: 'toLocationId', type: 'select', value: locs.find((l) => l.kind === 'van')?.id || '', options: locOpts },
           { label: 'Quantity', name: 'qty', type: 'number', step: 'any', min: '0', value: 1, required: true },
           { label: 'Date', name: 'date', type: 'date', value: ui.today(), required: true },
@@ -258,116 +276,165 @@ export default {
     }
 
     // ----- moves -----
+    const locName = (id) => (id ? store.get('locations', id)?.name || '?' : null);
+    const useBadge = (m) => (m.use === 'own-use' ? ui.badge(`Own use${m.ownUseReason ? `: ${OWN_USE_REASON_LABEL[m.ownUseReason] || m.ownUseReason}` : ''}`, 'warning')
+      : m.use === 'adjust' ? ui.badge('Count', 'neutral') : m.use === 'receive' ? ui.badge('Received', 'info') : m.reversesId ? ui.badge('Reversal', 'neutral') : null);
+    /** A move in a closed period changes by an opposite move dated today (2.6); any other can be undone. */
+    const moveFix = (m) => {
+      if (!isLocked(locks(), 'stockMoves', m, { zone: zone() })) return { kind: 'undo', label: 'Undo move' };
+      if (store.list('stockMoves', (x) => x.reversesId === m.id).length) return { kind: 'reversed', label: 'Reversed' };
+      return { kind: 'reverse', label: REVERSAL_ACTION.stockMoves };
+    };
+    const fixMove = async (m) => {
+      const fix = moveFix(m);
+      if (fix.kind === 'reverse') {
+        if (!(await ui.confirmDialog('Record the opposite move dated today? The original stays in its closed month.', { okLabel: REVERSAL_ACTION.stockMoves, danger: false }))) return false;
+        reverseLockedMove(store, m, ui.today());
+        ui.toast('Reversed today', 'success');
+        return true;
+      }
+      if (fix.kind !== 'undo') return false;
+      if (!(await ui.confirmDialog('Undo this move? Stock goes back to where it was.', { okLabel: 'Undo move' }))) return false;
+      const reopened = undoMove(store, m);
+      ui.toast(reopened ? 'Move undone. The material request is open again.' : 'Move undone');
+      return true;
+    };
+    const moveSheet = (m) => {
+      const it = store.get('items', m.itemId);
+      const job = m.jobId ? store.get('jobs', m.jobId) : null;
+      const fix = moveFix(m);
+      const s = ui.openSheet({
+        title: it?.name || '(deleted item)', subtitle: `${moveLabel(m, locName)} · ${ui.fmtDate(m.date)}`,
+        body: h('div', { class: 'stack' },
+          ui.listGroup({},
+            ui.listRow({ icon: 'truck', tone: 'blue', title: 'Move', value: moveLabel(m, locName) }),
+            ui.listRow({ icon: 'box', tone: 'teal', title: 'Quantity', value: `${ui.fmtNum(m.qty, Number.isInteger(m.qty) ? 0 : 2)} ${it?.unit || ''}`.trim() }),
+            ui.listRow({ icon: 'calendar', tone: 'red', title: 'Date', value: ui.fmtDate(m.date) }),
+            job ? ui.listRow({ icon: 'briefcase', tone: 'orange', title: [job.number, job.title].filter(Boolean).join(' · '), href: '#/jobs/' + job.id }) : null,
+            useBadge(m) ? ui.listRow({ icon: 'receipt', tone: 'gray', title: 'Use', badge: useBadge(m) }) : null,
+            m.note ? ui.listRow({ icon: 'pen', tone: 'gray', title: m.note, subtitle: 'Note', multiline: true }) : null),
+          fix.kind === 'reversed' ? h('p', { class: 'ios-group-footer' }, 'In a closed period and already reversed.')
+            : ui.listGroup({ className: 'inv-danger', footer: fix.kind === 'reverse' ? 'This move is in a closed period: it changes by an opposite move dated today.' : 'Stock goes back to where it was.' },
+              ui.listRow({ title: fix.label, danger: fix.kind === 'undo', onClick: async () => { if (await fixMove(m)) s.close(); } }))),
+      });
+    };
     function drawMoves() {
-      actions.append(ui.button('Record move', { variant: 'primary', icon: 'truck', onClick: () => recordMove() }));
-      const moves = store.list('stockMoves').sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-      const locName = (id) => (id ? store.get('locations', id)?.name || '?' : null);
-      body.append(ui.table({
-        columns: [
-          { key: 'date', label: 'Date', render: (m) => ui.fmtDate(m.date), sort: (m) => m.date || '' },
-          { key: 'item', label: 'Item', render: (m) => store.get('items', m.itemId)?.name || '(deleted item)' },
-          { key: 'route', label: 'Move', render: (m) => moveLabel(m, locName) },
-          { key: 'qty', label: 'Qty', align: 'right', render: (m) => ui.fmtNum(m.qty, Number.isInteger(m.qty) ? 0 : 2), sort: (m) => m.qty },
-          { key: 'job', label: 'Job', render: (m) => (m.jobId ? h('a', { href: '#/jobs/' + m.jobId, onClick: (e) => e.stopPropagation() }, store.get('jobs', m.jobId)?.number || 'job') : '—') },
-          { key: 'use', label: 'Use', render: (m) => (m.use === 'own-use' ? ui.badge(`own use${m.ownUseReason ? `: ${OWN_USE_REASON_LABEL[m.ownUseReason] || m.ownUseReason}` : ''}`, 'warning')
-            : m.use === 'adjust' ? ui.badge('count', 'neutral') : m.use === 'receive' ? ui.badge('received', 'info') : m.reversesId ? ui.badge('reversal', 'neutral') : '') },
-          { key: 'note', label: 'Note', render: (m) => m.note || '' },
-          { key: 'x', label: '', render: (m) => (isLocked(locks(), 'stockMoves', m, { zone: zone() })
-            // A move in a closed period changes by an opposite move dated today (2.6).
-            ? (store.list('stockMoves', (x) => x.reversesId === m.id).length ? h('span', { class: 'muted' }, 'reversed') : ui.button(REVERSAL_ACTION.stockMoves, { size: 'sm', variant: 'ghost', icon: 'lock', title: 'In a closed period', onClick: async (e) => {
-              e.stopPropagation();
-              if (!(await ui.confirmDialog('Record the opposite move dated today? The original stays in its closed month.', { okLabel: REVERSAL_ACTION.stockMoves, danger: false }))) return;
-              reverseLockedMove(store, m, ui.today());
-              ui.toast('Reversed today', 'success');
-            } }))
-            : ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Undo move', onClick: async (e) => {
-              e.stopPropagation();
-              if (!(await ui.confirmDialog('Undo this move? Stock goes back to where it was.', { okLabel: 'Undo move' }))) return;
-              const reopened = undoMove(store, m);
-              ui.toast(reopened ? 'Move undone. The material request is open again.' : 'Move undone');
-            } })) },
-        ],
-        rows: moves,
-        empty: ui.empty({ icon: 'truck', title: 'No stock moves yet', text: 'Record restocking vans, receiving orders and material used on jobs.',
-          action: ui.button('Record move', { variant: 'primary', icon: 'plus', onClick: () => recordMove() }) }),
-      }));
+      const n = needle();
+      const all = store.list('stockMoves');
+      const moves = all.filter((m) => !n || [store.get('items', m.itemId)?.name, m.note, m.jobId ? store.get('jobs', m.jobId)?.number : ''].join(' ').toLowerCase().includes(n))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+      if (!moves.length) {
+        body.append(ui.empty({ icon: 'truck', title: all.length ? 'No moves match' : 'No stock moves yet', text: all.length ? 'Try an item, a job number or a note.' : 'Record restocking vans, receiving orders and material used on jobs.',
+          action: all.length ? null : ui.button('Record move', { variant: 'primary', icon: 'plus', onClick: () => recordMove() }) }));
+      } else {
+        const byDay = new Map();
+        for (const m of moves.slice(0, 300)) { const k = m.date || ''; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(m); }
+        for (const [day, list] of byDay) {
+          body.append(ui.listGroup({ header: day ? ui.fmtDate(day) : 'No date', className: 'inv-moves' }, list.map((m) => {
+            const it = store.get('items', m.itemId);
+            const fix = moveFix(m);
+            const qtyN = Number(m.qty) || 0;
+            return ui.listRow({
+              icon: m.toLocationId && !m.fromLocationId ? 'download' : m.fromLocationId && !m.toLocationId ? 'briefcase' : 'truck',
+              tone: m.toLocationId && !m.fromLocationId ? 'green' : m.fromLocationId && !m.toLocationId ? 'orange' : 'blue',
+              title: it?.name || '(deleted item)',
+              subtitle: [moveLabel(m, locName), m.jobId ? store.get('jobs', m.jobId)?.number || 'job' : null, m.note].filter(Boolean).join(' · '),
+              value: `${ui.fmtNum(qtyN, Number.isInteger(qtyN) ? 0 : 2)} ${it?.unit || ''}`.trim(),
+              badge: useBadge(m) || (fix.kind !== 'undo' ? h('span', { class: 'inv-lock', title: 'In a closed period' }, ui.icon('lock', 14)) : null),
+              onClick: () => moveSheet(m), dataset: { move: m.id },
+              swipe: fix.kind === 'reversed' ? [] : [{ label: fix.kind === 'undo' ? 'Undo' : 'Reverse', icon: fix.kind === 'undo' ? 'undo' : 'lock', tone: fix.kind === 'undo' ? 'danger' : 'neutral', onClick: () => fixMove(m) }],
+            });
+          })));
+        }
+        if (moves.length > 300) body.append(h('p', { class: 'ios-group-footer' }, `Showing the latest 300 of ${moves.length}. Search to find older moves.`));
+      }
+      bar({ label: 'Record move', icon: 'truck', onClick: () => recordMove() });
     }
 
     // ----- count sheets (8.4) -----
     function drawCounts() {
       const locs = store.list('locations').sort((a, b) => a.name.localeCompare(b.name));
-      actions.append(ui.button('New count', { variant: 'primary', icon: 'plus', onClick: () => newCount(ctx, locs) }));
       const counts = store.list('stockCounts').sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-      body.append(
-        h('p', { class: 'muted' }, 'Count a location on a phone (it works offline), then post it: one adjustment per difference, against what was there when it was counted. Adjustments are never own use.'),
-        ui.table({
-          columns: [
-            { key: 'date', label: 'Date', render: (c) => ui.fmtDate(c.date), sort: (c) => c.date || '' },
-            { key: 'loc', label: 'Location', render: (c) => store.get('locations', c.locationId)?.name || '—' },
-            { key: 'progress', label: 'Counted', render: (c) => { const p = countProgress(c); return `${p.counted} of ${p.lines}${p.differ ? ` · ${p.differ} differ` : ''}`; } },
-            { key: 'status', label: 'Status', render: (c) => ui.badge(COUNT_STATUS_LABEL[c.status] || c.status, c.status === 'posted' ? 'success' : c.status === 'counted' ? 'info' : 'neutral') },
-          ],
-          rows: counts,
-          onRowClick: (c) => openCount(ctx, c.id),
-          empty: ui.empty({ icon: 'list', title: 'No counts yet', text: 'Start one for the shop or a van.', action: ui.button('New count', { variant: 'primary', icon: 'plus', onClick: () => newCount(ctx, locs) }) }),
-        }));
+      if (!counts.length) {
+        body.append(ui.empty({ icon: 'list', title: 'No counts yet', text: 'Count the shop or a van on a phone (it works offline), then post it to adjust stock.', action: ui.button('New count', { variant: 'primary', icon: 'plus', onClick: () => newCount(ctx, locs) }) }));
+      } else {
+        body.append(ui.listGroup({ header: 'Counts', className: 'inv-counts',
+          footer: 'Count a location on a phone (it works offline), then post it: one adjustment per difference, against what was there when it was counted. Adjustments are never own use.' },
+        counts.map((c) => {
+          const p = countProgress(c);
+          return ui.listRow({
+            icon: 'list', tone: c.status === 'posted' ? 'green' : c.status === 'counted' ? 'blue' : 'gray',
+            title: store.get('locations', c.locationId)?.name || '—',
+            subtitle: `${ui.fmtDate(c.date)} · ${p.counted} of ${p.lines} counted${p.differ ? ` · ${p.differ} differ` : ''}`,
+            badge: ui.badge(COUNT_STATUS_LABEL[c.status] || c.status, c.status === 'posted' ? 'success' : c.status === 'counted' ? 'info' : 'neutral'),
+            onClick: () => openCount(ctx, c.id), dataset: { count: c.id },
+          });
+        })));
+      }
+      bar({ label: 'New count', icon: 'plus', onClick: () => newCount(ctx, locs) });
     }
 
     // ----- valuation as of a day (8.4) -----
     let valuationAsOf = ui.today();
     function drawValuation() {
-      const asOf = h('input', { type: 'date', name: 'asOf', value: valuationAsOf });
-      asOf.addEventListener('change', () => { valuationAsOf = asOf.value || ui.today(); draw(); });
+      const asOf = h('input', { type: 'date', name: 'asOf', class: 'inv-date', value: valuationAsOf, 'aria-label': 'As of' });
+      asOf.addEventListener('change', () => { valuationAsOf = asOf.value || ui.today(); drawBody(); });
       const v = valuationByLocation({ items: store.list('items'), stockMoves: store.list('stockMoves'), locations: store.list('locations'), asOf: valuationAsOf });
       const total = v.reduce((s, x) => s + x.valueCents, 0);
-      actions.append(ui.button('Export CSV', { icon: 'download', onClick: () => {
+      const exportValuation = () => {
         const esc = (x) => { const s = String(x ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
         const rows = [['Location', 'Item', 'Qty', 'Average cost', 'Value'].join(',')];
         for (const loc of v) for (const l of loc.lines) rows.push([loc.name, l.name, l.qty, ui.centsToInput(l.avgCents), ui.centsToInput(l.valueCents)].map(esc).join(','));
         rows.push(['Total', '', '', '', ui.centsToInput(total)].join(','));
         ui.download(`inventory-${valuationAsOf}.csv`, rows.join('\n'), 'text/csv');
         store.log('export', `Inventory valuation ${valuationAsOf}`, 'items');
-      } }));
+      };
       body.append(
-        h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', null, 'As of'), asOf), h('span', { class: 'grow' }), h('strong', null, `Total ${ui.fmtMoney(total, { whole: true })}`)),
-        h('p', { class: 'muted' }, 'The quantity at each location on that day (today\'s stock with later moves rolled back) at the moving average cost then. Items never received through a purchase order use their price-book cost.'),
-        v.length ? h('div', { class: 'stack' }, v.map((loc) => h('details', { class: 'card' },
-          h('summary', { class: 'row' }, h('strong', { class: 'grow' }, loc.name), h('span', { class: 'num' }, ui.fmtMoney(loc.valueCents))),
-          loc.lines.length ? ui.table({
-            columns: [
-              { key: 'name', label: 'Item' },
-              { key: 'qty', label: 'Qty', align: 'right', render: (l) => ui.fmtNum(l.qty, Number.isInteger(l.qty) ? 0 : 2) },
-              { key: 'avg', label: 'Average cost', align: 'right', render: (l) => ui.fmtMoney(l.avgCents) },
-              { key: 'val', label: 'Value', align: 'right', render: (l) => ui.fmtMoney(l.valueCents) },
-            ],
-            rows: loc.lines,
-          }) : h('p', { class: 'muted' }, 'Nothing here on that day.'))))
-          : ui.empty({ icon: 'map-pin', title: 'No locations', text: 'Add your shop and vans first.' }));
+        ui.statusCard({ tone: 'neutral', icon: 'dollar', eyebrow: 'Stock value', title: ui.fmtMoney(total, { whole: true }), meta: `At the moving average cost on ${ui.fmtDate(valuationAsOf)}`,
+          action: ui.button('Export CSV', { icon: 'download', onClick: exportValuation }) }),
+        ui.listGroup({ footer: 'The quantity at each location on that day (today’s stock with later moves rolled back) at the moving average cost then. Items never received through a purchase order use their price-book cost.' },
+          h('div', { class: 'ios-row-wrap', role: 'listitem' }, h('label', { class: 'ios-row inv-asof' },
+            h('span', { class: ['ios-tile', 'tone-red'], 'aria-hidden': 'true' }, ui.icon('calendar', 18)),
+            h('span', { class: 'ios-row-body' }, h('span', { class: 'ios-row-text' }, h('span', { class: 'ios-row-title' }, 'As of')), asOf)))));
+      if (!v.length) { body.append(ui.empty({ icon: 'map-pin', compact: true, title: 'No locations', text: 'Add your shop and vans first.' })); return; }
+      for (const loc of v) {
+        body.append(ui.listGroup({ header: loc.name, action: h('span', { class: 'inv-group-total num' }, ui.fmtMoney(loc.valueCents)), className: 'inv-valuation', footer: loc.lines.length ? null : 'Nothing here on that day.' },
+          loc.lines.map((l) => ui.listRow({ title: l.name, subtitle: `${ui.fmtNum(l.qty, Number.isInteger(l.qty) ? 0 : 2)} × ${ui.fmtMoney(l.avgCents)}`, value: ui.fmtMoney(l.valueCents) }))));
+      }
     }
 
     // ----- locations -----
     function drawLocations() {
-      actions.append(
-        ui.button('Print bin labels', { icon: 'qr', onClick: () => { labelsView = 'bins'; draw(); } }),
-        ui.button('New location', { variant: 'primary', icon: 'plus', onClick: () => editLocation() }));
       const locs = store.list('locations').sort((a, b) => a.name.localeCompare(b.name));
       const items = store.list('items');
-      body.append(locs.length ? h('div', { class: 'grid' }, locs.map((l) => {
-        const units = items.reduce((s, i) => s + (Number(i.stock?.[l.id]) || 0), 0);
-        const value = items.reduce((s, i) => s + (Number(i.stock?.[l.id]) || 0) * (i.costCents || 0), 0);
-        return h('div', { class: 'card click', tabindex: 0, onClick: () => editLocation(l), onKeydown: (e) => { if (e.key === 'Enter') editLocation(l); } },
-          h('div', { class: 'row' }, ui.icon(l.kind === 'van' ? 'truck' : l.kind === 'site' ? 'map-pin' : 'home', 20), h('h3', { style: { margin: 0 } }, l.name), h('span', { class: 'grow' }), ui.badge(l.kind)),
-          h('p', { class: 'muted', style: { margin: '8px 0 0' } }, `${ui.fmtNum(units)} units · ${ui.fmtMoney(value, { whole: true })} at cost`));
-      })) : ui.empty({ icon: 'map-pin', title: 'No locations', text: 'Add your shop, each van, and any site containers.', action: ui.button('New location', { variant: 'primary', icon: 'plus', onClick: () => editLocation() }) }));
+      if (!locs.length) {
+        body.append(ui.empty({ icon: 'map-pin', title: 'No locations', text: 'Add your shop, each van, and any site containers.', action: ui.button('New location', { variant: 'primary', icon: 'plus', onClick: () => editLocation() }) }));
+      } else {
+        body.append(ui.listGroup({ header: `${locs.length} location${locs.length === 1 ? '' : 's'}`, className: 'inv-locations' }, locs.map((l) => {
+          const units = items.reduce((s, i) => s + (Number(i.stock?.[l.id]) || 0), 0);
+          const value = items.reduce((s, i) => s + (Number(i.stock?.[l.id]) || 0) * (i.costCents || 0), 0);
+          return ui.listRow({
+            icon: l.kind === 'van' ? 'truck' : l.kind === 'site' ? 'map-pin' : 'home', tone: l.kind === 'van' ? 'blue' : l.kind === 'site' ? 'red' : 'gray',
+            title: l.name, subtitle: `${l.kind ? l.kind[0].toUpperCase() + l.kind.slice(1) : 'Location'} · ${ui.fmtNum(units)} units`,
+            value: ui.fmtMoney(value, { whole: true }),
+            onClick: () => editLocation(l), dataset: { location: l.id },
+            swipe: [{ label: 'Stock', icon: 'box', tone: 'info', onClick: () => { locFilter = l.id; tab = 'stock'; history.replaceState(null, '', '#/inventory/stock?loc=' + encodeURIComponent(l.id)); draw(); } }],
+          });
+        })));
+      }
+      body.append(tools(ui.listRow({ icon: 'qr', tone: 'gray', title: 'Print bin labels', subtitle: 'A QR sticker per shop, van and bin', href: labelsHref('bins') })));
+      bar({ label: 'New location', icon: 'plus', onClick: () => editLocation() });
     }
     function editLocation(l) {
       const isNew = !l;
       ui.formSheet({
         title: isNew ? 'New location' : l.name,
+        submitLabel: isNew ? 'Add location' : 'Save',
         fields: [
           { label: 'Name', name: 'name', value: l?.name || '', required: true },
           { label: 'Kind', name: 'kind', type: 'select', value: l?.kind || 'van', options: ['shop', 'van', 'site'] },
         ],
+        extra: isNew ? null : h('a', { class: 'btn sm ghost', href: '#/inventory/stock?loc=' + encodeURIComponent(l.id) }, ui.icon('box', 16), h('span', null, `What is in ${l.name}`)),
         danger: isNew ? null : { label: 'Delete location', onClick: () => deleteLocation(l) },
         onSubmit: (v) => { if (isNew) store.add('locations', v); else store.update('locations', l.id, v); ui.toast('Location saved', 'success'); },
       });
@@ -397,8 +464,8 @@ export default {
       const made = [];
       for (const g of groups) made.push(store.add('purchaseOrders', { ...newPurchaseOrder({ number: takePoNumber(store), vendorId: g.vendorId, today: ui.today() }), status: 'draft', lines: g.lines }));
       store.log('create', `Drafted ${made.length} restock PO(s) for ${suggestions.length} low item(s)`, 'purchaseOrders');
-      ui.toast(`Drafted ${made.length} PO${made.length === 1 ? '' : 's'} — review in Purchasing`, 'success', 3500);
-      ctx.nav('#/purchasing');
+      ui.toast(`Drafted ${made.length} PO${made.length === 1 ? '' : 's'}: review them in Purchasing`, 'success', 3500);
+      ctx.nav('#/purchasing/orders');
     }
 
     // ----- scan a sticker / barcode to jump to an item or bin -----
@@ -409,67 +476,15 @@ export default {
         onCode: (code) => {
           const hit = resolveScan(code, store.list('items'), { locations: store.list('locations') });
           if (!hit) { ui.toast('No item or bin matches that code', 'error', 2500); return; }
-          if (hit.kind === 'location') { ui.toast(`Bin: ${hit.location.name}`, 'info', 2200); return; }
+          if (hit.kind === 'location') { ui.toast(`Bin: ${hit.location.name}`, 'info', 2200); locFilter = hit.location.id; tab = 'stock'; draw(); return; }
           recordMove({ itemId: hit.id });
         },
       });
     }
 
-    // ----- printable QR stickers for bins (locations) and items -----
-    function ensureLabelStyles() {
-      if (typeof document === 'undefined' || document.querySelector('link[href$="css/inventory-labels.css"]')) return;
-      const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'css/inventory-labels.css'; document.head.append(link);
-    }
-    function invUrl(hashPath) {
-      let base = BRAND.appOrigin || '';
-      if (!base && typeof location !== 'undefined' && location.origin && location.origin !== 'null') base = location.origin;
-      return `${String(base || '').replace(/\/+$/, '')}/${String(hashPath).replace(/^\/+/, '')}`;
-    }
-    function drawLabels(kind) {
-      ensureLabelStyles();
-      let itemFilter = 'stocked'; // all | stocked | low
-      const labelCard = (payload, name, sub) => h('div', { class: 'inv-label' },
-        qrSvgNode(payload, { label: name }),
-        h('div', { class: 'inv-label-txt' }, h('div', { class: 'inv-label-name' }, name), sub ? h('div', { class: 'inv-label-sub' }, sub) : null));
-      const grid = h('div', { class: 'inv-labels' });
-      const drawGrid = () => {
-        ui.clear(grid);
-        if (kind === 'bins') {
-          const locs = store.list('locations').sort((a, b) => a.name.localeCompare(b.name));
-          if (!locs.length) { grid.append(ui.empty({ icon: 'map-pin', title: 'No locations', text: 'Add a shop, van or bin first.' })); return; }
-          grid.append(...locs.map((l) => labelCard(invUrl('#/inventory/stock?loc=' + encodeURIComponent(l.id)), l.name, (l.kind || 'location'))));
-        } else {
-          let items = store.list('items');
-          if (itemFilter === 'stocked') items = items.filter((i) => itemTotal(i) > 0);
-          else if (itemFilter === 'low') items = items.filter(isLow);
-          items = items.sort((a, b) => a.name.localeCompare(b.name));
-          if (!items.length) { grid.append(ui.empty({ icon: 'box', title: 'No items', text: 'Nothing matches this filter.' })); return; }
-          grid.append(...items.map((i) => labelCard(invUrl('#/inventory/book?q=' + encodeURIComponent(i.barcode || i.sku || i.name)), i.name, i.barcode || i.sku || '')));
-        }
-      };
-      const filterSel = () => {
-        const sel = h('select', { class: 'input', 'aria-label': 'Which items' },
-          h('option', { value: 'stocked', selected: true }, 'In stock'),
-          h('option', { value: 'low' }, 'Low stock'),
-          h('option', { value: 'all' }, 'All items'));
-        sel.addEventListener('change', (e) => { itemFilter = e.target.value; drawGrid(); });
-        return sel;
-      };
-      body.append(
-        h('div', { class: 'row wt-toolbar no-print' },
-          ui.button('', { variant: 'ghost', icon: 'chevron-left', title: 'Back', onClick: () => { labelsView = null; draw(); } }),
-          h('strong', null, kind === 'bins' ? 'Bin labels' : 'Item labels'),
-          h('span', { class: 'grow' }),
-          kind === 'items' ? filterSel() : null,
-          ui.button('Print', { variant: 'primary', icon: 'printer', onClick: () => window.print() })),
-        h('p', { class: 'hint no-print' }, 'Each sticker’s QR opens that item or bin in Fishtape when scanned. Stick them on bins, shelves and reels.'),
-        grid);
-      drawGrid();
-    }
-
-    root.append(ui.page(stockOn(store)
-      ? { title: 'Inventory', subtitle: 'Price book, stock in the shop and vans, and what moved where', actions: [actions] }
-      : { title: 'Price book', subtitle: 'Your items with cost and sell prices', actions: [actions] }, tabHost, h('div', { style: { height: '16px' } }), body));
+    root.append(ui.page(withStock
+      ? { title: 'Inventory', subtitle: 'Price book, stock in the shop and vans, and what moved where', className: 'inv-page', search }
+      : { title: 'Price book', subtitle: 'Your items with cost and sell prices', className: 'inv-page', search }, tabHost, body, barHost));
     draw();
     if (tab === 'counts' && ctx.params[1]) openCount(ctx, ctx.params[1]);
     // Redraw on data changes, but not under an open sheet (it would steal the form);
@@ -478,13 +493,62 @@ export default {
     const overlay = () => document.querySelector('.sheet, .dialog');
     const unsub = store.on('*', (e) => {
       if (!['items', 'locations', 'stockMoves', 'stockCounts', 'settings'].includes(e.coll)) return;
-      if (overlay()) dirty = true; else draw();
+      if (overlay()) dirty = true; else drawBody();
     });
-    const obs = new MutationObserver(() => { if (dirty && !overlay()) { dirty = false; draw(); } });
+    const obs = new MutationObserver(() => { if (dirty && !overlay()) { dirty = false; drawBody(); } });
     obs.observe(document.body, { childList: true });
     return () => { unsub(); obs.disconnect(); };
   },
 };
+
+// ----- printable QR stickers for bins (locations) and items: #/inventory/labels?kind=items|bins -----
+function ensureLabelStyles() {
+  if (typeof document === 'undefined' || document.querySelector('link[href$="css/inventory-labels.css"]')) return;
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'css/inventory-labels.css'; document.head.append(link);
+}
+function invUrl(hashPath) {
+  let base = BRAND.appOrigin || '';
+  if (!base && typeof location !== 'undefined' && location.origin && location.origin !== 'null') base = location.origin;
+  return `${String(base || '').replace(/\/+$/, '')}/${String(hashPath).replace(/^\/+/, '')}`;
+}
+function labelsPage(root, ctx, kind) {
+  const { store, ui } = ctx;
+  const { h } = ui;
+  ensureLabelStyles();
+  let itemFilter = 'stocked'; // all | stocked | low
+  const labelCard = (payload, name, sub) => h('div', { class: 'inv-label' },
+    qrSvgNode(payload, { label: name }),
+    h('div', { class: 'inv-label-txt' }, h('div', { class: 'inv-label-name' }, name), sub ? h('div', { class: 'inv-label-sub' }, sub) : null));
+  const grid = h('div', { class: 'inv-labels' });
+  const countLine = h('p', { class: 'ios-group-footer no-print inv-label-count' });
+  const drawGrid = () => {
+    ui.clear(grid);
+    if (kind === 'bins') {
+      const locs = store.list('locations').sort((a, b) => a.name.localeCompare(b.name));
+      countLine.textContent = `${locs.length} sticker${locs.length === 1 ? '' : 's'}`;
+      if (!locs.length) { grid.append(ui.empty({ icon: 'map-pin', title: 'No locations', text: 'Add a shop, van or bin first.' })); return; }
+      grid.append(...locs.map((l) => labelCard(invUrl('#/inventory/stock?loc=' + encodeURIComponent(l.id)), l.name, (l.kind || 'location'))));
+    } else {
+      let items = store.list('items');
+      if (itemFilter === 'stocked') items = items.filter((i) => itemTotal(i) > 0);
+      else if (itemFilter === 'low') items = items.filter(isLow);
+      items = items.sort((a, b) => a.name.localeCompare(b.name));
+      countLine.textContent = `${items.length} sticker${items.length === 1 ? '' : 's'}`;
+      if (!items.length) { grid.append(ui.empty({ icon: 'box', title: 'No items', text: 'Nothing matches this filter.' })); return; }
+      grid.append(...items.map((i) => labelCard(invUrl('#/inventory/book?q=' + encodeURIComponent(i.barcode || i.sku || i.name)), i.name, i.barcode || i.sku || '')));
+    }
+  };
+  const seg = kind === 'items' && stockOn(store)
+    ? ui.segmented([{ id: 'stocked', label: 'In stock' }, { id: 'low', label: 'Low stock' }, { id: 'all', label: 'All items' }], itemFilter,
+      (id) => { itemFilter = id; drawGrid(); }, { label: 'Which items', className: 'inv-seg no-print' })
+    : null;
+  if (!seg) itemFilter = 'all';
+  root.append(ui.page({
+    title: kind === 'bins' ? 'Bin labels' : 'Item labels', subtitle: 'Each sticker’s QR opens it in Fishtape. Stick them on bins, shelves and reels.',
+    back: { href: kind === 'bins' ? '#/inventory/locations' : '#/inventory/book', label: stockOn(store) ? 'Inventory' : 'Price book' }, className: 'inv-labels-page',
+  }, seg, countLine, grid, ui.actionBar({ label: 'Print', icon: 'printer', onClick: () => window.print() })));
+  drawGrid();
+}
 
 function margin(i) {
   if (!i.priceCents) return null;

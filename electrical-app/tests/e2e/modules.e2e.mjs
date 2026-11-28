@@ -467,7 +467,8 @@ try {
     if (bell.length !== 1 || !/3 material requests for 1 job \(1 urgent\)/.test(bell[0])) throw new Error(`bell: ${J(bell)}`);
     await synced(own);
     await own.goto('/#/materials');
-    await own.click('To order 3', 'main');
+    await own.evaluate('document.querySelector("main .mr-seg .segment[data-id=sent]").click(); true');
+    await own.waitFor('document.querySelector("main .mr-seg .segment[data-id=sent]")?.textContent === "To order3"', 'To order 3');
     await own.waitFor('document.querySelectorAll("main .mr-job .mr-row").length === 3', 'the list on the office page');
     const page = await own.evaluate('document.querySelector("main .mr-job").innerText');
     if (!/E2E service call/.test(page) || !/You have 30 in Van 2/.test(page)) throw new Error(page);
