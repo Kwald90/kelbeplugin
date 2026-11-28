@@ -380,11 +380,11 @@ export default {
       else body.append(list(ctx, leads, today, stages, { searching: Boolean(term), showClosed, onToggleClosed: () => { showClosed = !showClosed; draw(); } }));
     };
     const seg = ui.segmented([{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'funnel', label: 'Funnel' }], view,
-      (v) => { view = v; root.querySelector('.crm-leads-page')?.classList.toggle('is-board', v === 'board'); draw(); }, { label: 'Leads view', className: 'crm-seg' });
+      (v) => { view = v; root.querySelector('.crm-leads-page')?.classList.toggle('is-reading', v !== 'board'); draw(); }, { label: 'Leads view', className: 'crm-seg' });
     root.append(ui.page({
       title: 'Leads',
       subtitle: 'Every enquiry from first call to won job',
-      className: ['crm-page', 'crm-leads-page', view === 'board' ? 'is-board' : null].filter(Boolean).join(' '),
+      className: ['crm-page', 'crm-leads-page', view === 'board' ? null : 'is-reading'].filter(Boolean).join(' '),
       trailing: [ui.navButton({ text: 'Sequences', label: 'Follow-up sequences', href: '#/sequences' })],
       search: ui.searchField({ placeholder: 'Leads, contacts, sources', label: 'Search leads', onInput: (v) => { q = v; draw(); } }),
     }, statusEl, seg, body, ui.actionBar({ label: 'Add lead', icon: 'plus', onClick: add })));
