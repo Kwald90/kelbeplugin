@@ -301,9 +301,11 @@ try {
     if (visible) throw new Error('TG client visible in Alpha!');
     const alphaClients = await evaluate('kelbe.store.list("clients").map((c) => c.name)');
     const locked = await evaluate('[...document.querySelectorAll(".rail-btn.locked")].map((a) => a.dataset.mod)');
-    if (!locked.includes('drawings')) throw new Error('drawings not locked on Starter: ' + locked);
-    await evaluate('location.hash = "#/drawings"');
-    await waitFor('document.querySelector(".upgrade-card")?.innerText.includes("Plans & drawings is part of Pro")', 'upgrade card');
+    // Drawings joined the Starter plan (Live Wire) in the 2026-11-02 pricing; Schedule is still Pro-only.
+    if (!locked.includes('schedule')) throw new Error('schedule not locked on Starter: ' + locked);
+    if (locked.includes('drawings')) throw new Error('drawings is locked on Starter, but Starter includes it: ' + locked);
+    await evaluate('location.hash = "#/schedule"');
+    await waitFor('/is part of /.test(document.querySelector(".upgrade-card")?.innerText || "")', 'upgrade card');
     const link = await evaluate('document.querySelector(".upgrade-card a.btn")?.getAttribute("href")');
     const dbs = await evaluate(`indexedDB.databases().then((d) => d.map((x) => x.name).filter((n) => n.startsWith("fishtape:${tgOwner}:")))`);
     if (dbs.length !== 2) throw new Error('expected two company databases: ' + dbs);
