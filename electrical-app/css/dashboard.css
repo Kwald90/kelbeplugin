@@ -15,10 +15,8 @@
 .dash-quick .quick-actions { margin: 0; }
 @media (max-width: 600px) { .dash-quick .quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-/* avatars: people on a row */
+/* avatars on the activity rows */
 .dash-avatar { font-size: 11px; flex: none; }
-.dash-avatars { display: inline-flex; flex: none; }
-.dash-avatars .dash-avatar + .dash-avatar { margin-left: -8px; box-shadow: 0 0 0 2px var(--surface); }
 
 /* disclosure rows for supporting detail (same look as a job's "Billing, costs & contract") */
 .dash-details { margin: 0 0 var(--s4); border-radius: var(--r-group); background: var(--surface); }

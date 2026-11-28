@@ -141,9 +141,9 @@ export default {
         const j = jobById.get(jobId);
         const people = [...new Set(rows.map((r) => r.employeeId))].map((id) => empById.get(id));
         return ui.listRow({
-          leading: h('span', { class: 'dash-avatars', 'aria-hidden': 'true' }, people.slice(0, 3).map((e) => avatar(e))),
-          title: j ? `${j.number} · ${j.title}` : 'Job removed', subtitle: [people.map((e) => e?.name || 'Unassigned').join(', '), j?.address].filter(Boolean).join(' · '),
-          badge: j ? ui.statusBadge(j.status) : null, href: `#/jobs/${jobId}`,
+          icon: 'users', tone: 'purple', multiline: true,
+          title: j ? `${j.number} · ${j.title}` : 'Job removed', subtitle: [people.map((e) => e?.name || 'Unassigned').join(', '), j ? String(j.status || '').replace(/-/g, ' ') : null, j?.address].filter(Boolean).join(' · '),
+          href: `#/jobs/${jobId}`,
         });
       }), ui.listRow({ icon: 'calendar', tone: 'red', title: 'Open the schedule', href: '#/schedule' }));
 
