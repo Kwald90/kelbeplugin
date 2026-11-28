@@ -54,13 +54,19 @@ import materials from './materials.js';
 import purchasing from './purchasing.js';
 import quickbooks from './quickbooks.js';
 import books from './books.js';
+// Field tickets, job costing and month-end were built (with their module switches in lib/modules.js
+// and their plan tiers in plans.js) but never registered here, so #/tickets, #/reports and
+// #/monthend fell through to the dashboard.
+import tickets from './tickets.js';
+import reports from './reports.js';
+import monthend from './monthend.js';
 
 export const GROUPS = {
   home: 'Home', sales: 'Sales', work: 'Work', money: 'Money', people: 'People', field: 'Field', admin: 'Admin',
 };
 
 export const MODULES = [
-  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, estimates, assemblies, invoices, getpaid, purchasing, quickbooks, books, inventory, pricelists,
+  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, quickbooks, books, inventory, pricelists,
   employees, time, labour, sops, safety, compliance, security, calcs, bending, measure, panels, controlpanels, walkthroughs, testing, punchlist, dailylog, faverification, irinspection, rfis, submittals, drawingrevisions, procurement, settings, integrations, assistant, billing,
   importer, developer, onboarding, notifications, help,
 ];
