@@ -209,17 +209,24 @@ export function onboardingCard(ctx) {
   const journey = onboardingJourney(steps);
   const quote = quoteFor(ctx, facts);
   const nextHref = '#/onboarding' + (journey.next ? '?step=' + journey.next.id : '');
-  return h('section', { class: 'card ob-card', 'aria-label': 'Set-up checklist' },
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('h3', { style: { margin: 0 } }, journey.ready ? 'Your quote basics are set' : 'Start with the essentials'),
-        h('div', { class: 'muted' }, `${journey.verified} of ${journey.essential.length} essentials verified${journey.next ? ` - next: ${journey.next.title.toLowerCase()}` : ''}`)),
-      journey.ready && quote.href ? ui.button(quote.label, { variant: 'primary', icon: 'file-text', href: quote.href }) : ui.button('Continue', { variant: 'primary', icon: 'chevron-right', href: nextHref }),
+  const card = ui.statusCard({
+    tone: journey.ready ? 'success' : 'accent', icon: journey.ready ? 'check' : 'zap', eyebrow: 'Set up Fishtape', label: 'Set-up checklist',
+    title: journey.ready ? 'Your quote basics are set' : 'Start with the essentials',
+    meta: `${journey.verified} of ${journey.essential.length} essentials verified${journey.next ? ` - next: ${journey.next.title.toLowerCase()}` : ''}. ${checklistSummary(journey, steps.length)}.`,
+    children: progressBar(h, journey),
+    action: journey.ready && quote.href ? ui.button(quote.label, { variant: 'primary', icon: 'file-text', href: quote.href, size: 'lg' }) : ui.button('Continue', { variant: 'primary', icon: 'chevron-right', href: nextHref, size: 'lg' }),
+    secondary: h('span', { class: 'ob-card-more' },
       journey.ready ? ui.button('More setup', { variant: 'ghost', href: '#/onboarding' }) : null,
-      ui.button('', { variant: 'ghost', icon: 'x', title: 'Hide the checklist', onClick: () => dismiss(ctx) })),
-    h('p', { class: 'ob-caption muted' }, checklistSummary(journey, steps.length)),
-    h('div', { class: 'progress', role: 'progressbar', 'aria-label': 'Verified essentials', 'aria-valuemin': '0', 'aria-valuemax': String(journey.essential.length), 'aria-valuenow': String(journey.verified) },
-      h('i', { style: { width: `${journey.essential.length ? Math.round((journey.verified / journey.essential.length) * 100) : 0}%` } })));
+      ui.button('Hide', { variant: 'ghost', icon: 'eye-off', title: 'Hide the checklist', onClick: () => dismiss(ctx) })),
+  });
+  card.classList.add('ob-card');
+  return card;
+}
 
+function progressBar(h, journey) {
+  const pct = journey.essential.length ? Math.round((journey.verified / journey.essential.length) * 100) : 0;
+  return h('div', { class: 'progress ob-progress', role: 'progressbar', 'aria-label': 'Verified essentials', 'aria-valuemin': '0', 'aria-valuemax': String(journey.essential.length), 'aria-valuenow': String(journey.verified) },
+    h('i', { style: { width: `${pct}%` } }));
 }
 
 async function dismiss(ctx) {
@@ -229,20 +236,41 @@ async function dismiss(ctx) {
   ui.toast('Checklist hidden. Settings → Set-up checklist brings it back.');
 }
 
-// ---- inline forms per step ------------------------------------------------------------
+// ---- one screen per step ----------------------------------------------------------------
 
 function saveOb(store, patch) { store.saveSettings({ onboarding: { ...(store.settings().onboarding || {}), ...patch } }); }
 
-function stepBody(ctx, st, redraw) {
+/** How each step looks on its own screen: a short title and a tile, like a new iPhone's setup. */
+const STEP_LOOK = {
+  company: { short: 'Your company', icon: 'briefcase', tone: 'amber' },
+  province: { short: 'Where you work', icon: 'map-pin', tone: 'red' },
+  rates: { short: 'Your rates', icon: 'dollar', tone: 'green' },
+  logo: { short: 'Your logo', icon: 'image', tone: 'purple' },
+  pricebook: { short: 'Your price book', icon: 'box', tone: 'teal' },
+  crew: { short: 'Your crew', icon: 'users', tone: 'blue' },
+  connect: { short: 'Payments, email and texts', icon: 'link', tone: 'purple' },
+  job: { short: 'Your first job', icon: 'briefcase', tone: 'orange' },
+  plans: { short: 'A plan set', icon: 'layers', tone: 'orange' },
+  resisetup: { short: 'Residential service', icon: 'home', tone: 'green' },
+};
+
+/**
+ * What a step's screen holds: { body, primary } where primary is the action-bar button
+ * ({ label, icon, onClick } or { submit: fn } for a form, labelled Continue).
+ * `next()` moves on to the next step; `redraw()` draws this screen again.
+ */
+function stepContent(ctx, st, { next, redraw }) {
   const { store, ui, auth } = ctx;
   const { h } = ui;
   const s = store.settings();
   const co = s.company || {};
-  const form = (fields, onSave, label = 'Save') => {
+  const { formGroup, actionRow } = helpers(ui);
+  const form = (fields, onSave, header) => {
     const f = h('form', { onSubmit: (e) => { e.preventDefault(); go(); } }, ui.formGrid(fields), h('button', { type: 'submit', hidden: true }));
-    const go = () => { if (!f.reportValidity()) return; onSave(ui.readForm(f)); redraw(); };
-    return h('div', { class: 'stack' }, f, h('div', { class: 'row' }, ui.button(label, { variant: 'primary', size: 'sm', icon: 'check', onClick: go })));
+    const go = () => { if (!f.reportValidity()) return; onSave(ui.readForm(f)); next(); };
+    return { body: formGroup(header, f), primary: { label: 'Continue', icon: 'chevron-right', onClick: go } };
   };
+  const moveOn = { label: st.done ? 'Next' : 'Not now', icon: 'chevron-right', variant: 'secondary', onClick: () => next() };
   switch (st.id) {
     case 'company': return form([
       { label: 'Company name', name: 'name', value: co.name === DEFAULT_SETTINGS.company.name ? '' : co.name, required: true, span: true },
@@ -255,7 +283,7 @@ function stepBody(ctx, st, redraw) {
       if (v.gstHstNo && !isGstHstNumber(v.gstHstNo)) ui.toast('That GST/HST number does not look like 123456789 RT0001. Saved anyway.', 'info', 4000);
       store.saveSettings({ company: { ...store.settings().company, ...v } });
       ui.toast('Company details saved', 'success');
-    });
+    }, 'Shown on every estimate and invoice');
     case 'province': return form([
       { label: 'Province / territory', name: 'province', type: 'select', value: co.province || 'ON', options: PROVINCES.map((p) => ({ value: p.code, label: p.name })) },
       { label: 'Code book', name: 'codeBook', type: 'select', value: s.codeBook || 'CEC-2024', options: CODE_BOOKS.map((b) => ({ value: b.id, label: b.label })) },
@@ -263,8 +291,11 @@ function stepBody(ctx, st, redraw) {
       store.saveSettings({ company: { ...store.settings().company, province: v.province }, codeBook: v.codeBook });
       saveOb(store, { provinceAt: new Date().toISOString() });
       ui.toast('Saved. Check the sales tax set-up in Settings.', 'success', 3500);
-    }, 'Confirm');
-    case 'logo': return logoField({ ...ctx, ui: { ...ui, toast: (m, k, ms) => { ui.toast(m, k, ms); redraw(); } } });
+    }, 'Confirm where you work');
+    case 'logo': return {
+      body: formGroup('Printed on estimates and invoices', logoField({ ...ctx, ui: { ...ui, toast: (m, k, ms) => { ui.toast(m, k, ms); redraw(); } } })),
+      primary: moveOn,
+    };
     case 'rates': return form([
       { label: 'Labour rate (per hour)', name: 'labourRateCents', type: 'money', value: s.labourRateCents, required: true },
       { label: 'Material markup %', name: 'markupPct', type: 'number', step: '0.1', min: 0, value: s.markupPct },
@@ -272,60 +303,64 @@ function stepBody(ctx, st, redraw) {
       store.saveSettings({ labourRateCents: v.labourRateCents, markupPct: v.markupPct ?? 0 });
       saveOb(store, { ratesAt: new Date().toISOString() });
       ui.toast('Rates saved', 'success');
-    }, 'Confirm');
-    case 'pricebook': return h('div', { class: 'row' },
-      ui.button('Import a price list', { variant: 'primary', size: 'sm', icon: 'upload', href: '#/import?target=items' }),
-      ui.button('Add items by hand', { size: 'sm', icon: 'plus', href: '#/inventory' }));
-    case 'crew': return auth.synced
-      ? h('div', { class: 'row' },
-        ui.button('Invite someone', { variant: 'primary', size: 'sm', icon: 'plus', onClick: () => inviteSheet(ctx, redraw) }),
-        ui.button('Shared iPad and PINs', { size: 'sm', icon: 'key', href: '#/account' }),
-        ui.button('Import employees', { size: 'sm', icon: 'upload', href: '#/import?target=employees' }))
-      : h('div', { class: 'row' },
-        ui.button('Add employees', { variant: 'primary', size: 'sm', icon: 'plus', href: '#/employees' }),
-        ui.button('Import employees', { size: 'sm', icon: 'upload', href: '#/import?target=employees' }),
-        h('span', { class: 'muted' }, 'Sign in to your company to invite people.'));
-    case 'connect': return h('div', { class: 'row' }, ui.button('Open Integrations', { variant: 'primary', size: 'sm', icon: 'link', href: '#/integrations' }),
-      auth.synced ? null : h('span', { class: 'muted' }, 'Needs a signed-in company.'));
-    case 'job': return h('div', { class: 'row' }, ui.button('New job', { variant: 'primary', size: 'sm', icon: 'plus', href: '#/jobs?new=1' }), ui.button('Import jobs', { size: 'sm', icon: 'upload', href: '#/import?target=jobs' }));
-    case 'plans': return h('div', { class: 'row' }, ui.button('Open Drawings', { variant: 'primary', size: 'sm', icon: 'layers', href: '#/drawings' }),
-      h('span', { class: 'muted' }, 'Use Import PDF; a multi-page set becomes one sheet per page.'));
+    }, 'Review before your first quote');
+    case 'pricebook': return { primary: moveOn, body: ui.listGroup({ header: 'Bring it in' },
+      actionRow({ icon: 'upload', tone: 'teal', title: 'Import a price list', subtitle: 'QuickBooks, a supplier list or any spreadsheet', href: '#/import?target=items' }),
+      actionRow({ icon: 'plus', tone: 'gray', title: 'Add items by hand', href: '#/inventory' })) };
+    case 'crew': return { primary: moveOn, body: auth.synced
+      ? ui.listGroup({ header: 'Bring your people in', footer: 'Invite by email, or add crew who only sign in with a PIN on a shared iPad.' },
+        actionRow({ icon: 'plus', tone: 'blue', title: 'Invite someone', onClick: () => inviteSheet(ctx, redraw) }),
+        actionRow({ icon: 'key', tone: 'gray', title: 'Shared iPad and PINs', href: '#/account' }),
+        actionRow({ icon: 'upload', tone: 'teal', title: 'Import employees', href: '#/import?target=employees' }))
+      : ui.listGroup({ header: 'Bring your people in', footer: 'Sign in to your company to invite people.' },
+        actionRow({ icon: 'plus', tone: 'blue', title: 'Add employees', href: '#/employees' }),
+        actionRow({ icon: 'upload', tone: 'teal', title: 'Import employees', href: '#/import?target=employees' })) };
+    case 'connect': return { primary: moveOn, body: ui.listGroup({ footer: auth.synced ? 'Each account is yours: payments go to your Stripe, emails come from your address.' : 'Needs a signed-in company.' },
+      actionRow({ icon: 'link', tone: 'purple', title: 'Open Integrations', href: '#/integrations' })) };
+    case 'job': return { primary: moveOn, body: ui.listGroup({ header: 'Start one' },
+      actionRow({ icon: 'plus', tone: 'orange', title: 'New job', href: '#/jobs?new=1' }),
+      actionRow({ icon: 'upload', tone: 'teal', title: 'Import jobs', href: '#/import?target=jobs' })) };
+    case 'plans': return { primary: moveOn, body: ui.listGroup({ footer: 'Use Import PDF; a multi-page set becomes one sheet per page.' },
+      actionRow({ icon: 'layers', tone: 'orange', title: 'Open Drawings', href: '#/drawings' })) };
     case 'resisetup': {
       const laneOn = switchOn(store.settings(), 'booking');
       if (!laneOn) {
-        return h('div', { class: 'stack' },
-          h('p', { class: 'muted', style: { margin: 0 } }, 'Turns on online booking + the service-request inbox, the Get paid close-out flow, and residential service plans. Each stays yours to switch off again in Settings → Modules.'),
-          h('div', { class: 'row' }, ui.button('Turn on the tools', { variant: 'primary', size: 'sm', icon: 'check', onClick: () => {
+        return {
+          body: ui.listGroup({ footer: 'Turns on online booking + the service-request inbox, the Get paid close-out flow, and residential service plans. Each stays yours to switch off again in Settings → Modules.' },
+            ui.listRow({ icon: 'calendar', tone: 'blue', title: 'Online booking and requests' }), ui.listRow({ icon: 'dollar', tone: 'green', title: 'Get paid close-out' }), ui.listRow({ icon: 'star', tone: 'amber', title: 'Service plans' })),
+          primary: { label: 'Turn on the tools', icon: 'check', onClick: () => {
             const m = { ...(store.settings().modules || {}) };
             for (const id of RESI_SWITCHES) m[id] = true;
             store.saveSettings({ modules: m });
             ui.toast('Residential service tools turned on', 'success');
             redraw();
-          } })));
+          } },
+        };
       }
       const server = store.meta?.(FACTS_META) || {};
       const reviewUrl = s.notifications?.review?.url || '';
       const plans = store.count('serviceMemberships');
       const origin = (typeof location !== 'undefined' && location.origin) || '';
       const link = server.bookingSlug ? hostedLink(origin, server.bookingSlug) : '';
-      const item = (ok, label, detail, action) => h('div', { class: 'row ob-resi-item' },
-        h('span', { class: 'ob-tick', 'aria-hidden': 'true' }, ok ? '✓' : '○'),
-        h('span', { class: 'grow' }, h('span', null, label), detail ? h('span', { class: 'muted', style: { marginLeft: 'var(--s2)' } }, detail) : null),
-        action);
-      return h('div', { class: 'stack' },
-        item(Boolean(server.bookingEnabled), 'Booking page', server.bookingEnabled ? 'Live' : 'Claim your link',
-          ui.button(server.bookingEnabled ? 'Manage' : 'Set up', { size: 'sm', icon: 'link', href: '#/servicerequests' })),
-        link ? h('div', { class: 'row' },
-          h('input', { class: 'input mono', readonly: true, value: link, 'aria-label': 'Booking link', onFocus: (e) => e.target.select() }),
-          ui.button('Copy', { size: 'sm', icon: 'copy', onClick: () => { try { navigator.clipboard?.writeText(link); ui.toast('Booking link copied', 'success'); } catch { /* clipboard blocked */ } } })) : null,
-        item(Boolean(reviewUrl), 'Review request link', reviewUrl ? 'Set' : 'Add your Google review link',
-          ui.button('Open', { size: 'sm', icon: 'settings', href: '#/settings' })),
-        item(plans > 0, 'Service plans', plans ? `${plans} plan${plans === 1 ? '' : 's'}` : 'Create a membership',
-          ui.button('Open', { size: 'sm', icon: 'dollar', href: '#/memberships' })),
-        h('p', { class: 'muted', style: { margin: 0 } }, 'Get paid (close-out) and the on-the-way / review-ask emails are ready once the link above is live.'));
+      const tick = (ok) => h('span', { class: ['ob-tick', ok ? 'ok' : null], 'aria-hidden': 'true' }, ok ? ui.icon('check', 16) : '');
+      return { primary: moveOn, body: [
+        ui.listGroup({ header: 'Your service tools', footer: 'Get paid (close-out) and the on-the-way / review-ask emails are ready once the link is live.' },
+          ui.listRow({ leading: tick(Boolean(server.bookingEnabled)), title: 'Booking page', subtitle: server.bookingEnabled ? 'Live' : 'Claim your link', href: '#/servicerequests' }),
+          ui.listRow({ leading: tick(Boolean(reviewUrl)), title: 'Review request link', subtitle: reviewUrl ? 'Set' : 'Add your Google review link', href: '#/settings/messages' }),
+          ui.listRow({ leading: tick(plans > 0), title: 'Service plans', subtitle: plans ? `${plans} plan${plans === 1 ? '' : 's'}` : 'Create a membership', href: '#/memberships' })),
+        link ? ui.listGroup({ header: 'Your booking link' }, ui.listRow({ title: h('span', { class: 'mono' }, link), multiline: true,
+          accessory: ui.button('Copy', { size: 'sm', icon: 'copy', onClick: () => { try { navigator.clipboard?.writeText(link); ui.toast('Booking link copied', 'success'); } catch { /* clipboard blocked */ } } }) })) : null,
+      ] };
     }
-    default: return null;
+    default: return { body: null, primary: moveOn };
   }
+}
+
+function helpers(ui) {
+  return {
+    formGroup: (header, ...kids) => ui.listGroup({ header, className: 'adm-form-group' }, ui.h('div', { class: 'adm-form' }, ...kids)),
+    actionRow: (o) => ui.listRow({ ...o, multiline: true }),
+  };
 }
 
 const INVITE_ROLES = [['electrician', 'Electrician'], ['apprentice', 'Apprentice'], ['foreman', 'Foreman'], ['office', 'Office'], ['admin', 'Admin']];
@@ -358,6 +393,8 @@ function inviteSheet(ctx, done) {
 }
 
 // ---- the page ---------------------------------------------------------------------------
+//   #/onboarding            the overview: progress, the first quote, the essentials, later setup
+//   #/onboarding?step=<id>  one step on its own screen; Continue saves and moves to the next one
 
 export default {
   id: 'onboarding',
@@ -369,67 +406,129 @@ export default {
   render(root, ctx) {
     const { store, ui, auth } = ctx;
     const { h } = ui;
-    let open = ctx.query.step || undefined;
+    let open = ctx.query.step || null;
     let laterOpen = false;
-    const host = h('div', { class: 'stack ob-flow' });
-    const head = h('div');
+    const host = h('div', { class: 'ob-flow' });
+    root.append(host);
+
+    /** Show a step (or the overview, null): through the router in the app, in place otherwise. */
+    const go = (id) => {
+      if (ctx.nav) { ctx.nav(id ? `onboarding?step=${encodeURIComponent(id)}` : 'onboarding'); return; }
+      open = id; draw();
+    };
+    /** The step after `id` that still needs doing: the rest of its section first, then the other. */
+    const after = (steps, id) => {
+      const journey = onboardingJourney(steps);
+      const order = [...journey.essential, ...journey.later];
+      const i = order.findIndex((st) => st.id === id);
+      const isEssential = journey.essential.some((st) => st.id === id);
+      if (isEssential) return journey.next?.id || null; // essentials first; then the overview shows the quote
+      return order.slice(i + 1).find((st) => !st.done && !st.skipped)?.id || null;
+    };
+
+    const stepRow = (st, i) => {
+      const row = ui.listRow({
+        leading: h('span', { class: ['ob-tick', st.done ? 'ok' : st.skipped ? 'skip' : null], 'aria-hidden': 'true' }, st.done ? ui.icon('check', 16) : st.skipped ? ui.icon('minus', 16) : String(i + 1)),
+        title: st.title, subtitle: st.detail || null, multiline: true,
+        badge: st.done ? ui.badge('Done', 'success') : st.skipped ? ui.badge('Skipped') : null,
+        onClick: () => go(st.id),
+      });
+      row.classList.add('ob-step');
+      if (st.done) row.classList.add('done'); else if (st.skipped) row.classList.add('skipped');
+      row.dataset.step = st.id;
+      row.querySelector('.ios-row').classList.add('ob-step-head');
+      return row;
+    };
+
+    function overview(steps, journey, facts) {
+      const quote = quoteFor(ctx, facts);
+      const quoteLabel = !journey.ready && quote.href === '#/estimates/new' ? 'Start a draft quote' : quote.label;
+      const laterRemaining = journey.later.filter((st) => !st.done && !st.skipped).length;
+      const nextLater = journey.later.find((st) => !st.done && !st.skipped);
+      const dismissed = Boolean(store.settings().onboarding?.dismissedAt);
+      const start = ui.statusCard({
+        tone: journey.ready ? 'success' : 'accent', icon: journey.ready ? 'check' : 'zap', eyebrow: 'Setup progress', label: 'Setup progress',
+        title: journey.ready ? 'Your quote basics are set' : 'Start with three essentials',
+        meta: `${journey.verified} of ${journey.essential.length} essentials verified. ${checklistSummary(journey, steps.length)}.`,
+        children: [progressBar(h, journey),
+          journey.essential.some((st) => st.skipped) ? h('p', { class: 'ob-caption' }, 'Skipped essentials still need review; they are not verified.') : null],
+      });
+      start.classList.add('ob-start');
+      const quoteGroup = ui.listGroup({ header: facts.estimates > 0 ? 'Keep your quoting moving' : 'Build a useful first quote', className: 'ob-quote-entry',
+        footer: [quote.text, quote.href && !journey.ready ? 'You can start a draft while finishing setup. Review the essentials, tax and prices before sending.' : null].filter(Boolean).join(' ') },
+      quote.href ? ui.listRow({ icon: 'file-text', tone: 'green', title: quoteLabel, href: quote.href }) : ui.listRow({ icon: 'file-text', tone: 'gray', title: 'Quotes', subtitle: 'Not available yet' }));
+      const essentials = ui.listGroup({ header: 'Essentials', footer: 'Company details, where you work and the rates to review before quoting.' }, journey.essential.map(stepRow));
+      essentials.querySelector('.ios-group-header h2').id = 'ob-essentials-title';
+      essentials.setAttribute('aria-labelledby', 'ob-essentials-title');
+      const later = h('details', { class: 'ob-later', open: laterOpen, onToggle: (e) => { if (e.currentTarget.isConnected) laterOpen = e.currentTarget.open; } },
+        h('summary', null, `More setup for later${laterRemaining ? ` - ${laterRemaining} remaining` : ''}`),
+        h('div', { class: 'ob-later-body' },
+          h('p', { class: 'ob-caption muted' }, 'Add your logo, price book, team and connected tools when you need them. Completed and skipped steps stay available here.'),
+          ui.listGroup({ label: 'More setup' }, journey.later.map((st, i) => stepRow(st, i + journey.essential.length)))));
+      const visibility = ui.listGroup({ footer: dismissed ? 'Hidden from the dashboard for everyone in the company.' : 'Shows on the dashboard for owners and admins until setup is done.' },
+        dismissed
+          ? ui.listRow({ icon: 'eye', tone: 'gray', title: 'Show on the dashboard', onClick: () => { saveOb(store, { dismissedAt: null }); draw(); }, chevron: false })
+          : ui.listRow({ icon: 'eye-off', tone: 'gray', title: 'Hide checklist', onClick: () => dismiss(ctx), chevron: false }));
+      const primary = journey.next ? { label: 'Continue setup', icon: 'chevron-right', onClick: () => go(journey.next.id), dataset: { obNext: journey.next.id } }
+        : journey.ready && quote.href ? { label: quoteLabel, icon: 'file-text', href: quote.href }
+          : nextLater ? { label: 'Continue setup', icon: 'chevron-right', onClick: () => go(nextLater.id), dataset: { obNext: nextLater.id } } : null;
+      return ui.page({ title: 'Set-up checklist', subtitle: 'Start with the essentials, then build your first quote', className: 'is-reading ob-page' },
+        start, quoteGroup, essentials, later, visibility, primary ? ui.actionBar(primary) : null);
+    }
+
+    function stepScreen(st, steps, journey) {
+      const essential = journey.essential.some((x) => x.id === st.id);
+      const section = essential ? journey.essential : journey.later;
+      const idx = section.findIndex((x) => x.id === st.id);
+      const look = STEP_LOOK[st.id] || { short: st.title, icon: 'check', tone: 'gray' };
+      const next = () => go(after(detectSteps(collectFacts(store, { synced: auth.synced })), st.id));
+      const content = stepContent(ctx, st, { next, redraw: () => draw() });
+      const skip = st.done ? null : ui.listGroup({ className: 'ob-skip', footer: st.skipped ? 'Skipped for now. It stays here to finish later.' : 'You can come back to this any time.' },
+        ui.listRow({ title: st.skipped ? 'Undo skip' : 'Skip this step', chevron: false, onClick: () => {
+          const sk = { ...(store.settings().onboarding?.skipped || {}) };
+          const wasSkipped = st.skipped;
+          if (wasSkipped) delete sk[st.id]; else sk[st.id] = true;
+          saveOb(store, { skipped: sk });
+          if (wasSkipped) draw(); else next();
+        } }));
+      const p = content.primary;
+      const bar = p ? ui.actionBar({ ...p, dataset: { obPrimary: st.id } }) : null;
+      return ui.page({
+        title: look.short, subtitle: `${essential ? 'Essentials' : 'More setup'} · ${idx + 1} of ${section.length}`,
+        back: { href: '#/onboarding', label: 'Set-up' }, className: 'is-reading ob-page ob-step-page',
+      },
+      h('section', { class: ['ob-step', 'open', st.done ? 'done' : st.skipped ? 'skipped' : null], dataset: { step: st.id }, 'aria-label': st.title },
+        h('div', { class: 'ob-dots', 'aria-hidden': 'true' }, section.map((x, i) => h('span', { class: [i === idx ? 'on' : null, x.done ? 'done' : null] }))),
+        h('header', { class: 'ob-hero' },
+          h('span', { class: ['ios-tile', 'lg', `tone-${look.tone}`], 'aria-hidden': 'true' }, ui.icon(look.icon, 28)),
+          h('h2', { class: 'ob-hero-title' }, st.title),
+          h('p', { class: 'ob-hero-text' }, st.text),
+          st.done ? ui.badge(st.detail ? `Done · ${st.detail}` : 'Done', 'success') : st.skipped ? ui.badge('Skipped') : null),
+        content.body,
+        skip,
+        bar));
+    }
+
     const draw = () => {
       const facts = collectFacts(store, { synced: auth.synced });
       const steps = detectSteps(facts);
       const journey = onboardingJourney(steps);
-      const quote = quoteFor(ctx, facts);
-      if (open === undefined) open = journey.next?.id || null;
-      if (open && !steps.some((st) => st.id === open)) open = journey.next?.id || null;
-      const quoteLabel = !journey.ready && quote.href === '#/estimates/new' ? 'Start a draft quote' : quote.label;
-      ui.clear(head).append(h('section', { class: 'card ob-card ob-start', 'aria-label': 'Setup progress' },
-        h('div', { class: 'row' }, h('strong', { class: 'grow' }, journey.ready ? 'Your quote basics are set' : 'Start with three essentials'),
-          store.settings().onboarding?.dismissedAt
-            ? ui.button('Show on the dashboard', { size: 'sm', variant: 'ghost', onClick: () => { saveOb(store, { dismissedAt: null }); draw(); } })
-            : ui.button('Hide checklist', { size: 'sm', variant: 'ghost', icon: 'eye-off', onClick: () => dismiss(ctx) })),
-        h('p', { class: 'ob-caption muted' }, `${journey.verified} of ${journey.essential.length} essentials verified. ${checklistSummary(journey, steps.length)}.`),
-        h('div', { class: 'progress', role: 'progressbar', 'aria-label': 'Verified essentials', 'aria-valuemin': '0', 'aria-valuemax': String(journey.essential.length), 'aria-valuenow': String(journey.verified) },
-          h('i', { style: { width: `${journey.essential.length ? Math.round((journey.verified / journey.essential.length) * 100) : 0}%` } })),
-        h('div', { class: 'ob-quote-entry' },
-          h('div', { class: 'grow' }, h('h2', null, facts.estimates > 0 ? 'Keep your quoting moving' : 'Build a useful first quote'),
-            h('p', { class: 'ob-caption muted' }, quote.text),
-            quote.href && !journey.ready ? h('p', { class: 'ob-caption muted' }, 'You can start a draft while finishing setup. Review the essentials, tax and prices before sending.') : null,
-            journey.essential.some((st) => st.skipped) ? h('p', { class: 'ob-caption muted' }, 'Skipped essentials still need review; they are not verified.') : null),
-          quote.href ? ui.button(quoteLabel, { variant: journey.ready ? 'primary' : 'secondary', icon: 'file-text', href: quote.href }) : null)));
-      const stepRow = (st, i) => {
-        const isOpen = open === st.id;
-        return h('li', { class: ['card', 'ob-step', st.done ? 'done' : st.skipped ? 'skipped' : null, isOpen ? 'open' : null], dataset: { step: st.id } },
-          h('button', { type: 'button', class: 'ob-step-head', 'aria-expanded': String(isOpen), 'aria-controls': 'ob-body-' + st.id, onClick: () => { open = isOpen ? null : st.id; draw(); } },
-            h('span', { class: 'ob-tick', 'aria-hidden': 'true' }, st.done ? ui.icon('check', 16) : st.skipped ? ui.icon('minus', 16) : String(i + 1)),
-            h('span', { class: 'grow' }, h('span', { class: 'ob-title' }, st.title), st.detail ? h('span', { class: 'ob-detail muted' }, st.detail) : null),
-            st.done ? ui.badge('Done', 'success') : st.skipped ? ui.badge('Skipped') : null,
-            ui.icon(isOpen ? 'chevron-down' : 'chevron-right', 16)),
-          h('div', { id: 'ob-body-' + st.id, class: 'ob-step-body stack', hidden: !isOpen }, isOpen ? [
-            h('p', { class: 'muted', style: { margin: '0' } }, st.text),
-            stepBody(ctx, st, () => { open = undefined; draw(); }),
-            st.done ? null : h('div', { class: 'row' }, h('span', { class: 'grow' }),
-              ui.button(st.skipped ? 'Undo skip' : 'Skip this step', { size: 'sm', variant: 'ghost', onClick: () => {
-                const sk = { ...(store.settings().onboarding?.skipped || {}) };
-                if (st.skipped) delete sk[st.id]; else sk[st.id] = true;
-                saveOb(store, { skipped: sk }); open = st.skipped ? st.id : undefined; draw();
-              } }))] : null));
-      };
-      const laterRemaining = journey.later.filter((st) => !st.done && !st.skipped).length;
-      ui.clear(host).append(
-        h('section', { 'aria-labelledby': 'ob-essentials-title' },
-          h('h2', { id: 'ob-essentials-title', class: 'ob-section-title' }, 'Essentials'),
-          h('p', { class: 'ob-caption muted' }, 'Company details, where you work and the rates to review before quoting.'),
-          h('ol', { class: 'ob-steps' }, journey.essential.map(stepRow))),
-        h('details', { class: 'ob-later', open: laterOpen || journey.later.some((st) => st.id === open), onToggle: (e) => { if (e.currentTarget.isConnected) laterOpen = e.currentTarget.open; } },
-          h('summary', null, `More setup for later${laterRemaining ? ` - ${laterRemaining} remaining` : ''}`),
-          h('p', { class: 'ob-caption muted' }, 'Add your logo, price book, team and connected tools when you need them. Completed and skipped steps stay available here.'),
-          h('ol', { class: 'ob-steps', start: journey.essential.length + 1 }, journey.later.map((st, i) => stepRow(st, i + journey.essential.length)))));
+      const st = open ? steps.find((x) => x.id === open) : null;
+      ui.clear(host).append(st ? stepScreen(st, steps, journey) : overview(steps, journey, facts));
+      // Back from a step lands on the overview in place when there is no router (tests, embeds).
+      if (!ctx.nav) host.querySelector('.navbar-back')?.addEventListener('click', (e) => { e.preventDefault(); open = null; draw(); });
     };
-    root.append(ui.page({ title: 'Set-up checklist', subtitle: 'Start with the essentials, then build your first quote' }, head, host));
     draw();
-    loadServerFacts(store, auth).then(() => { if (root.isConnected) draw(); });
+    loadServerFacts(store, auth).then(() => { if (root.isConnected && host.isConnected) draw(); });
     let t = null;
-    const off = store.on('*', (e) => { if (e.coll === 'auditLog') return; clearTimeout(t); t = setTimeout(() => { const typing = host.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
-      if (!document.querySelector('.sheet, .dialog') && !typing) draw(); }, 300); });
+    const off = store.on('*', (e) => {
+      if (e.coll === 'auditLog') return;
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const typing = host.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+        if (!document.querySelector('.sheet, .dialog') && !typing && host.isConnected) draw();
+      }, 300);
+    });
     return () => { off(); clearTimeout(t); };
   },
 };

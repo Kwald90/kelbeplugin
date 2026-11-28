@@ -254,35 +254,36 @@ try {
   });
   const tg = (await superDb.query("SELECT id FROM tenants WHERE name = 'TG Electrical'")).rows[0].id;
 
-  await step('onboarding: dashboard card, checklist ticks itself off as steps are done', async () => {
+  await step('onboarding: dashboard card, one step per screen, ticks itself off as steps are done', async () => {
     await evaluate('location.hash = "#/dashboard"');
     await waitFor('!!document.querySelector(".ob-card")', 'checklist card on the dashboard');
-    const before = await evaluate('document.querySelector(".ob-card .muted").textContent');
+    const before = await evaluate('document.querySelector(".ob-card .status-meta").textContent');
     await click('Continue', '.ob-card');
     await waitFor('!!document.querySelector(".ob-step.open[data-step=company]")', 'company step open');
     await fill('.ob-step.open input[name=name]', 'TG Electrical Ltd');
     await fill('.ob-step.open input[name=phone]', '403-555-0100');
     await fill('.ob-step.open input[name=gstHstNo]', '123456789 RT0001');
-    await click('Save', '.ob-step.open');
-    await waitFor('!!document.querySelector(".ob-step.done[data-step=company]")', 'company done');
-    // province: the next open step; pick Alberta and confirm
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().company.gstHstNo === "123456789 RT0001" && kelbe.store.settings().company.name === "TG Electrical Ltd"', 'company saved');
+    // province: the next screen; pick Alberta and confirm
     await waitFor('!!document.querySelector(".ob-step.open[data-step=province]")', 'province step opens next');
     await evaluate('{ const s = document.querySelector(".ob-step.open select[name=province]"); s.value = "AB"; s.dispatchEvent(new Event("change", { bubbles: true })); }');
-    await click('Confirm', '.ob-step.open');
-    await waitFor('!!document.querySelector(".ob-step.done[data-step=province]") && kelbe.store.settings().company.province === "AB"', 'province done (AB)');
-    await evaluate('{ const el = document.querySelector("[data-step=logo]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().company.province === "AB" && !!document.querySelector(".ob-step.open[data-step=rates]")', 'province confirmed (AB); rates next');
+    await fill('.ob-step.open input[name=labourRateCents]', '110');
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().labourRateCents === 11000 && !!document.querySelector(".ob-step.done[data-step=rates]")', 'rates done, back on the overview');
+    await waitFor('!!document.querySelector(".ob-step.done[data-step=company]") && !!document.querySelector(".ob-step.done[data-step=province]")', 'essentials ticked on the overview');
+    // the logo: a later step, opened from the overview
+    await evaluate('{ document.querySelector(".ob-later").open = true; document.querySelector("[data-step=logo] .ob-step-head").click(); }');
     await waitFor('!!document.querySelector(".ob-step.open[data-step=logo]")', 'logo step');
     await chooseFile('Upload logo', logoSvg, '.ob-step.open');
     await waitFor('kelbe.store.settings().company.logo?.startsWith("data:image/")', 'logo stored');
     const logoLen = await evaluate('kelbe.store.settings().company.logo.length');
     await waitFor('!!document.querySelector(".ob-step.done[data-step=logo]")', 'logo done');
-    await evaluate('{ const el = document.querySelector("[data-step=rates]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
-    await waitFor('!!document.querySelector(".ob-step.open[data-step=rates]")', 'rates step');
-    await fill('.ob-step.open input[name=labourRateCents]', '110');
-    await click('Confirm', '.ob-step.open');
-    await waitFor('kelbe.store.settings().labourRateCents === 11000 && !!document.querySelector(".ob-step.done[data-step=rates]")', 'rates done');
     // crew: invite one member by email (PIN-only would work too)
-    await evaluate('{ const el = document.querySelector("[data-step=crew]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
+    await evaluate('location.hash = "#/onboarding?step=crew"');
+    await waitFor('!!document.querySelector(".ob-step.open[data-step=crew]")', 'crew step');
     await click('Invite someone', '.ob-step.open');
     await waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'invite sheet');
     await fill('[role=dialog] input[name=name]', 'Sam Rivera');
@@ -291,7 +292,9 @@ try {
     await waitFor('!!document.querySelector(".ob-step.done[data-step=crew]")', 'crew done', 20000);
     const invite = (await superDb.query("SELECT count(*)::int AS n FROM email_outbox WHERE template = 'invite' AND to_address = 'sam@tgelectrical.test'")).rows[0].n;
     if (invite !== 1) throw new Error(`invite emails: ${invite}`);
-    const after = await evaluate('document.querySelector(".ob-card strong").textContent');
+    await evaluate('location.hash = "#/onboarding"');
+    await waitFor('!!document.querySelector(".ob-start")', 'the overview');
+    const after = await evaluate('document.querySelector(".ob-start .status-title").textContent');
     await shot('onboarding');
     return `${before} → ${after}; logo ${logoLen} chars; invite queued`;
   });
@@ -364,7 +367,8 @@ try {
       kelbe.store.add('invoices', { number: 'INV-E2E-1', clientId: ${J(clientId)}, jobId: null, status: 'sent', issueDate: ${J(lastMonth)}, dueDate: ${J(lastMonth)}, notes: 'E2E',
         lines: [{ description: 'Receptacles', qty: 12, unitCents: 1200, labourHours: 0, kind: 'material' }, { description: 'Labour', qty: 4, unitCents: 11000, labourHours: 0, kind: 'labour' }], ...newDocTax(s, ${J(lastMonth)}) }); })()`);
     await evaluate('location.hash = "#/import/export"');
-    await waitFor('document.body.innerText.includes("Bringing it into QuickBooks Online")', 'export screen');
+    // textContent: the group header is uppercased by CSS, which innerText reflects.
+    await waitFor('document.querySelector("main")?.textContent.includes("Bringing it into QuickBooks Online")', 'export screen');
     await waitFor('!!document.querySelector("input[data-tax-key]")', 'tax code table');
     const codes = await evaluate('[...document.querySelectorAll("input[data-tax-key]")].map((i) => i.dataset.taxKey + "=" + i.value).join(", ")');
     await click('Invoices (QuickBooks)', 'main');
@@ -412,7 +416,7 @@ try {
   await step('developer settings: create a scoped key (shown once), then revoke it', async () => {
     await evaluate('location.hash = "#/developer"');
     await waitFor('document.body.innerText.includes("Connect an AI agent over MCP")', 'developer page');
-    await click('New API key', 'main .page-head');
+    await click('New API key', 'main');
     await waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'create sheet');
     await fill('[role=dialog] input[name=name]', 'E2E agent');
     await click('Create key', '[role=dialog]');
@@ -420,20 +424,21 @@ try {
     const key = await evaluate('document.querySelector("[role=dialog] input.mono").value');
     const scoped = (await superDb.query("SELECT scopes FROM api_keys WHERE name = 'E2E agent'")).rows[0].scopes;
     await click('I have copied it', '[role=dialog]');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("E2E agent") && r.textContent.includes("active"))', 'key listed');
+    await waitFor('[...document.querySelectorAll("main [data-key]")].some((r) => r.textContent.includes("E2E agent") && r.dataset.keyStatus === "active")', 'key listed');
     const shown = await evaluate('document.body.innerText.includes(' + J(key) + ')');
     if (shown) throw new Error('the full key is still on the page');
     const res = await fetch(`http://127.0.0.1:${apiPort}/api/v1/jobs?limit=1`, { headers: { authorization: `Bearer ${key}` } });
-    await click('Revoke', 'main tbody');
+    await evaluate('[...document.querySelectorAll("main [data-key]")].find((r) => r.textContent.includes("E2E agent")).click()');
+    await click('Revoke key', '[role=dialog]');
     await click('Revoke', '[role=dialog]');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("E2E agent") && r.textContent.includes("revoked"))', 'revoked');
+    await waitFor('[...document.querySelectorAll("main [data-key]")].some((r) => r.textContent.includes("E2E agent") && r.dataset.keyStatus === "revoked")', 'revoked');
     const after = await fetch(`http://127.0.0.1:${apiPort}/api/v1/jobs?limit=1`, { headers: { authorization: `Bearer ${key}` } });
     return `scopes ${scoped.join(' ')}; key works (${res.status}) then refused after revoke (${after.status})`;
   });
 
   await step('security log shows the company audit log from the server', async () => {
     await evaluate('location.hash = "#/security?tab=log"');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("api_key.revoke"))', 'server audit rows');
+    await waitFor(`!!document.querySelector('main [data-audit="api_key.revoke"]')`, 'server audit rows');
     return 'api_key.revoke visible';
   });
 

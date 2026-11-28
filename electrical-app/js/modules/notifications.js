@@ -8,6 +8,7 @@ import { auth } from '../auth.js';
 import { api } from '../session.js';
 import { deriveNotifications, mergeNotifications, unreadCount, pruneReadKeys, timeAgo, KIND_ICON, KIND_LABEL } from '../lib/notify.js';
 import { linkOn } from '../lib/modules.js';
+import { switchRow } from '../lib/admin-ui.js';
 
 export { addNotificationSource } from '../lib/notify.js';
 
@@ -111,33 +112,37 @@ export function notifyBell(ui) {
   return btn;
 }
 
+const TONE_TILE = { info: 'blue', warning: 'orange', danger: 'red', success: 'green' };
+
+/** One notification as an inset row: the kind's tile, the title, what and when, a dot while unread. */
 function row(ui, it, { onOpen } = {}) {
   const { h } = ui;
-  return h(it.link ? 'a' : 'div', {
-    class: ['list-row', 'notify-row', it.link ? 'click' : null, it.read ? 'read' : 'unread'], href: it.link || null,
+  const r = ui.listRow({
+    icon: KIND_ICON[it.kind] || 'info', tone: TONE_TILE[it.tone] || 'blue',
+    title: it.title, subtitle: [KIND_LABEL[it.kind] || it.kind, it.body, timeAgo(it.at)].filter(Boolean).join(' · '), multiline: true,
+    href: it.link || null, chevron: Boolean(it.link),
     onClick: () => { markRead([it]); onOpen?.(); },
-  },
-  h('span', { class: ['notify-ico', it.tone || 'info'] }, ui.icon(KIND_ICON[it.kind] || 'info', 16)),
-  h('div', { class: 'grow', style: { minWidth: '0' } },
-    h('div', { class: 'title' }, it.title),
-    h('div', { class: 'meta' }, [KIND_LABEL[it.kind] || it.kind, it.body, timeAgo(it.at)].filter(Boolean).join(' · '))),
-  it.read ? null : h('span', { class: 'notify-dot', 'aria-label': 'unread' }));
+    accessory: it.read ? null : h('span', { class: 'notify-dot', role: 'img', 'aria-label': 'unread' }),
+  });
+  const el = r.querySelector('.ios-row');
+  el.classList.add('notify-row', it.read ? 'read' : 'unread');
+  return r;
 }
 
 export function openPanel(ui) {
   const { h } = ui;
-  const body = h('div', { class: 'stack notify-panel' });
+  const body = h('div', { class: 'notify-panel adm-sheet' });
   let sheet;
   const draw = () => {
     ui.clear(body);
     const list = items();
     const n = unreadCount(list);
     h(body, null, // h() skips nulls; Element.append would print "null"
-      h('div', { class: 'row' }, h('span', { class: 'muted grow' }, n ? `${n} unread` : 'All caught up'),
-        n ? ui.button('Mark all read', { size: 'sm', variant: 'ghost', icon: 'check', onClick: () => markAllRead() }) : null),
-      state.error && synced() ? h('div', { class: 'muted notify-offline' }, ui.icon('alert', 14), " Couldn't reach the server; showing what's on this device.") : null,
-      list.length ? h('div', { class: 'list' }, list.slice(0, 20).map((it) => row(ui, it, { onOpen: () => sheet.close() })))
-        : ui.empty({ icon: 'check', title: 'Nothing new', text: 'Payments, leads, jobs you are on and things about to expire show up here.' }));
+      state.error && synced() ? h('div', { class: 'notify-offline' }, ui.icon('alert', 14), h('span', null, "Couldn't reach the server; showing what's on this device.")) : null,
+      list.length
+        ? ui.listGroup({ header: n ? `${n} unread` : 'All caught up', action: n ? ui.button('Mark all read', { size: 'sm', variant: 'ghost', icon: 'check', onClick: () => markAllRead() }) : null },
+          list.slice(0, 20).map((it) => row(ui, it, { onOpen: () => sheet.close() })))
+        : ui.empty({ icon: 'check', title: 'Nothing new', text: 'Payments, leads, jobs you are on and things about to expire show up here.', compact: true }));
   };
   const off = onNotifications(draw);
   sheet = ui.openSheet({
@@ -163,31 +168,42 @@ export default {
     const { ui } = ctx;
     const { h } = ui;
     let filter = ctx.query.filter === 'unread' ? 'unread' : 'all';
-    const tabsHost = h('div');
+    const segHost = h('div', { class: 'notify-seg' });
     const listHost = h('div');
     const prefsHost = h('div');
     const draw = () => {
-      ui.clear(tabsHost).append(ui.tabs([{ id: 'all', label: 'All' }, { id: 'unread', label: `Unread ${unread() || ''}`.trim() }], filter, (f) => { filter = f; draw(); }));
-      const list = items().filter((i) => filter === 'all' || !i.read);
-      ui.clear(listHost).append(list.length ? h('div', { class: 'list card flat', style: { padding: '0' } }, list.map((it) => row(ui, it)))
-        : ui.empty({ icon: 'check', title: filter === 'unread' ? 'No unread notifications' : 'No notifications yet', text: 'Payments, leads, AI suggestions, jobs you are on, time to approve and expiring permits and licences show up here.' }));
+      const all = items();
+      const n = unreadCount(all);
+      ui.clear(segHost).append(ui.segmented([{ id: 'all', label: 'All', count: all.length }, { id: 'unread', label: 'Unread', count: n }], filter, (f) => { filter = f; draw(); }, { label: 'Which notifications' }));
+      const list = all.filter((i) => filter === 'all' || !i.read);
+      ui.clear(listHost);
+      if (state.error && synced()) listHost.append(h('div', { class: 'notify-offline adm-note-wrap' }, ui.icon('alert', 14), h('span', null, "Couldn't reach the server; showing what's on this device.")));
+      if (!list.length) {
+        listHost.append(ui.empty({ icon: 'check', title: filter === 'unread' ? 'No unread notifications' : 'No notifications yet', text: 'Payments, leads, AI suggestions, jobs you are on, time to approve and expiring permits and licences show up here.' }));
+        return;
+      }
+      const unreadRows = list.filter((i) => !i.read);
+      const readRows = list.filter((i) => i.read);
+      if (unreadRows.length) listHost.append(ui.listGroup({ header: 'New' }, unreadRows.map((it) => row(ui, it))));
+      if (readRows.length) listHost.append(ui.listGroup({ header: 'Earlier' }, readRows.map((it) => row(ui, it))));
     };
     const drawPrefs = async () => {
       ui.clear(prefsHost);
-      if (!synced()) { prefsHost.append(h('p', { class: 'muted' }, 'Sign in to your company to get server notifications and the daily email.')); return; }
+      if (!synced()) { prefsHost.append(ui.listGroup({ header: 'Email' }, ui.listRow({ icon: 'mail', tone: 'gray', title: 'Daily summary email', subtitle: 'Sign in to your company to get server notifications and the daily email.', multiline: true }))); return; }
       let prefs;
-      try { prefs = await api.get('/api/v1/notifications/prefs'); } catch { prefsHost.append(h('p', { class: 'muted' }, 'The email setting needs a connection.')); return; }
-      const box = h('input', { type: 'checkbox', checked: prefs.digest, onChange: async () => {
-        box.disabled = true;
-        try { await api.put('/api/v1/notifications/prefs', { digest: box.checked }); ui.toast(box.checked ? 'Daily email on' : 'Daily email off', 'success'); } catch (e) { box.checked = !box.checked; ui.toast(e.message, 'error'); }
-        box.disabled = false;
-      } });
-      prefsHost.append(h('label', { class: 'field check' }, box, h('span', null, 'Email me a daily summary of what I haven’t read (sent in the morning, only when there is something new)')));
+      try { prefs = await api.get('/api/v1/notifications/prefs'); } catch { prefsHost.append(ui.listGroup({ header: 'Email' }, ui.listRow({ icon: 'mail', tone: 'gray', title: 'Daily summary email', subtitle: 'The email setting needs a connection.' }))); return; }
+      const sw = switchRow(ui, { title: 'Daily summary email', subtitle: 'What you haven’t read, sent in the morning, only when there is something new.', checked: prefs.digest, dataset: { digest: '1' },
+        onChange: async (on) => {
+          sw.input.disabled = true;
+          try { await api.put('/api/v1/notifications/prefs', { digest: on }); ui.toast(on ? 'Daily email on' : 'Daily email off', 'success'); } catch (e) { sw.input.checked = !on; ui.toast(e.message, 'error'); }
+          sw.input.disabled = false;
+        } });
+      prefsHost.append(ui.listGroup({ header: 'Email' }, sw));
     };
     root.append(ui.page({
-      title: 'Notifications', subtitle: 'What needs you, from the office, the field and online',
-      actions: [ui.button('Mark all read', { icon: 'check', onClick: () => markAllRead() })],
-    }, h('div', { class: 'row', style: { marginBottom: 'var(--s3)' } }, tabsHost), listHost, ...ui.section('Email'), prefsHost));
+      title: 'Notifications', subtitle: 'What needs you, from the office, the field and online', className: 'is-reading notify-page',
+      trailing: [ui.navButton({ text: 'Mark all read', label: 'Mark all read', onClick: () => markAllRead() })],
+    }, segHost, listHost, prefsHost));
     draw(); drawPrefs(); refresh();
     return onNotifications(draw);
   },

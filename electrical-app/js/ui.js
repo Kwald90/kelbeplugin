@@ -221,8 +221,16 @@ export function section(title, ...body) { return [h('h2', { class: 'section' }, 
 
 /** Tabs (role=tablist), drawn as a segmented control. For two to four choices prefer ui.segmented. */
 export function tabs(items, active, onChange) {
-  return h('div', { class: 'tabs', role: 'tablist' }, items.map((it) =>
+  const el = h('div', { class: 'tabs', role: 'tablist' }, items.map((it) =>
     h('button', { role: 'tab', type: 'button', 'aria-selected': String(it.id === active), onClick: () => { haptic('selection'); onChange(it.id); } }, it.label)));
+  // A row wider than the screen scrolls; once it is on screen, bring the open tab into view.
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+    const cur = el.querySelector('[aria-selected="true"]');
+    if (!cur || el.scrollWidth <= el.clientWidth) return;
+    const end = cur.offsetLeft - el.offsetLeft + cur.offsetWidth;
+    if (end > el.scrollLeft + el.clientWidth) el.scrollLeft = end - el.clientWidth + 8;
+  });
+  return el;
 }
 
 /**

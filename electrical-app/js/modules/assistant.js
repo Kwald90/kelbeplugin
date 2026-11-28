@@ -7,6 +7,7 @@ import { api, ApiFailure, photoForUpload, renderReply, requestSync, streamMessag
 import { formatMoney } from '../lib/money.js';
 import { getUnits } from '../lib/units.js';
 import * as kit from '../ui.js';
+import { switchRow } from '../lib/admin-ui.js';
 
 const SPARK = '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>';
 const TABS = [
@@ -36,8 +37,9 @@ export default {
     const statusHost = ui.h('div', { class: 'ai-status' });
     root.append(ui.page({
       title: 'Assistant',
-      subtitle: 'Drafts estimates and invoices, answers CEC questions with the calculators, and flags follow-ups. You review and approve everything.',
-    }, statusHost, ui.tabs(TABS, tab, (id) => ctx.nav(`#/assistant/${id}`)), body));
+      subtitle: 'Drafts estimates and invoices, answers code questions and flags follow-ups. You approve everything.',
+      className: `ai-page ai-tab-${tab}`,
+    }, ui.h('div', { class: 'ai-tabs' }, ui.tabs(TABS, tab, (id) => ctx.nav(`#/assistant/${id}`))), statusHost, body));
     let cleanup = null;
     loadStatus().then((status) => {
       statusHost.append(statusBar(ui, status));
@@ -84,10 +86,10 @@ function problemFor(status, mode = 'assistant') {
 }
 
 function problemCard(ui, p) {
-  return ui.h('div', { class: ['card', 'ai-problem'] },
-    ui.h('div', { class: 'row' }, ui.icon(p.lock ? 'lock' : p.connect ? 'key' : 'info', 20), ui.h('strong', null, p.title)),
-    ui.h('p', { class: 'muted' }, p.text),
-    p.connect ? ui.h('div', { class: 'row' }, ui.button('Open Integrations', { variant: 'primary', icon: 'link', href: '#/integrations' })) : null);
+  const card = ui.statusCard({ tone: p.lock ? 'neutral' : p.connect ? 'accent' : 'warning', icon: p.lock ? 'lock' : p.connect ? 'key' : 'info', eyebrow: 'Assistant',
+    title: p.title, meta: p.text, action: p.connect ? ui.button('Open Integrations', { variant: 'primary', icon: 'link', href: '#/integrations', size: 'lg' }) : null });
+  card.classList.add('ai-problem');
+  return card;
 }
 
 function statusBar(ui, status) {
@@ -96,9 +98,9 @@ function statusBar(ui, status) {
   const providerBadge = status.provider === 'gemini'
     ? ui.badge(status.gemini?.available ? 'Gemini connected' : 'Gemini not configured', status.gemini?.available ? 'success' : 'warning')
     : ui.badge(status.connected ? 'Anthropic connected' : 'Anthropic not connected', status.connected ? 'success' : 'warning');
-  return ui.h('div', { class: 'row ai-status-row muted' },
+  return ui.h('div', { class: 'ai-status-row' },
     providerBadge,
-    ui.h('span', null, `This month: ${u.calls} call${u.calls === 1 ? '' : 's'}, about ${usd(u.costCents)} of ${usd(status.cap.monthlyCapCents)} cap`));
+    ui.h('span', null, `This month: ${u.calls} call${u.calls === 1 ? '' : 's'}, about ${usd(u.costCents)} of ${usd(status.cap.monthlyCapCents)}`));
 }
 
 // ---------- chat ----------
@@ -429,19 +431,22 @@ function copyRow(ui, label, text) {
 function agentsTab(ui, ctx, status) {
   const { h } = ui;
   const endpoint = `${location.origin}/api/mcp`;
-  const host = h('div', { class: 'stack' });
-  host.append(h('div', { class: 'card stack' },
-    h('h3', null, 'Connect Claude or another AI agent (MCP)'),
-    h('p', { class: 'muted ai-p' }, 'Outside agents can work with your company\'s data through Fishtape\'s MCP server: look up and update records, run the CEC calculators and draft estimates for you to approve here. They sign in with an API key, and the key\'s scopes decide what they can see and change. Agents can\'t delete records, record payments or send anything.'),
-    status.ok && !status.features.mcp ? problemCard(ui, { title: 'Part of the Business plan', text: 'The MCP server comes with Business.', lock: true }) : null,
-    h('ol', { class: 'ai-steps' },
-      h('li', null, 'An owner or admin creates an API key (POST /api/v1/api-keys until the API keys screen lands). Give it only the scopes the agent needs, for example ', h('code', null, 'items:read'), ', ', h('code', null, 'clients:read'), ' and ', h('code', null, 'estimates:write'), '.'),
-      h('li', null, 'Add the server to your agent with the key, as below. Keep the key secret: anyone with it can act for your company within its scopes.'),
-      h('li', null, 'Drafts the agent proposes appear under Drafts; you accept or discard them.')),
-    copyRow(ui, 'Server URL', endpoint),
-    copyRow(ui, 'Claude Code', `claude mcp add --transport http fishtape ${endpoint} --header "Authorization: Bearer ft_live_YOUR_KEY"`),
-    copyRow(ui, 'Claude Desktop (claude_desktop_config.json)', JSON.stringify({ mcpServers: { fishtape: { command: 'npx', args: ['-y', 'mcp-remote', endpoint, '--header', 'Authorization:${FISHTAPE_KEY}'], env: { FISHTAPE_KEY: 'Bearer ft_live_YOUR_KEY' } } } }, null, 2)),
-    h('p', { class: 'muted ai-p' }, 'Other MCP clients: Streamable HTTP transport, POST only, header Authorization: Bearer <key>. Full guide: docs/ai/mcp.md.')));
+  const host = h('div', { class: 'ai-agents' });
+  host.append(
+    status.ok && !status.features.mcp ? problemCard(ui, { title: 'Part of the Business plan', text: 'The MCP server comes with Business.', lock: true }) : '',
+    ui.listGroup({ header: 'Connect Claude or another AI agent (MCP)', footer: 'Outside agents sign in with an API key; the key’s scopes decide what they can see and change. Agents can’t delete records, record payments or send anything.' },
+      h('div', { class: 'adm-form' },
+        h('p', { class: 'muted ai-p' }, 'Outside agents can work with your company’s data through Fishtape’s MCP server: look up and update records, run the CEC calculators and draft estimates for you to approve here.'),
+        h('ol', { class: 'ai-steps' },
+          h('li', null, 'An owner or admin creates an API key in Settings → Developer and API keys. Give it only the scopes the agent needs, for example ', h('code', null, 'items:read'), ', ', h('code', null, 'clients:read'), ' and ', h('code', null, 'estimates:write'), '.'),
+          h('li', null, 'Add the server to your agent with the key, as below. Keep the key secret: anyone with it can act for your company within its scopes.'),
+          h('li', null, 'Drafts the agent proposes appear under Drafts; you accept or discard them.')))),
+    ui.listGroup({ header: 'Set it up', footer: 'Other MCP clients: Streamable HTTP transport, POST only, header Authorization: Bearer <key>. Full guide: docs/ai/mcp.md.' },
+      h('div', { class: 'adm-form stack' },
+        copyRow(ui, 'Server URL', endpoint),
+        copyRow(ui, 'Claude Code', `claude mcp add --transport http fishtape ${endpoint} --header "Authorization: Bearer ft_live_YOUR_KEY"`),
+        copyRow(ui, 'Claude Desktop (claude_desktop_config.json)', JSON.stringify({ mcpServers: { fishtape: { command: 'npx', args: ['-y', 'mcp-remote', endpoint, '--header', 'Authorization:${FISHTAPE_KEY}'], env: { FISHTAPE_KEY: 'Bearer ft_live_YOUR_KEY' } } } }, null, 2)))),
+    ui.listGroup({}, ui.listRow({ icon: 'key', tone: 'gray', title: 'Developer and API keys', href: '#/developer' })));
 
   if (status.ok && status.canManage) host.append(settingsCard(ui, ctx, status));
   return host;
@@ -463,36 +468,31 @@ function providerCard(ui, ctx, status) {
   });
   const active = status.provider === 'gemini' ? 'Google Gemini' : 'Claude';
   const warn = status.provider === 'gemini' && status.gemini && !status.gemini.available;
-  return h('div', { class: 'card stack' },
-    h('h3', null, 'Which AI answers'),
-    h('p', { class: 'muted ai-p' }, 'The assistant and CEC helper can run on Claude (your own Anthropic key) or Google Gemini (Fishtape\'s shared key). Walkthrough transcription always uses Gemini.'),
-    h('label', { class: 'field' }, h('span', null, 'Provider'), sel),
-    h('p', { class: 'muted ai-p' }, `Currently answering with ${active}${status.model ? ` (${status.model})` : ''}.`,
-      warn ? ' No Gemini key is set yet — an admin adds it in HQ → Platform keys.' : ''));
+  return ui.listGroup({ header: 'Which AI answers', className: 'adm-form-group',
+    footer: `Currently answering with ${active}${status.model ? ` (${status.model})` : ''}.${warn ? ' No Gemini key is set yet — an admin adds it in HQ → Platform keys.' : ''} Walkthrough transcription always uses Gemini.` },
+  h('div', { class: 'adm-form' }, h('label', { class: 'field' }, h('span', null, 'Provider'), sel)));
 }
 
 function settingsCard(ui, ctx, status) {
   const { h } = ui;
   const provider = providerCard(ui, ctx, status);
   const cap = h('input', { class: 'input', type: 'number', min: '0', step: '1', value: String(Math.round(status.cap.monthlyCapCents / 100)), 'aria-label': 'Monthly cap in US dollars' });
-  const bg = h('input', { type: 'checkbox', checked: status.settings.backgroundEnabled });
-  const bgAi = h('input', { type: 'checkbox', checked: status.settings.backgroundAiDrafts });
+  const bg = switchRow(ui, { title: 'Run the daily background checks', checked: status.settings.backgroundEnabled, multiline: false });
+  const bgAi = switchRow(ui, { title: 'Let the assistant word overdue-invoice reminders', subtitle: 'Counts toward the cap', checked: status.settings.backgroundAiDrafts });
   const save = async () => {
     try {
-      await api('/api/v1/ai/settings', { method: 'PUT', body: { monthlyCapCents: Math.max(0, Math.round(Number(cap.value) * 100) || 0), backgroundEnabled: bg.checked, backgroundAiDrafts: bgAi.checked } });
+      await api('/api/v1/ai/settings', { method: 'PUT', body: { monthlyCapCents: Math.max(0, Math.round(Number(cap.value) * 100) || 0), backgroundEnabled: bg.input.checked, backgroundAiDrafts: bgAi.input.checked } });
       statusCache = null;
       ui.toast('AI settings saved', 'success');
     } catch (e) { ui.toast(e.message, 'error'); }
   };
   const billedBy = status.provider === 'gemini' ? 'Google' : 'Anthropic';
-  const spending = h('div', { class: 'card stack' },
-    h('h3', null, 'AI spending and background checks'),
-    h('p', { class: 'muted ai-p' }, `Calls use your company's own key and are billed by ${billedBy} in US dollars. Fishtape estimates the cost of each call and stops AI features for the rest of the month at your cap. This month so far: about ${usd(status.usage.costCents)} over ${status.usage.calls} calls.`),
-    h('label', { class: 'field' }, h('span', null, 'Monthly cap (US$)'), cap),
-    h('label', { class: 'field check' }, bg, h('span', null, 'Run the daily background checks')),
-    h('label', { class: 'field check' }, bgAi, h('span', null, 'Let the assistant word overdue-invoice reminders (counts toward the cap)')),
-    h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Save', { variant: 'primary', onClick: save })));
-  return h('div', { class: 'stack' }, provider, spending);
+  return h('div', { class: 'ai-settings' }, provider,
+    ui.listGroup({ header: 'AI spending', className: 'adm-form-group',
+      footer: `Calls use your company's own key and are billed by ${billedBy} in US dollars. Fishtape estimates the cost of each call and stops AI features for the rest of the month at your cap. This month so far: about ${usd(status.usage.costCents)} over ${status.usage.calls} calls.` },
+    h('div', { class: 'adm-form' }, h('label', { class: 'field' }, h('span', null, 'Monthly cap (US$)'), cap))),
+    ui.listGroup({ header: 'Background checks' }, bg, bgAi),
+    ui.listGroup({}, ui.listRow({ icon: 'save', tone: 'amber', title: 'Save AI settings', chevron: false, onClick: save })));
 }
 
 // ---------- "Ask Fishtape" on estimates, invoices and jobs ----------

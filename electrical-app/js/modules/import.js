@@ -36,26 +36,39 @@ function chooseStep(ctx, w, go) {
   if (!w.target) return ui.empty({ icon: 'lock', title: 'Nothing to import', text: 'Your role cannot add clients, items, jobs or employees.' });
   const presets = presetsFor(w.target);
   if (!presets.some((p) => p.id === w.presetId)) w.presetId = presets.find((p) => p.source === 'Generic')?.id || presets[0].id;
-  const fileBtn = ui.button('Choose a file', { variant: 'primary', icon: 'upload', onClick: async () => {
+  const pick = async () => {
     const file = await ui.pickFile('.csv,.tsv,.txt,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     if (file) readFile(ctx, w, file, go);
-  } });
-  return h('div', { class: 'stack' },
-    h('div', { class: 'imp-targets', role: 'radiogroup', 'aria-label': 'What to import' }, targets.map(([id, t]) => h('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(w.target === id), class: ['card', 'imp-target', w.target === id ? 'on' : null],
-      onClick: () => { w.target = id; w.presetId = null; go(); },
-    }, ui.icon({ clients: 'users', items: 'box', jobs: 'briefcase', employees: 'id-card' }[id], 22), h('strong', null, t.label),
-      h('span', { class: 'muted' }, { clients: 'Customers and contacts', items: 'Materials, devices and labour items', jobs: 'Open and past jobs', employees: 'Crew and office' }[id])))),
-    h('div', { class: 'card stack' },
-      h('label', { class: 'field' }, h('span', null, 'Exported from'),
-        h('select', { name: 'preset', onChange: (e) => { w.presetId = e.target.value; } }, presets.map((p) => h('option', { value: p.id, selected: p.id === w.presetId }, p.label)))),
-      h('p', { class: 'muted', style: { margin: '0' } }, 'CSV, tab-separated or Excel (.xlsx, first sheet). We recognise exports from Jobber, QuickBooks Online, Housecall Pro, Xero and Sage; any spreadsheet with a header row works too.'),
-      h('div', { class: 'row' }, fileBtn,
-        ui.button('Download a template', { icon: 'download', onClick: () => ui.download(`fishtape-${w.target}-template.csv`, toCSV(templateRows(w.target)), 'text/csv') })),
-      w.error ? h('div', { class: 'imp-error', role: 'alert' }, ui.icon('alert', 16), w.error) : null),
-    howTo(ui, w.presetId));
+  };
+  const ICON = { clients: 'users', items: 'box', jobs: 'briefcase', employees: 'id-card' };
+  const TONE = { clients: 'blue', items: 'teal', jobs: 'orange', employees: 'purple' };
+  const HINT = { clients: 'Customers and contacts', items: 'Materials, devices and labour items', jobs: 'Open and past jobs', employees: 'Crew and office' };
+  const targetRows = targets.map(([id, t]) => {
+    const on = w.target === id;
+    const row = ui.listRow({ icon: ICON[id], tone: TONE[id], title: t.label, subtitle: HINT[id], chevron: false,
+      accessory: h('span', { class: ['adm-check', on ? 'on' : null], 'aria-hidden': 'true' }, on ? ui.icon('check', 20) : null),
+      onClick: () => { w.target = id; w.presetId = null; go(); } });
+    const btn = row.querySelector('.ios-row');
+    btn.classList.add('imp-target');
+    if (on) btn.classList.add('on');
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(on));
+    return row;
+  });
+  const targetGroup = ui.listGroup({ header: 'What to import', className: 'imp-targets' }, targetRows);
+  targetGroup.querySelector('.ios-list').setAttribute('role', 'radiogroup');
+  targetGroup.querySelector('.ios-list').setAttribute('aria-label', 'What to import');
+  return h('div', null,
+    targetGroup,
+    ui.listGroup({ header: 'Your file', className: 'adm-form-group', footer: 'CSV, tab-separated or Excel (.xlsx, first sheet). We recognise exports from Jobber, QuickBooks Online, Housecall Pro, Xero and Sage; any spreadsheet with a header row works too.' },
+      h('div', { class: 'adm-form' }, h('label', { class: 'field' }, h('span', null, 'Exported from'),
+        h('select', { name: 'preset', onChange: (e) => { w.presetId = e.target.value; } }, presets.map((p) => h('option', { value: p.id, selected: p.id === w.presetId }, p.label)))))),
+    w.error ? h('div', { class: 'imp-error adm-note-wrap', role: 'alert' }, ui.icon('alert', 16), w.error) : null,
+    ui.listGroup({},
+      ui.listRow({ icon: 'download', tone: 'gray', title: 'Download a template', chevron: false, onClick: () => ui.download(`fishtape-${w.target}-template.csv`, toCSV(templateRows(w.target)), 'text/csv') })),
+    howTo(ui, w.presetId),
+    ui.actionBar({ label: 'Choose a file', icon: 'upload', onClick: pick }));
 }
-
 function howTo(ui, presetId) {
   const { h } = ui;
   const p = presetById(presetId);
@@ -69,9 +82,8 @@ function howTo(ui, presetId) {
     'sage-customers': ['In Sage Accounting: Contacts → Customers → Export (add Email to the list view first if it is missing). In Sage 50: File → Export → Customers (CUSTOMER.CSV).', 'Save or download the CSV.', 'Choose that file here.'],
   }[p?.id];
   if (!tips) return null;
-  return h('details', { class: 'card flat imp-howto' }, h('summary', null, `How to export from ${p.source}`), h('ol', null, tips.map((t) => h('li', null, t))));
+  return h('details', { class: 'imp-howto' }, h('summary', null, `How to export from ${p.source}`), h('ol', null, tips.map((t) => h('li', null, t))));
 }
-
 async function readFile(ctx, w, file, go) {
   w.error = null;
   if (file.size > 25 * 1024 * 1024) { w.error = 'That file is over 25 MB. Split it into smaller files.'; go(); return; }
@@ -102,6 +114,7 @@ function mapStep(ctx, w, go) {
   const t = TARGETS[w.target];
   const sample = (i) => { if (i < 0) return ''; for (const r of w.rows.slice(0, 20)) if (String(r[i] ?? '').trim()) return String(r[i]).slice(0, 60); return ''; };
   const hasDates = t.fields.some((f) => f.type === 'date');
+  // A wide editing grid: one Fishtape field per row, the column it comes from, an example value.
   const table = h('div', { class: 'table-wrap' }, h('table', { class: 'table imp-map' },
     h('thead', null, h('tr', null, h('th', null, 'Fishtape field'), h('th', null, 'Column in your file'), h('th', null, 'Example'))),
     h('tbody', null, t.fields.map((f) => {
@@ -115,23 +128,21 @@ function mapStep(ctx, w, go) {
     h('select', { name, onChange: (e) => onChange(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l))));
   const required = t.fields.filter((f) => f.required);
   const ok = () => required.every((f) => w.map[f.key] >= 0 || (w.target === 'clients' && (w.map.company >= 0 || w.map.firstName >= 0)) || (w.target === 'employees' && w.map.firstName >= 0));
-  return h('div', { class: 'stack' },
-    h('div', { class: 'card stack' },
-      h('div', { class: 'row' }, h('strong', { class: 'grow' }, `${w.fileName} · ${w.rows.length.toLocaleString()} rows`), ui.badge(presetById(w.presetId)?.label || 'Generic', 'info')),
-      table),
-    h('div', { class: 'card form-grid' },
+  return h('div', null,
+    ui.listGroup({ header: 'Your file' },
+      ui.listRow({ icon: 'file-text', tone: 'teal', title: w.fileName, subtitle: `${w.rows.length.toLocaleString()} rows`, badge: ui.badge(presetById(w.presetId)?.label || 'Generic', 'info') })),
+    ui.listGroup({ header: 'Match the columns', footer: required.length ? `Fields marked * are needed: ${required.map((f) => f.label).join(', ')}.` : null, className: 'imp-map-group' }, table),
+    ui.listGroup({ header: 'Options', className: 'adm-form-group' }, h('div', { class: 'adm-form form-grid' },
       opt('If a record already exists', 'mode', w.mode, [['skip', 'Skip it (keep what is in Fishtape)'], ['update', 'Update it with values from the file']], (v) => { w.mode = v; }),
       hasDates ? opt('Dates like 03/04/2026 mean', 'dateOrder', w.dateOrder, [['mdy', 'Month/day/year (March 4)'], ['dmy', 'Day/month/year (3 April)']], (v) => { w.dateOrder = v; }) : null,
       w.target === 'jobs' ? h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: w.createClients, onChange: (e) => { w.createClients = e.target.checked; } }), h('span', null, 'Add clients that are not in Fishtape yet')) : null,
-      w.target === 'items' ? h('p', { class: 'muted span-2', style: { margin: '0' } }, 'Units are tidied up (Each → ea, feet/LF → ft, per 100 ft → 100ft, per 1000 ft → 1000ft) so wire runs can price from them. Prices become exact cents.') : null),
-    h('div', { class: 'row' },
-      ui.button('Back', { variant: 'ghost', icon: 'chevron-left', onClick: () => { w.step = 'choose'; go(); } }), h('span', { class: 'grow' }),
-      ui.button('Check rows', { variant: 'primary', icon: 'check', onClick: () => {
-        if (!ok()) return ui.toast(`Pick a column for ${required.map((f) => f.label).join(', ')}`, 'error');
-        runPlan(ctx, w, go);
-      } })));
+      w.target === 'items' ? h('p', { class: 'muted span-2', style: { margin: '0' } }, 'Units are tidied up (Each → ea, feet/LF → ft, per 100 ft → 100ft, per 1000 ft → 1000ft) so wire runs can price from them. Prices become exact cents.') : null)),
+    ui.listGroup({}, ui.listRow({ icon: 'chevron-left', tone: 'gray', title: 'Choose another file', chevron: false, onClick: () => { w.step = 'choose'; go(); } })),
+    ui.actionBar({ label: 'Check rows', icon: 'check', onClick: () => {
+      if (!ok()) return ui.toast(`Pick a column for ${required.map((f) => f.label).join(', ')}`, 'error');
+      runPlan(ctx, w, go);
+    } }));
 }
-
 /** Validate and de-duplicate every row, in chunks with a progress bar. */
 async function runPlan(ctx, w, go) {
   const { store } = ctx;
@@ -161,10 +172,10 @@ function paintProgress(w) {
 
 function progressStep(ui, title) {
   const { h } = ui;
-  return h('div', { class: 'card stack', 'aria-busy': 'true' }, h('div', { class: 'row' }, h('strong', { class: 'grow' }, title), h('span', { class: 'muted imp-progress-label' }, '0%')),
-    h('div', { class: 'progress imp-progress' }, h('i', { style: { width: '0%' } })));
+  return ui.listGroup({ header: title, className: 'imp-progress-group' }, h('div', { class: 'adm-form', 'aria-busy': 'true' },
+    h('div', { class: 'row' }, h('span', { class: 'grow muted' }, 'Keep this screen open.'), h('span', { class: 'muted imp-progress-label' }, '0%')),
+    h('div', { class: 'progress imp-progress' }, h('i', { style: { width: '0%' } }))));
 }
-
 const ACTION_LABEL = { create: ['New', 'success'], update: ['Update', 'info'], skip: ['Skip', 'neutral'], error: ['Error', 'danger'] };
 
 function summaryCell(target, it) {
@@ -188,29 +199,30 @@ function previewStep(ctx, w, go) {
     ui.download(`${w.fileName.replace(/\.[^.]+$/, '')}-problems.csv`, toCSV(out), 'text/csv');
   };
   const n = s.create + s.update;
-  return h('div', { class: 'stack' },
+  return h('div', null,
     h('div', { class: 'grid imp-stats' },
       ui.stat({ label: 'New', value: s.create.toLocaleString(), tone: 'success' }),
       ui.stat({ label: 'Updates', value: s.update.toLocaleString() }),
       ui.stat({ label: 'Skipped (duplicates)', value: s.skip.toLocaleString() }),
       ui.stat({ label: 'Errors', value: s.error.toLocaleString(), tone: s.error ? 'danger' : null, hint: s.error ? 'not imported' : 'none' })),
-    h('div', { class: 'row' },
-      ui.tabs([{ id: 'all', label: 'All' }, { id: 'create', label: 'New' }, { id: 'update', label: 'Updates' }, { id: 'skip', label: 'Skipped' }, { id: 'error', label: 'Errors' }, { id: 'warn', label: 'Warnings' }],
-        w.filter, (f) => { w.filter = f; go(); }),
-      h('span', { class: 'grow' }),
-      problems.length ? ui.button('Download problem rows', { size: 'sm', icon: 'download', onClick: downloadProblems }) : null),
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table imp-preview' },
-      h('thead', null, h('tr', null, h('th', null, 'Row'), h('th', null, 'Result'), h('th', null, TARGETS[w.target].label), h('th', null, 'Notes'))),
-      h('tbody', null, shown.map((it) => h('tr', { class: it.action === 'error' ? 'imp-row-error' : null },
-        h('td', { class: 'num' }, String(it.line)), h('td', null, ui.badge(...ACTION_LABEL[it.action])),
-        h('td', null, summaryCell(w.target, it)),
-        h('td', { class: 'imp-notes' }, [...it.errors, ...it.warnings].join('; ') || '')))))),
-    rows.length > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${rows.length.toLocaleString()} rows.`) : null,
-    h('div', { class: 'row' },
-      ui.button('Back to columns', { variant: 'ghost', icon: 'chevron-left', onClick: () => { w.step = 'map'; go(); } }), h('span', { class: 'grow' }),
-      ui.button(n ? `Import ${n.toLocaleString()} record${n === 1 ? '' : 's'}` : 'Nothing to import', { variant: 'primary', icon: 'upload', disabled: !n, onClick: () => runImport(ctx, w, go) })));
+    h('div', { class: 'imp-filter' }, ui.tabs([{ id: 'all', label: 'All' }, { id: 'create', label: 'New' }, { id: 'update', label: 'Updates' }, { id: 'skip', label: 'Skipped' }, { id: 'error', label: 'Errors' }, { id: 'warn', label: 'Warnings' }],
+      w.filter, (f) => { w.filter = f; go(); })),
+    ui.listGroup({ header: `${TARGETS[w.target].label} · ${rows.length.toLocaleString()} row${rows.length === 1 ? '' : 's'}`, className: 'imp-preview',
+      footer: rows.length > shown.length ? `Showing ${shown.length} of ${rows.length.toLocaleString()} rows.` : null },
+    shown.length ? shown.map((it) => {
+      const row = ui.listRow({
+        leading: h('span', { class: 'imp-line num', 'aria-label': `Row ${it.line}` }, String(it.line)),
+        title: summaryCell(w.target, it) || '—', subtitle: [...it.errors, ...it.warnings].join('; ') || null, multiline: true,
+        badge: ui.badge(...ACTION_LABEL[it.action]), dataset: { line: String(it.line), result: it.action },
+      });
+      if (it.action === 'error') row.classList.add('imp-row-error');
+      return row;
+    }) : ui.listRow({ title: 'No rows here' })),
+    ui.listGroup({},
+      problems.length ? ui.listRow({ icon: 'download', tone: 'orange', title: 'Download problem rows', chevron: false, onClick: downloadProblems }) : null,
+      ui.listRow({ icon: 'chevron-left', tone: 'gray', title: 'Back to columns', chevron: false, onClick: () => { w.step = 'map'; go(); } })),
+    ui.actionBar({ label: n ? `Import ${n.toLocaleString()} record${n === 1 ? '' : 's'}` : 'Nothing to import', icon: 'upload', disabled: !n, onClick: () => runImport(ctx, w, go) }));
 }
-
 /** Reserve n document numbers at once (one settings write instead of n). */
 function reserveNumbers(store, kind, n) {
   const s = store.settings();
@@ -305,21 +317,21 @@ function doneStep(ctx, w, go) {
   const b = w.batch;
   const n = Object.values(b.created).reduce((s, a) => s + a.length, 0);
   const href = { clients: '#/clients', items: '#/inventory/book', jobs: '#/jobs?status=all', employees: '#/employees' }[w.target];
-  return h('div', { class: 'card stack imp-done' },
-    h('h3', null, b.undone ? 'Import undone' : 'Import finished'),
-    h('p', { style: { margin: '0' } }, `${n.toLocaleString()} new record${n === 1 ? '' : 's'}${b.updated.length ? `, ${b.updated.length.toLocaleString()} updated` : ''}${b.counts.skip ? `, ${b.counts.skip} skipped as duplicates` : ''}${b.counts.error ? `, ${b.counts.error} with errors left out` : ''}.`),
-    store.synced ? h('p', { class: 'muted', style: { margin: '0' } }, 'They sync to the server in the background; the sync button in the rail shows progress.') : null,
-    h('div', { class: 'row' },
-      ui.button(`Open ${TARGETS[w.target].label.toLowerCase()}`, { variant: 'primary', icon: 'chevron-right', href }),
-      b.undone ? null : ui.button('Undo this import', { variant: 'ghost danger', icon: 'undo', onClick: async () => {
+  const card = ui.statusCard({ tone: b.undone ? 'neutral' : 'success', icon: b.undone ? 'undo' : 'check', eyebrow: TARGETS[w.target].label,
+    title: b.undone ? 'Import undone' : 'Import finished',
+    meta: `${n.toLocaleString()} new record${n === 1 ? '' : 's'}${b.updated.length ? `, ${b.updated.length.toLocaleString()} updated` : ''}${b.counts.skip ? `, ${b.counts.skip} skipped as duplicates` : ''}${b.counts.error ? `, ${b.counts.error} with errors left out` : ''}.${store.synced ? ' They sync to the server in the background; the sync button shows progress.' : ''}` });
+  card.classList.add('imp-done');
+  return h('div', null, card,
+    ui.listGroup({},
+      ui.listRow({ icon: 'upload', tone: 'teal', title: 'Import another file', chevron: false, onClick: () => { Object.assign(w, freshWizard(w.target)); go(); } }),
+      b.undone ? null : ui.listRow({ title: 'Undo this import', danger: true, onClick: async () => {
         if (!(await ui.confirmDialog(`Remove the ${n.toLocaleString()} records this import added${b.updated.length ? ` and put back the ${b.updated.length} it changed` : ''}?`, { title: 'Undo import', okLabel: 'Undo import' }))) return;
         const r = await undoBatch(store, b.id);
         if (r) { b.undone = new Date().toISOString(); ui.toast(`Undone: ${r.removed} removed, ${r.restored} restored`, 'success'); }
         go();
-      } }),
-      ui.button('Import another file', { variant: 'ghost', icon: 'upload', onClick: () => { Object.assign(w, freshWizard(w.target)); go(); } })));
+      } })),
+    ui.actionBar({ label: `Open ${TARGETS[w.target].label.toLowerCase()}`, icon: 'chevron-right', href }));
 }
-
 const freshWizard = (target = 'clients') => ({ step: 'choose', target, presetId: null, mode: 'skip', dateOrder: 'mdy', createClients: true, rows: [], headers: [], map: {}, plan: [], error: null });
 
 function importTab(ctx, host, w) {
@@ -340,23 +352,21 @@ function historyTab(ctx, host) {
   const { h } = ui;
   const draw = () => {
     const list = store.meta(BATCHES) || [];
-    ui.clear(host).append(list.length ? h('div', { class: 'list card flat', style: { padding: '0' } }, list.map((b) => {
+    ui.clear(host).append(list.length ? ui.listGroup({ header: 'Recent imports', footer: 'The last ten imports on this device. Undo works on the device that ran the import, and only removes records the import added.' }, list.map((b) => {
       const n = Object.values(b.created).reduce((s, a) => s + a.length, 0);
-      return h('div', { class: 'list-row' },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, `${TARGETS[b.target]?.label || b.target} from ${b.file}`),
-          h('div', { class: 'meta' }, `${ui.fmtDateTime(b.at)} · ${n} new · ${b.updated.length} updated${b.undone ? ` · undone ${ui.fmtDateTime(b.undone)}` : ''}`)),
-        b.undone ? ui.badge('Undone') : ui.button('Undo', { size: 'sm', variant: 'ghost danger', icon: 'undo', onClick: async () => {
+      return ui.listRow({ icon: 'upload', tone: b.undone ? 'gray' : 'teal', title: `${TARGETS[b.target]?.label || b.target} from ${b.file}`, multiline: true,
+        subtitle: `${ui.fmtDateTime(b.at)} · ${n} new · ${b.updated.length} updated${b.undone ? ` · undone ${ui.fmtDateTime(b.undone)}` : ''}`,
+        badge: b.undone ? ui.badge('Undone') : null,
+        accessory: b.undone ? null : ui.button('Undo', { size: 'sm', variant: 'ghost danger', icon: 'undo', onClick: async () => {
           if (!(await ui.confirmDialog(`Undo the import of ${b.file}? ${n} added records are removed${b.updated.length ? ` and ${b.updated.length} changed ones put back` : ''}.`, { title: 'Undo import', okLabel: 'Undo import' }))) return;
           const r = await undoBatch(store, b.id);
           if (r) ui.toast(`Undone: ${r.removed} removed, ${r.restored} restored`, 'success');
           draw();
-        } }));
-    })) : ui.empty({ icon: 'upload', title: 'No imports yet', text: 'The last ten imports on this device are listed here, each with Undo.' }),
-    h('p', { class: 'muted' }, 'Undo works on the device that ran the import, and only removes records the import added.'));
+        } }) });
+    })) : ui.empty({ icon: 'upload', title: 'No imports yet', text: 'The last ten imports on this device are listed here, each with Undo.' }));
   };
   draw();
 }
-
 // ---------------------------------------------------------------------------------------
 // accounting export
 
@@ -399,7 +409,6 @@ function exportTab(ctx, host) {
     if (!canInvoices) return;
     const keys = taxKeysUsed(data().invoices);
     codesHost.append(keys.length ? h('div', { class: 'stack' },
-      h('strong', null, 'QuickBooks tax codes'),
       h('p', { class: 'muted', style: { margin: '0' } }, 'Each line gets the tax code for the taxes charged on it. Use the names in your QuickBooks tax list (Taxes → Sales tax settings); the import wizard lets you match them again.'),
       h('div', { class: 'form-grid' }, keys.map((k) => field(`${k.ids.join(' + ') || 'No tax'}${k.province ? ` (${k.province})` : ''}`,
         h('input', { value: opts.codes[k.key] || DEFAULT_TAX_CODES[k.key] || k.default, dataset: { taxKey: k.key }, onChange: (e) => { opts.codes[k.key] = e.target.value.trim(); save(); } }), `e.g. ${k.example}`)))) : h('p', { class: 'muted' }, 'No invoices in this date range.'));
@@ -432,38 +441,35 @@ function exportTab(ctx, host) {
     }
   };
 
+  const exportRow = (what, title, icon, tone) => ui.listRow({ icon, tone, title, chevron: false, onClick: () => run(what), dataset: { export: what } });
   out.append(
-    h('div', { class: 'card stack' },
-      h('h3', null, 'What to export'),
-      h('div', { class: 'form-grid' },
-        field('From (invoice or payment date)', inp('from', 'date')),
-        field('To', inp('to', 'date')),
-        field('Date format', h('select', { onChange: (e) => { opts.dateFormat = e.target.value; save(); } }, ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map((f) => h('option', { value: f, selected: f === opts.dateFormat }, f))), 'Pick the same format in the QuickBooks import wizard'),
-        field('Payments deposit to', inp('depositTo'), 'The QuickBooks account payments land in'),
-        field('Product/service for material lines', inp('material', 'text', opts.items), 'Must match an item in QuickBooks exactly'),
-        field('Product/service for labour lines', inp('labour', 'text', opts.items)),
-        field('Product/service for other lines', inp('other', 'text', opts.items)),
-        // Deposit and interest lines on their own products (r1-get-paid.md 9.2); the import refuses negative lines.
-        field('Product/service for deposit lines', inp('deposit', 'text', opts.items)),
-        field('Product/service for interest lines', inp('interest', 'text', opts.items)),
-        h('label', { class: 'field check' }, h('input', { type: 'checkbox', onChange: (e) => { opts.includeDrafts = e.target.checked; drawCodes(); } }), h('span', null, 'Include draft invoices'))),
-      codesHost,
-      h('div', { class: 'row imp-export-buttons' },
-        auth.can('clients') ? ui.button('Customers (QuickBooks)', { icon: 'download', onClick: () => run('customers') }) : null,
-        canInvoices ? ui.button('Invoices (QuickBooks)', { variant: 'primary', icon: 'download', onClick: () => run('invoices') }) : null,
-        canInvoices ? ui.button('Payments', { icon: 'download', onClick: () => run('payments') }) : null,
-        canInvoices ? ui.button('Invoice summary (any software)', { icon: 'download', onClick: () => run('generic') }) : null),
-      results),
-    h('div', { class: 'card stack imp-steps' },
-      h('h3', null, 'Bringing it into QuickBooks Online'),
-      h('ol', null,
+    ui.listGroup({ header: 'What to export', className: 'adm-form-group' }, h('div', { class: 'adm-form form-grid' },
+      field('From (invoice or payment date)', inp('from', 'date')),
+      field('To', inp('to', 'date')),
+      field('Date format', h('select', { onChange: (e) => { opts.dateFormat = e.target.value; save(); } }, ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map((f) => h('option', { value: f, selected: f === opts.dateFormat }, f))), 'Pick the same format in the QuickBooks import wizard'),
+      field('Payments deposit to', inp('depositTo'), 'The QuickBooks account payments land in'),
+      field('Product/service for material lines', inp('material', 'text', opts.items), 'Must match an item in QuickBooks exactly'),
+      field('Product/service for labour lines', inp('labour', 'text', opts.items)),
+      field('Product/service for other lines', inp('other', 'text', opts.items)),
+      // Deposit and interest lines on their own products (r1-get-paid.md 9.2); the import refuses negative lines.
+      field('Product/service for deposit lines', inp('deposit', 'text', opts.items)),
+      field('Product/service for interest lines', inp('interest', 'text', opts.items)),
+      h('label', { class: 'field check' }, h('input', { type: 'checkbox', onChange: (e) => { opts.includeDrafts = e.target.checked; drawCodes(); } }), h('span', null, 'Include draft invoices')))),
+    canInvoices ? ui.listGroup({ header: 'Tax codes', className: 'adm-form-group' }, h('div', { class: 'adm-form' }, codesHost)) : null,
+    ui.listGroup({ header: 'Download', className: 'imp-export-buttons', footer: 'Files download to this device; bigger ranges come in parts.' },
+      auth.can('clients') ? exportRow('customers', 'Customers (QuickBooks)', 'users', 'blue') : null,
+      canInvoices ? exportRow('invoices', 'Invoices (QuickBooks)', 'receipt', 'green') : null,
+      canInvoices ? exportRow('payments', 'Payments', 'dollar', 'green') : null,
+      canInvoices ? exportRow('generic', 'Invoice summary (any software)', 'file-text', 'gray') : null),
+    results,
+    ui.listGroup({ header: 'Bringing it into QuickBooks Online', className: 'imp-steps', footer: 'Formats checked against Intuit’s help pages on 2026-10-19. Negative lines (discounts, credits) can’t be imported; those invoices are listed so you can enter them by hand.' },
+      h('div', { class: 'adm-form' }, h('ol', null,
         h('li', null, 'Import customers first: QuickBooks gear → Import data → Customers → upload the customers file → map the fields → Import. Up to 1,000 rows per file; larger exports come in parts.'),
         h('li', null, 'Make sure the products/services named above exist in QuickBooks (Sales → Products and services), with the income account you want.'),
         h('li', null, 'Turn on custom transaction numbers (Settings → Account and settings → Sales) so your invoice numbers are kept.'),
         h('li', null, 'Import invoices: gear → Import data → Invoices → upload the invoices file. Choose the date format above, choose "Exclusive of tax", and match each tax code to yours. QuickBooks takes 100 invoices and 1,000 lines per file; bigger ranges download in parts.'),
         h('li', null, 'Payments: QuickBooks has no payments import. Use the payments file as your list for + New → Receive payment, or load it with an add-on such as SaasAnt (the columns follow its Received Payments template).'),
-        h('li', null, 'Check a few invoice totals. QuickBooks works out tax itself and can differ from Fishtape by a cent on some invoices.')),
-      h('p', { class: 'muted', style: { margin: '0' } }, 'Formats checked against Intuit’s help pages on 2026-10-19. Negative lines (discounts, credits) can’t be imported; those invoices are listed so you can enter them by hand.')));
+        h('li', null, 'Check a few invoice totals. QuickBooks works out tax itself and can differ from Fishtape by a cent on some invoices.')))));
   host.append(out);
   drawCodes();
 }
@@ -480,10 +486,10 @@ export default {
     const { ui } = ctx;
     const { h } = ui;
     const tab = ['export', 'history'].includes(ctx.params[0]) ? ctx.params[0] : 'import';
-    const body = h('div');
-    root.append(ui.page({ title: 'Import & export', subtitle: 'Bring your clients, price book, jobs and crew in; send invoices and payments to your bookkeeping' },
-      h('div', { class: 'row', style: { marginBottom: 'var(--s4)' } }, ui.tabs([{ id: 'import', label: 'Import' }, { id: 'export', label: 'Accounting export' }, { id: 'history', label: 'History' }], tab,
-        (t) => ctx.nav(t === 'import' ? '#/import' : `#/import/${t}`))),
+    const body = h('div', { class: 'imp-body' });
+    root.append(ui.page({ title: 'Import & export', subtitle: 'Bring your clients, price book, jobs and crew in; send invoices and payments to your bookkeeping', className: 'is-reading imp-page' },
+      h('div', { class: 'imp-seg' }, ui.segmented([{ id: 'import', label: 'Import' }, { id: 'export', label: 'Export' }, { id: 'history', label: 'History' }], tab,
+        (t) => ctx.nav(t === 'import' ? '#/import' : `#/import/${t}`), { label: 'Import or export' })),
       body));
     if (tab === 'export') exportTab(ctx, body);
     else if (tab === 'history') historyTab(ctx, body);
@@ -493,5 +499,4 @@ export default {
     }
   },
 };
-
 export { PRESETS };

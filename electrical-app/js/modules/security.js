@@ -90,11 +90,15 @@ export default {
   render(root, ctx) {
     const { store, ui, auth } = ctx;
     const { h } = ui;
-    let tab = ctx.query.tab || 'access';
+    const TABS = [{ id: 'access', label: 'Access' }, { id: 'log', label: 'Activity' }, { id: 'audits', label: 'Audits' }];
+    let tab = TABS.some((t) => t.id === ctx.query.tab) ? ctx.query.tab : 'access';
     const filters = { user: '', action: '', coll: '', from: ui.today(-30), to: ui.today() };
-    const head = h('div', { class: 'grid stat-grid' });
-    const tabsHost = h('div', { class: 'row', style: { marginBottom: '16px' } });
-    const body = h('div', { class: 'stack' });
+    const head = h('div');
+    const segHost = h('div', { class: 'sec-seg' });
+    const body = h('div');
+    let bar = null;
+    let pageEl = null;
+    const TONE_TILE = { danger: 'red', warning: 'orange', neutral: 'gray' };
 
     const empName = (() => { const m = Object.fromEntries(store.list('employees').map((e) => [e.id, e.name])); return (id) => (id ? m[id] || 'Removed user' : 'System'); })();
 
@@ -104,36 +108,44 @@ export default {
       const findings = accessFindings(store, ui.daysUntil);
       const failed = store.count('auditLog', (a) => a.action === 'sign-in-failed' && ui.daysUntil(a.at) > -30);
       const deletes = store.count('auditLog', (a) => a.action === 'delete' && ui.daysUntil(a.at) > -7);
-      head.append(
-        ui.stat({ label: 'Security score', value: `${score}/100`, tone: score >= 85 ? 'success' : score >= 65 ? 'accent' : 'danger', hint: 'From access findings and audit results' }),
-        ui.stat({ label: 'Access findings', value: findings.length, tone: findings.length ? 'accent' : 'success' }),
-        ui.stat({ label: 'Failed sign-ins (30d)', value: failed, tone: failed ? 'danger' : null }),
-        ui.stat({ label: 'Deletes (7d)', value: deletes }));
+      head.append(ui.statusCard({
+        tone: score >= 85 ? 'success' : score >= 65 ? 'warning' : 'danger', icon: 'shield-check', eyebrow: 'Security score', label: 'Security score',
+        title: `${score} out of 100`,
+        meta: `${findings.length} access finding${findings.length === 1 ? '' : 's'} · ${failed} failed sign-in${failed === 1 ? '' : 's'} in 30 days · ${deletes} delete${deletes === 1 ? '' : 's'} in 7 days. From access findings and audit results.`,
+        dataset: { securityScore: String(score) },
+      }));
+    }
+
+    function roleMatrix() {
+      const roles = Object.keys(ROLES);
+      const yes = ui.icon('check', 16);
+      const s = ui.openSheet({ title: 'What each role can do', wide: true,
+        body: h('div', { class: 'table-wrap' }, h('table', { class: 'table perm-matrix' },
+          h('thead', null, h('tr', null, h('th', null, 'Area'), roles.map((r) => h('th', { class: 'center' }, ROLES[r].label)))),
+          h('tbody', null, PERMS.map((p) => h('tr', null, h('td', null, PERM_LABEL[p] || p),
+            roles.map((r) => h('td', { class: 'center' }, ROLES[r].perms.includes(p) ? yes.cloneNode(true) : h('span', { class: 'muted', 'aria-label': 'no' }, '·')))))))),
+        actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })] });
     }
 
     function access() {
       const emps = store.list('employees').sort((a, b) => (a.active === false) - (b.active === false) || a.name.localeCompare(b.name));
       const findings = accessFindings(store, ui.daysUntil);
-      body.append(...ui.section('Findings', findings.length
-        ? h('div', { class: 'list' }, findings.map((f) => h('div', { class: 'list-row' }, ui.icon(f.tone === 'danger' ? 'alert' : 'info', 18), h('div', { class: 'grow' }, f.text), ui.badge(f.tone === 'danger' ? 'High' : f.tone === 'warning' ? 'Medium' : 'Low', f.tone === 'neutral' ? 'neutral' : f.tone))))
-        : h('div', { class: 'card' }, h('span', { class: 'row' }, ui.icon('check', 18), 'No access findings. Nice.'))));
-      body.append(...ui.section('People and roles', ui.table({
-        columns: [
-          { key: 'name', label: 'Person', render: (e) => h('span', { class: 'row' }, h('span', { class: 'avatar', style: { background: e.color || '#5f5a51' } }, ui.initials(e.name)), h('strong', null, e.name)), sort: (e) => e.name },
-          { key: 'role', label: 'Role', render: (e) => ROLES[e.role]?.label || e.role, sort: (e) => e.role },
-          { key: 'status', label: 'Status', render: (e) => ui.statusBadge(e.active === false ? 'closed' : 'active') },
-          { key: 'pin', label: 'PIN', render: (e) => (e.pin ? ui.badge('Set', 'success') : ui.badge('None', 'warning')) },
-          { key: 'perms', label: 'Permissions', render: (e) => `${(ROLES[e.role]?.perms || []).length} of ${PERMS.length}`, align: 'right' },
-        ],
-        rows: emps,
-        empty: ui.empty({ icon: 'users', title: 'No employees' }),
-      })));
-      const roles = Object.keys(ROLES);
-      const yes = ui.icon('check', 16);
-      body.append(...ui.section('What each role can do', h('div', { class: 'table-wrap' }, h('table', { class: 'table perm-matrix' },
-        h('thead', null, h('tr', null, h('th', null, 'Area'), roles.map((r) => h('th', { class: 'center' }, ROLES[r].label)))),
-        h('tbody', null, PERMS.map((p) => h('tr', null, h('td', null, PERM_LABEL[p] || p),
-          roles.map((r) => h('td', { class: 'center' }, ROLES[r].perms.includes(p) ? yes.cloneNode(true) : h('span', { class: 'muted', 'aria-label': 'no' }, '·'))))))))));
+      body.append(
+        ui.listGroup({ header: 'Findings', footer: findings.length ? null : 'No access findings. Nice.' },
+          findings.length ? findings.map((f) => ui.listRow({ icon: f.tone === 'danger' ? 'alert' : 'info', tone: TONE_TILE[f.tone] || 'gray', title: f.text, multiline: true,
+            badge: ui.badge(f.tone === 'danger' ? 'High' : f.tone === 'warning' ? 'Medium' : 'Low', f.tone === 'neutral' ? 'neutral' : f.tone),
+            href: f.id ? `#/employees/${f.id}` : null }))
+            : ui.listRow({ icon: 'check', tone: 'green', title: 'Nothing to fix' })),
+        ui.listGroup({ header: `People and roles · ${emps.length}` },
+          emps.length ? emps.map((e) => ui.listRow({
+            leading: h('span', { class: 'avatar sec-avatar', style: { background: e.color || '#5f5a51' }, 'aria-hidden': 'true' }, ui.initials(e.name)),
+            title: e.name, subtitle: `${ROLES[e.role]?.label || e.role} · ${(ROLES[e.role]?.perms || []).length} of ${PERMS.length} areas${e.pin ? ' · PIN set' : ''}`,
+            badge: e.active === false ? ui.statusBadge('closed') : e.pin ? null : ui.badge('No PIN', 'warning'),
+            href: `#/employees/${e.id}`, dataset: { employee: e.id },
+          })) : ui.listRow({ title: 'No employees' })),
+        ui.listGroup({},
+          ui.listRow({ icon: 'grid', tone: 'blue', title: 'What each role can do', onClick: roleMatrix }),
+          ui.listRow({ icon: 'id-card', tone: 'purple', title: 'Manage people', href: '#/employees' })));
     }
 
     function logRows() {
@@ -145,35 +157,41 @@ export default {
           && (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to);
       }).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
     }
+    const actionTone = (a) => (/delete|failed|revoke|locked/.test(a) ? 'danger' : /create|add/.test(a) ? 'success' : 'neutral');
+    const sourceSeg = () => (auth.synced ? h('div', { class: 'sec-source' }, ui.segmented([{ id: 'server', label: 'Company' }, { id: 'device', label: 'This device' }], source, (t) => { source = t; draw(); }, { label: 'Which log' })) : null);
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
     // Signed in: the company's audit log from the server (every device, the API and agents),
-    // newest first, 200 at a time. "This device" shows the local log as before.
+    // newest first, 200 at a time. "This device" shows the local log.
     let source = auth.synced ? 'server' : 'device';
     function serverActivity() {
       const f = { action: '', coll: '' };
       let rows = [], cursor = null, loading = false;
       const host = h('div');
-      const input = (label, key, ph) => h('label', { class: 'field' }, h('span', null, label), h('input', { value: f[key], placeholder: ph, onChange: (e) => { f[key] = e.target.value.trim(); rows = []; cursor = null; load(); } }));
-      body.append(h('div', { class: 'card log-filters' }, h('div', { class: 'form-grid' }, input('Action', 'action', 'e.g. record.delete'), input('Area', 'coll', 'e.g. invoices'),
-        h('div', { class: 'field' }, h('span', null, 'Source'), ui.tabs([{ id: 'server', label: 'Company (server)' }, { id: 'device', label: 'This device' }], source, (t) => { source = t; draw(); })))), host);
+      const filterSheet = () => {
+        const action = h('input', { class: 'input', value: f.action, placeholder: 'e.g. record.delete', 'aria-label': 'Action' });
+        const coll = h('input', { class: 'input', value: f.coll, placeholder: 'e.g. invoices', 'aria-label': 'Area' });
+        const s = ui.openSheet({ title: 'Filter the log', body: h('div', { class: 'stack' }, h('label', { class: 'field' }, h('span', null, 'Action'), action), h('label', { class: 'field' }, h('span', null, 'Area'), coll)),
+          actions: [ui.button('Clear', { variant: 'ghost', onClick: () => { f.action = ''; f.coll = ''; s.close(); rows = []; cursor = null; load(); } }), h('span', { class: 'grow' }),
+            ui.button('Show entries', { variant: 'primary', onClick: () => { f.action = action.value.trim(); f.coll = coll.value.trim(); s.close(); rows = []; cursor = null; load(); } })] });
+      };
+      body.append(sourceSeg(), host);
       const paint = (err) => {
-        h(ui.clear(host), null, h('div', { class: 'row', style: { margin: '8px 0' } }, h('span', { class: 'muted' }, err ? err.message : `${rows.length} entries${cursor ? ' loaded' : ''}`), h('span', { class: 'grow' }),
-          rows.length ? ui.button('Export CSV', { icon: 'download', size: 'sm', onClick: () => {
-            const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-            ui.download(`audit-log-${ui.today()}.csv`, [['when', 'who', 'kind', 'action', 'area', 'record', 'detail'].join(','), ...rows.map((a) => [a.at, a.actorLabel, a.actorType, a.action, a.collection, a.recordId, a.summary].map(esc).join(','))].join('\n'), 'text/csv');
-            store.log('export', `Audit log CSV (${rows.length} rows)`, 'auditLog');
-          } }) : null),
-        ui.table({
-          columns: [
-            { key: 'at', label: 'When', render: (a) => ui.fmtDateTime(a.at) },
-            { key: 'who', label: 'Who', render: (a) => h('span', null, a.actorLabel || 'System', a.actorType && a.actorType !== 'user' ? h('span', { class: 'muted' }, ` (${a.actorType.replace('_', ' ')})`) : null) },
-            { key: 'action', label: 'Action', render: (a) => ui.badge(a.action, /delete|failed|revoke|locked/.test(a.action) ? 'danger' : /create|add/.test(a.action) ? 'success' : 'neutral') },
-            { key: 'collection', label: 'Area', render: (a) => a.collection || '—' },
-            { key: 'summary', label: 'Detail', render: (a) => h('span', { class: 'log-summary' }, a.summary || '—') },
-          ],
-          rows, empty: ui.empty({ icon: 'activity', title: loading ? 'Loading…' : 'No matching entries' }),
-        }),
-        cursor ? h('div', { class: 'row' }, ui.button('Load more', { size: 'sm', onClick: load })) : null);
+        const filterText = [f.action, f.coll].filter(Boolean).join(' · ');
+        h(ui.clear(host), null,
+          ui.listGroup({},
+            ui.listRow({ icon: 'filter', tone: 'gray', title: 'Filter', value: filterText || 'Everything', onClick: filterSheet }),
+            rows.length ? ui.listRow({ icon: 'download', tone: 'blue', title: 'Export CSV', chevron: false, onClick: () => {
+              ui.download(`audit-log-${ui.today()}.csv`, [['when', 'who', 'kind', 'action', 'area', 'record', 'detail'].join(','), ...rows.map((a) => [a.at, a.actorLabel, a.actorType, a.action, a.collection, a.recordId, a.summary].map(esc).join(','))].join('\n'), 'text/csv');
+              store.log('export', `Audit log CSV (${rows.length} rows)`, 'auditLog');
+            } }) : null),
+          ui.listGroup({ header: err ? 'Not loaded' : loading && !rows.length ? 'Loading…' : `${rows.length} entries${cursor ? ' loaded' : ''}`, footer: err ? err.message : null, className: 'sec-log' },
+            rows.length ? rows.map((a) => ui.listRow({
+              title: a.summary || a.action, multiline: true, dataset: { audit: a.action },
+              subtitle: [a.actorLabel || 'System', a.actorType && a.actorType !== 'user' ? a.actorType.replace('_', ' ') : null, a.collection, ui.fmtDateTime(a.at)].filter(Boolean).join(' · '),
+              badge: ui.badge(a.action, actionTone(a.action)),
+            })) : ui.listRow({ title: loading ? 'Loading…' : 'No matching entries' })),
+          cursor ? ui.listGroup({}, ui.listRow({ title: 'Load more', chevron: false, onClick: load })) : null);
       };
       async function load() {
         loading = true; paint();
@@ -193,39 +211,38 @@ export default {
       if (source === 'server') return serverActivity();
       const all = store.list('auditLog');
       const uniq = (k) => [...new Set(all.map((a) => a[k]).filter(Boolean))].sort();
-      const sel = (label, key, opts) => {
-        const s = h('select', { 'aria-label': label, onChange: (e) => { filters[key] = e.target.value; drawLog(); } },
-          h('option', { value: '' }, `All ${label.toLowerCase()}s`), opts.map((o) => h('option', { value: o.value, selected: filters[key] === o.value }, o.label)));
-        return h('label', { class: 'field' }, h('span', null, label), s);
-      };
-      const date = (label, key) => h('label', { class: 'field' }, h('span', null, label), h('input', { type: 'date', value: filters[key], onChange: (e) => { filters[key] = e.target.value; drawLog(); } }));
       const userOpts = [...store.list('employees').map((e) => ({ value: e.id, label: e.name })), { value: 'system', label: 'System' }];
-      body.append(h('div', { class: 'card log-filters' }, h('div', { class: 'form-grid' },
-        sel('User', 'user', userOpts), sel('Action', 'action', uniq('action').map((a) => ({ value: a, label: a }))),
-        sel('Area', 'coll', uniq('collection').map((a) => ({ value: a, label: a }))), date('From', 'from'), date('To', 'to'),
-        auth.synced ? h('div', { class: 'field' }, h('span', null, 'Source'), ui.tabs([{ id: 'server', label: 'Company (server)' }, { id: 'device', label: 'This device' }], source, (t) => { source = t; draw(); })) : null)));
+      const filterSheet = () => {
+        const sel = (label, key, opts) => h('label', { class: 'field' }, h('span', null, label), h('select', { 'aria-label': label, dataset: { key } },
+          h('option', { value: '' }, `All ${label.toLowerCase()}s`), opts.map((o) => h('option', { value: o.value, selected: filters[key] === o.value }, o.label))));
+        const date = (label, key) => h('label', { class: 'field' }, h('span', null, label), h('input', { type: 'date', value: filters[key], dataset: { key } }));
+        const form = h('div', { class: 'form-grid' }, sel('User', 'user', userOpts), sel('Action', 'action', uniq('action').map((a) => ({ value: a, label: a }))),
+          sel('Area', 'coll', uniq('collection').map((a) => ({ value: a, label: a }))), date('From', 'from'), date('To', 'to'));
+        const s = ui.openSheet({ title: 'Filter the log', body: form,
+          actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }), h('span', { class: 'grow' }), ui.button('Show entries', { variant: 'primary', onClick: () => {
+            for (const el of form.querySelectorAll('[data-key]')) filters[el.dataset.key] = el.value;
+            s.close(); drawLog();
+          } })] });
+      };
       const logHost = h('div');
-      body.append(logHost);
+      body.append(sourceSeg(), logHost);
       function drawLog() {
         ui.clear(logHost);
         const rows = logRows();
         const shown = rows.slice(0, 300);
-        logHost.append(h('div', { class: 'row', style: { margin: '8px 0' } }, h('span', { class: 'muted' }, `${rows.length} entries${rows.length > shown.length ? ` · showing latest ${shown.length}` : ''}`),
-          h('span', { class: 'grow' }), ui.button('Export CSV', { icon: 'download', size: 'sm', onClick: () => exportCsv(rows) })));
-        logHost.append(ui.table({
-          columns: [
-            { key: 'at', label: 'When', render: (a) => ui.fmtDateTime(a.at), sort: (a) => a.at },
-            { key: 'user', label: 'Who', render: (a) => empName(a.userId), sort: (a) => empName(a.userId) },
-            { key: 'action', label: 'Action', render: (a) => ui.badge(a.action, a.action === 'delete' || a.action === 'sign-in-failed' ? 'danger' : a.action === 'create' ? 'success' : 'neutral') },
-            { key: 'collection', label: 'Area' },
-            { key: 'summary', label: 'Detail', render: (a) => h('span', { class: 'log-summary' }, a.summary || '—') },
-          ],
-          rows: shown,
-          empty: ui.empty({ icon: 'activity', title: 'No activity in this range' }),
-        }));
+        const filterText = [filters.user ? empName(filters.user === 'system' ? null : filters.user) : null, filters.action, filters.coll, `${filters.from || '…'} to ${filters.to || '…'}`].filter(Boolean).join(' · ');
+        logHost.append(
+          ui.listGroup({},
+            ui.listRow({ icon: 'filter', tone: 'gray', title: 'Filter', value: filterText, onClick: filterSheet }),
+            ui.listRow({ icon: 'download', tone: 'blue', title: 'Export CSV', chevron: false, onClick: () => exportCsv(rows) })),
+          ui.listGroup({ header: `${rows.length} entries${rows.length > shown.length ? ` · showing latest ${shown.length}` : ''}`, className: 'sec-log' },
+            shown.length ? shown.map((a) => ui.listRow({
+              title: a.summary || a.action, multiline: true, dataset: { audit: a.action },
+              subtitle: [empName(a.userId), a.collection, ui.fmtDateTime(a.at)].filter(Boolean).join(' · '),
+              badge: ui.badge(a.action, a.action === 'delete' || a.action === 'sign-in-failed' ? 'danger' : a.action === 'create' ? 'success' : 'neutral'),
+            })) : ui.listRow({ title: 'No activity in this range' })));
       }
       function exportCsv(rows) {
-        const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const lines = [['when', 'user', 'action', 'area', 'record', 'detail'].join(',')];
         for (const a of rows) lines.push([a.at, empName(a.userId), a.action, a.collection, a.recordId, a.summary].map(esc).join(','));
         ui.download(`activity-log-${ui.today()}.csv`, lines.join('\n'), 'text/csv');
@@ -236,24 +253,23 @@ export default {
 
     function audits() {
       const rows = store.list('checklists', (c) => c.kind === 'security');
-      body.append(checklistCards(ctx, rows, ui.empty({ icon: 'shield-check', title: 'No security audits yet', text: 'Run a quarterly review, or onboard and offboard people with a checklist.',
-        action: ui.button('New audit', { variant: 'primary', icon: 'plus', onClick: () => newChecklistFromTemplate(ctx, 'security', SECURITY_TEMPLATES) }) })));
+      body.append(checklistCards(ctx, rows, ui.empty({ icon: 'shield-check', title: 'No security audits yet', text: 'Run a quarterly review, or onboard and offboard people with a checklist.' })));
     }
 
-    const TABS = [{ id: 'access', label: 'Access review' }, { id: 'log', label: 'Activity log' }, { id: 'audits', label: 'Audits' }];
     function draw() {
       drawHead();
-      ui.clear(tabsHost);
-      ui.h(tabsHost, null, ui.tabs(TABS, tab, (t) => { tab = t; draw(); }), h('span', { class: 'grow' }),
-        tab === 'audits' ? ui.button('New audit', { variant: 'primary', icon: 'plus', onClick: () => newChecklistFromTemplate(ctx, 'security', SECURITY_TEMPLATES) }) : null,
-        tab === 'access' ? ui.button('Manage people', { icon: 'id-card', href: '#/employees' }) : null);
+      ui.clear(segHost).append(ui.segmented(TABS, tab, (t) => { tab = t; history.replaceState(null, '', `#/security${t === 'access' ? '' : `?tab=${t}`}`); draw(); }, { label: 'Security sections' }));
       ui.clear(body);
       ({ access, log: activity, audits })[tab]();
+      // The one action: a new audit, on the Audits tab (appended to the page so it stays in reach).
+      bar?.remove(); bar = null;
+      if (tab === 'audits' && pageEl) { bar = ui.actionBar({ label: 'New audit', icon: 'plus', onClick: () => newChecklistFromTemplate(ctx, 'security', SECURITY_TEMPLATES) }); pageEl.append(bar); }
     }
 
-    root.append(ui.page({ title: 'Security audit', subtitle: `Who can do what, what they did, and how we check it · signed in as ${auth.current().name}` }, head, tabsHost, body));
+    pageEl = ui.page({ title: 'Security audit', subtitle: `Who can do what, what they did, and how we check it · signed in as ${auth.current().name}`, className: 'is-reading sec-page' }, head, segHost, body);
+    root.append(pageEl);
     draw();
-    // the log tab redraws itself through its filters; redraw others on data change
+    // the log redraws itself through its filters; redraw the rest on data change
     const offs = ['employees', 'checklists'].map((c) => store.on(c, () => { if (tab !== 'log') draw(); else drawHead(); }));
     return () => offs.forEach((f) => f());
   },

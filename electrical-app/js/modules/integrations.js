@@ -94,6 +94,10 @@ async function copy(text) {
 }
 
 // ---- the screen ---------------------------------------------------------------------
+//   A list of your accounts (QuickBooks first); tap one to open its sheet: the keys, the
+//   connection test, the webhook to copy, the setup guide and "Ask us to set this up".
+
+const TONES = { stripe: 'purple', resend: 'blue', sendgrid: 'blue', twilio: 'red', facebook: 'blue', anthropic: 'orange' };
 
 function statusBadge(c) {
   if (!c.entitled) return UI.badge(`${c.planName || 'Upgrade'} plan`, 'neutral');
@@ -127,28 +131,45 @@ function configFields(ctx, c) {
   return [];
 }
 
-function cardView(ctx, c, refresh) {
+/** One provider's row in the list. */
+function providerRow(ctx, c, onOpen) {
+  const { ui } = ctx;
+  const row = ui.listRow({
+    icon: ICONS[c.provider], tone: c.entitled ? TONES[c.provider] || 'gray' : 'gray', title: c.label,
+    subtitle: c.entitled && c.status !== 'not_connected' ? connectedLine(c) || c.blurb : c.blurb,
+    badge: statusBadge(c), onClick: () => onOpen(c), label: `${c.label}: ${statusBadge(c).textContent}`,
+  });
+  row.dataset.provider = c.provider;
+  row.classList.add(`int-${c.entitled ? c.status : 'locked'}`);
+  return row;
+}
+
+/**
+ * The provider's sheet body and footer actions. `refresh(provider)` reloads the list and redraws
+ * this sheet with the fresh card.
+ * @returns {{ body: HTMLElement, actions: HTMLElement[] }}
+ */
+function providerSheet(ctx, c, refresh, close) {
   const { ui } = ctx;
   const { h } = ui;
   const company = ctx.store.settings().company?.name || '';
   const vars = { webhook_url: c.webhookUrl || '' };
-  const guideBtn = ui.button('Setup guide', { size: 'sm', icon: 'book', onClick: () => openGuide(c.provider, vars) });
-  const askBtn = ui.button('Ask us to set this up', { size: 'sm', variant: 'ghost', icon: 'wrench', href: setupHref(c.label, company) });
-  const head = h('header', { class: 'int-head' },
-    h('span', { class: 'int-logo', 'aria-hidden': 'true' }, ui.icon(ICONS[c.provider], 22)),
-    h('div', { class: 'grow' }, h('h3', null, c.label), c.status !== 'not_connected' && c.entitled ? h('div', { class: 'muted int-sub mono' }, connectedLine(c)) : null),
-    statusBadge(c));
+  const guideRow = ui.listRow({ icon: 'book', tone: 'blue', title: 'Setup guide', subtitle: 'Step by step, with screenshots', onClick: () => openGuide(c.provider, vars) });
+  const askRow = ui.listRow({ icon: 'wrench', tone: 'gray', title: 'Ask us to set this up', href: setupHref(c.label, company) });
+  const anySet = c.fields.some((f) => f.set);
 
   if (!c.entitled) {
     const price = monthlyCents(c.plan);
-    const anySet = c.fields.some((f) => f.set);
-    return h('article', { class: 'card int-card int-locked', dataset: { provider: c.provider } }, head,
-      h('p', { class: 'int-blurb' }, c.blurb),
-      h('div', { class: 'int-lock-note' }, ui.icon('lock', 16), h('span', null,
-        `Included in the ${c.planName || 'next'} plan${price != null ? ` (from ${ui.fmtMoney(price, { whole: true })}/month)` : ''}.${PLANS[ctx.plan] ? ` You are on ${PLANS[ctx.plan].name}.` : ''}`)),
-      h('footer', { class: 'int-foot' }, guideBtn, h('span', { class: 'grow' }),
-        anySet ? ui.button('Remove saved keys', { size: 'sm', variant: 'ghost danger', onClick: () => disconnect(ctx, c, refresh) }) : null,
-        ui.button(`Upgrade to ${c.planName || 'unlock'}`, { size: 'sm', variant: 'primary', icon: 'unlock', href: upgradeHref() })));
+    return {
+      body: h('div', { class: 'stack adm-sheet int-sheet int-locked', dataset: { provider: c.provider } },
+        h('p', { class: 'int-blurb' }, c.blurb),
+        h('div', { class: 'int-lock-note' }, ui.icon('lock', 16), h('span', null,
+          `Included in the ${c.planName || 'next'} plan${price != null ? ` (from ${ui.fmtMoney(price, { whole: true })}/month)` : ''}.${PLANS[ctx.plan] ? ` You are on ${PLANS[ctx.plan].name}.` : ''}`)),
+        ui.listGroup({}, guideRow,
+          anySet ? ui.listRow({ title: 'Remove saved keys', danger: true, onClick: () => { close(); disconnect(ctx, c, refresh); } }) : null)),
+      actions: [ui.button('Close', { variant: 'ghost', onClick: close }), h('span', { class: 'grow' }),
+        ui.button(`Upgrade to ${c.planName || 'unlock'}`, { variant: 'primary', icon: 'unlock', href: upgradeHref() })],
+    };
   }
 
   const inputs = c.fields.map((f) => {
@@ -177,18 +198,17 @@ function cardView(ctx, c, refresh) {
   if (c.status === 'error' || c.status === 'incomplete') showResult(c.status === 'error' ? 'error' : 'warning', c.message);
   else if (c.check.message) showResult(c.check.status, c.check.message);
 
-  const webhook = c.webhookUrl ? h('div', { class: 'int-webhook' },
-    h('span', { class: 'int-label' }, c.provider === 'facebook' ? 'Callback URL' : 'Webhook URL'),
-    h('div', { class: 'int-inline' },
-      h('input', { class: 'input mono', readonly: true, value: c.webhookUrl, 'aria-label': `${c.label} webhook URL`, onFocus: (e) => e.target.select() }),
-      ui.button('Copy', { size: 'sm', icon: 'copy', onClick: () => copy(c.webhookUrl) })),
-    h('span', { class: 'hint muted' }, WEBHOOK_HINT[c.provider] || ''),
-    c.lastEventAt ? h('span', { class: 'hint muted' }, `Last event received ${ui.fmtDateTime(c.lastEventAt)}`) : null) : null;
+  const webhook = c.webhookUrl ? ui.listGroup({ header: c.provider === 'facebook' ? 'Callback URL' : 'Webhook URL',
+    footer: [WEBHOOK_HINT[c.provider] || '', c.lastEventAt ? `Last event received ${ui.fmtDateTime(c.lastEventAt)}.` : ''].filter(Boolean).join(' ') },
+  h('div', { class: 'adm-form int-webhook' }, h('div', { class: 'int-inline' },
+    h('input', { class: 'input mono', readonly: true, value: c.webhookUrl, 'aria-label': `${c.label} webhook URL`, onFocus: (e) => e.target.select() }),
+    ui.button('Copy', { size: 'sm', icon: 'copy', onClick: () => copy(c.webhookUrl) })))) : null;
 
-  const busy = (btn, on) => { btn.disabled = on; btn.classList.toggle('int-busy', on); };
-  const saveBtn = ui.button('Save', { size: 'sm', variant: 'primary', icon: 'save', onClick: () => save() });
-  const testBtn = ui.button('Test connection', { size: 'sm', icon: 'activity', disabled: c.status === 'not_connected' || c.status === 'incomplete', onClick: () => test() });
-  const anySet = c.fields.some((f) => f.set);
+  const busy = (btn, on) => { if (!btn) return; btn.disabled = on; btn.classList.toggle('int-busy', on); };
+  const saveBtn = ui.button('Save', { variant: 'primary', icon: 'save', onClick: () => save() });
+  const canTest = !(c.status === 'not_connected' || c.status === 'incomplete');
+  const testRow = ui.listRow({ icon: 'activity', tone: canTest ? 'green' : 'gray', title: 'Test connection', onClick: canTest ? () => test() : null, chevron: false,
+    subtitle: canTest ? null : 'Save the keys first' });
 
   async function save() {
     const v = ui.readForm(form);
@@ -229,13 +249,12 @@ function cardView(ctx, c, refresh) {
   }
 
   async function test() {
-    busy(testBtn, true);
     showResult('warning', 'Testing…');
     await runTest(c);
   }
 
-  const subscribeBtn = c.provider === 'facebook' && (c.status === 'connected' || c.status === 'error') ? ui.button('Subscribe Page', { size: 'sm', icon: 'link', onClick: async () => {
-    busy(subscribeBtn, true);
+  const subscribeRow = c.provider === 'facebook' && (c.status === 'connected' || c.status === 'error') ? ui.listRow({ icon: 'link', tone: 'blue', title: 'Subscribe Page', chevron: false, onClick: async () => {
+    showResult('warning', 'Subscribing…');
     try {
       const r = await api('/integrations/facebook/subscribe', { method: 'POST' });
       ui.toast(r.message, r.ok ? 'success' : 'error', 4500);
@@ -243,12 +262,17 @@ function cardView(ctx, c, refresh) {
     await refresh(c.provider);
   } }) : null;
 
-  return h('article', { class: ['card', 'int-card', `int-${c.status}`], dataset: { provider: c.provider } }, head,
-    h('p', { class: 'int-blurb' }, c.blurb),
-    form, webhook, result,
-    h('footer', { class: 'int-foot' }, guideBtn, askBtn, h('span', { class: 'grow' }),
-      anySet ? ui.button('Disconnect', { size: 'sm', variant: 'ghost danger', onClick: () => disconnect(ctx, c, refresh) }) : null,
-      subscribeBtn, testBtn, saveBtn));
+  return {
+    body: h('div', { class: ['stack', 'adm-sheet', 'int-sheet', `int-${c.status}`], dataset: { provider: c.provider } },
+      h('p', { class: 'int-blurb' }, c.blurb),
+      ui.listGroup({ header: c.status === 'not_connected' ? 'Your keys' : 'Keys', footer: 'Keys are encrypted on the server and never shown again after you save them.' },
+        h('div', { class: 'adm-form' }, form)),
+      result,
+      webhook,
+      ui.listGroup({}, testRow, subscribeRow, guideRow, askRow),
+      anySet ? ui.listGroup({}, ui.listRow({ title: `Disconnect ${c.label}`, danger: true, onClick: () => { close(); disconnect(ctx, c, refresh); } })) : null),
+    actions: [ui.button('Close', { variant: 'ghost', onClick: close }), h('span', { class: 'grow' }), saveBtn],
+  };
 }
 
 async function disconnect(ctx, c, refresh) {
@@ -260,27 +284,20 @@ async function disconnect(ctx, c, refresh) {
   await refresh(c.provider);
 }
 
-/** QuickBooks Online has its own screen (#/quickbooks, docs/integrations/quickbooks.md 8.2): this card links to it. */
-function quickBooksCard(ctx) {
+/** QuickBooks Online has its own screen (#/quickbooks, docs/integrations/quickbooks.md 8.2): this row links to it. */
+function quickBooksGroup(ctx) {
   const { ui } = ctx;
-  const { h } = ui;
   const ent = ctx.auth?.synced ? ctx.app?.session?.me?.entitlements : null;
   const inPlan = !ent || (Array.isArray(ent.features) && ent.features.includes('quickbooks'));
-  return h('article', { class: 'card int-card', dataset: { provider: 'quickbooks' } },
-    h('header', { class: 'int-head' },
-      h('span', { class: 'int-logo', 'aria-hidden': 'true' }, ui.icon('link', 22)),
-      h('div', { class: 'grow' }, h('h3', null, 'QuickBooks Online')),
-      inPlan ? null : ui.badge('Pro plan', 'neutral')),
-    h('p', { class: 'int-blurb' }, 'Two-way sync: clients, products, estimates, invoices, payments, time and supplier bills, with your own tax codes. Set up and check it on its own screen.'),
-    h('footer', { class: 'int-foot' },
-      ui.button('Setup guide', { size: 'sm', icon: 'book', onClick: () => openGuide('quickbooks') }), h('span', { class: 'grow' }),
-      ui.button('Open QuickBooks', { size: 'sm', variant: 'primary', icon: 'chevron-right', href: '#/quickbooks' })));
+  const row = ui.listRow({ icon: 'link', tone: 'green', title: 'QuickBooks Online', subtitle: 'Two-way sync of clients, products, estimates, invoices, payments, time and supplier bills',
+    badge: inPlan ? null : ui.badge('Pro plan', 'neutral'), href: '#/quickbooks' });
+  row.dataset.provider = 'quickbooks';
+  return ui.listGroup({ header: 'Accounting', footer: 'Set up and check QuickBooks on its own screen, with your own tax codes.' },
+    row, ui.listRow({ icon: 'book', tone: 'gray', title: 'QuickBooks setup guide', onClick: () => openGuide('quickbooks') }));
 }
 
 function problemState(ctx, e) {
   const { ui } = ctx;
-  const { h } = ui;
-  const guides = h('div', { class: 'row int-guides' }, Object.keys(GUIDE_LABEL).map((p) => ui.button(GUIDE_LABEL[p], { size: 'sm', icon: 'book', onClick: () => openGuide(p) })));
   let title = 'Integrations are not available';
   let text = e.message;
   if (e.code === 'offline') { title = 'You are offline'; text = 'Connecting accounts needs the internet. The setup guides below still open.'; }
@@ -288,7 +305,8 @@ function problemState(ctx, e) {
   else if (e.code === 'mfa_required' || e.code === 'mfa_enrolment_required') { title = 'Finish two-step sign-in first'; text = 'Owners and admins need an authenticator app before they can manage integrations.'; }
   else if (e.status === 403) { title = 'Owners and admins only'; text = 'Ask an owner or admin of your company to connect integrations.'; }
   else if (e.status === 404) { title = 'This server does not have integrations yet'; text = 'The setup guides below still open.'; }
-  return h('div', { class: 'stack' }, ui.empty({ icon: 'lock', title, text }), h('h2', { class: 'section' }, 'Setup guides'), guides);
+  return ui.h('div', null, ui.empty({ icon: 'lock', title, text, compact: true }),
+    ui.listGroup({ header: 'Setup guides', className: 'int-guides' }, Object.keys(GUIDE_LABEL).map((p) => ui.listRow({ icon: 'book', tone: 'gray', title: GUIDE_LABEL[p], onClick: () => openGuide(p) }))));
 }
 
 export default {
@@ -300,26 +318,29 @@ export default {
   render(root, ctx) {
     const { ui } = ctx;
     const { h } = ui;
-    const grid = h('div', { class: 'int-grid', 'aria-busy': 'true' }, h('p', { class: 'muted' }, 'Loading your integrations…'));
+    const list = h('div', { class: 'int-list', 'aria-busy': 'true' }, ui.listGroup({ header: 'Your accounts' }, ui.listRow({ title: 'Loading your integrations…' })));
     const company = ctx.store.settings().company?.name || '';
-    root.append(ui.page({
-      title: 'Integrations',
-      subtitle: 'Connect your own payment, email, text, lead and AI accounts',
-      actions: [ui.button('Ask us to set it up', { icon: 'wrench', href: setupHref('my integrations', company) })],
-    },
-    h('div', { class: 'card flat int-intro' }, ui.icon('shield-check', 20),
-      h('p', null, 'Each account is yours: payments go to your Stripe, emails come from your address, texts from your number. Keys are encrypted on the server and never shown again after you save them. Each card has a step-by-step guide, or we can set everything up for you.')),
-    quickBooksCard(ctx),
-    grid));
+    root.append(ui.page({ title: 'Integrations', subtitle: 'Your own payment, email, text, lead and AI accounts', className: 'is-reading int-page' },
+      quickBooksGroup(ctx),
+      list,
+      ui.listGroup({ footer: 'Each account is yours: payments go to your Stripe, emails come from your address, texts from your number. Each one has a step-by-step guide, or we can set everything up for you.' },
+        ui.listRow({ icon: 'wrench', tone: 'amber', title: 'Ask us to set it up', href: setupHref('my integrations', company) }))));
 
     let cards = [];
     let alive = true;
-    const draw = () => {
-      ui.clear(grid);
-      grid.removeAttribute('aria-busy');
-      for (const c of cards) grid.append(cardView(ctx, c, refresh));
+    let sheet = null; // { provider, s }
+    const open = (c) => {
+      const close = () => sheet?.s.close();
+      const { body, actions } = providerSheet(ctx, c, refresh, close);
+      const s = ui.openSheet({ title: c.label, subtitle: statusBadge(c).textContent, body, actions, onClose: () => { if (sheet?.s === s) sheet = null; } });
+      sheet = { provider: c.provider, s };
     };
-    async function refresh() {
+    const draw = () => {
+      ui.clear(list);
+      list.removeAttribute('aria-busy');
+      list.append(ui.listGroup({ header: 'Your accounts', footer: 'Tap one to add its keys, test it or read its setup guide.' }, cards.map((c) => providerRow(ctx, c, open))));
+    };
+    async function refresh(provider) {
       try {
         const r = await api('/integrations');
         if (!alive) return;
@@ -327,10 +348,23 @@ export default {
         ctx.plan = r.plan || null;
         available(true);
         draw();
+        // The open sheet shows the fresh state (saved hints, test result) in place.
+        if (provider && sheet?.provider === provider) {
+          const c = cards.find((x) => x.provider === provider);
+          if (c) {
+            const close = () => sheet?.s.close();
+            const { body, actions } = providerSheet(ctx, c, refresh, close);
+            ui.clear(sheet.s.body).append(body);
+            const foot = sheet.s.el.querySelector('.sheet-foot');
+            if (foot) ui.clear(foot).append(...actions);
+            const sub = sheet.s.el.querySelector('.sheet-sub');
+            if (sub) sub.textContent = statusBadge(c).textContent;
+          }
+        }
       } catch (e) {
         if (!alive) return;
-        ui.clear(grid).append(problemState(ctx, e));
-        grid.removeAttribute('aria-busy');
+        ui.clear(list).append(problemState(ctx, e));
+        list.removeAttribute('aria-busy');
       }
     }
     ctx.plan = null;

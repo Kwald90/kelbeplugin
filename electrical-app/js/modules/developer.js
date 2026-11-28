@@ -79,24 +79,34 @@ function createSheet(ctx, onCreated) {
   const drawGrid = () => {
     ui.clear(gridHost);
     if (preset !== 'custom') return;
-    gridHost.append(h('div', { class: 'table-wrap' }, h('table', { class: 'table dev-scopes' },
+    // A wide editing grid: one row per area, None / Read / Read + write.
+    gridHost.append(ui.listGroup({ header: 'Custom access' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table dev-scopes' },
       h('thead', null, h('tr', null, h('th', null, 'Area'), h('th', null, 'None'), h('th', null, 'Read'), h('th', null, 'Read + write'))),
       h('tbody', null, COLLECTIONS.map((c) => h('tr', null, h('td', null, LABEL[c] || c), ...['', 'read', 'write'].map((m) => h('td', { class: 'center' },
-        h('input', { type: 'radio', name: `scope-${c}`, 'aria-label': `${LABEL[c] || c}: ${m || 'none'}`, checked: (grid.get(c) || '') === m, onChange: () => grid.set(c, m) })))))))));
+        h('input', { type: 'radio', name: `scope-${c}`, 'aria-label': `${LABEL[c] || c}: ${m || 'none'}`, checked: (grid.get(c) || '') === m, onChange: () => grid.set(c, m) }))))))))));
   };
-  const presetRadios = h('div', { class: 'stack dev-presets', role: 'radiogroup', 'aria-label': 'Access' }, SCOPE_PRESETS.map((p) => h('label', { class: 'dev-preset' },
-    h('input', { type: 'radio', name: 'preset', value: p.id, checked: p.id === preset, onChange: () => { preset = p.id; drawGrid(); } }),
-    h('span', null, h('strong', null, p.label), h('span', { class: 'muted' }, ` ${p.hint}`)))));
+  const presetHost = h('div');
+  const drawPresets = () => {
+    ui.clear(presetHost).append(ui.listGroup({ header: 'Access', label: 'Access' }, SCOPE_PRESETS.map((p) => {
+      const row = ui.listRow({ title: p.label, subtitle: p.hint, multiline: true, chevron: false, dataset: { preset: p.id },
+        accessory: h('span', { class: ['adm-check', p.id === preset ? 'on' : null], 'aria-hidden': 'true' }, p.id === preset ? ui.icon('check', 20) : null),
+        onClick: () => { preset = p.id; drawPresets(); drawGrid(); } });
+      row.querySelector('.ios-row').setAttribute('aria-pressed', String(p.id === preset));
+      return row;
+    })));
+  };
+  drawPresets();
   const name = h('input', { name: 'name', required: true, maxlength: 100, placeholder: 'e.g. Claude Desktop on the office PC' });
   const expiry = h('select', { name: 'expiry' }, [['0', 'Never'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year']].map(([v, l]) => h('option', { value: v, selected: v === '90' }, l)));
   const err = h('div', { role: 'alert' });
   const s = ui.openSheet({
     title: 'New API key', wide: true,
-    body: h('div', { class: 'stack' },
-      h('label', { class: 'field' }, h('span', null, 'Name *'), name),
-      h('div', { class: 'field' }, h('span', null, 'Access'), presetRadios), gridHost,
-      h('label', { class: 'field' }, h('span', null, 'Expires'), expiry), err),
-    actions: [h('span', { class: 'grow' }), ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }), ui.button('Create key', { variant: 'primary', icon: 'key', onClick: create })],
+    body: h('div', { class: 'adm-sheet' },
+      ui.listGroup({ className: 'adm-form-group' }, h('div', { class: 'adm-form form-grid' },
+        h('label', { class: 'field' }, h('span', null, 'Name *'), name),
+        h('label', { class: 'field' }, h('span', null, 'Expires'), expiry))),
+      presetHost, gridHost, err),
+    actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }), h('span', { class: 'grow' }), ui.button('Create key', { variant: 'primary', icon: 'key', onClick: create })],
   });
   async function create() {
     ui.clear(err);
@@ -124,10 +134,33 @@ function showKeyOnce(ctx, r) {
       h('div', { class: 'dev-once', role: 'note' }, ui.icon('alert', 16), h('span', null, 'This is the only time the key is shown. Store it somewhere safe, like a password manager. Anyone with it can act for your company within its scopes.')),
       h('div', { class: 'int-inline' }, keyInput, ui.button('Copy', { icon: 'copy', variant: 'primary', onClick: () => copy(ui, r.key) })),
       h('div', { class: 'muted' }, `${r.apiKey.name} · ${describeScopes(r.apiKey.scopes)}${r.apiKey.expiresAt ? ` · expires ${ui.fmtDate(r.apiKey.expiresAt)}` : ''}`),
-      h('details', { class: 'card flat' }, h('summary', null, 'Connect an AI agent with this key'), guide(ui, r.key))),
+      h('details', { class: 'dev-details' }, h('summary', null, 'Connect an AI agent with this key'), guide(ui, r.key))),
     actions: [h('span', { class: 'grow' }), ui.button('I have copied it', { variant: 'primary', onClick: () => s.close() })],
   });
   setTimeout(() => keyInput.select(), 50);
+}
+
+/** One key's details, with Revoke for an active key. */
+function keySheet(ctx, k, onRevoked) {
+  const { ui } = ctx;
+  const { h } = ui;
+  const revoke = async () => {
+    if (!(await ui.confirmDialog(`Revoke "${k.name}"? Anything using it stops working immediately.`, { title: 'Revoke API key', okLabel: 'Revoke' }))) return;
+    try { const { api } = await import('../session.js'); await api.del(`/api/v1/api-keys/${encodeURIComponent(k.id)}`); ui.toast('Key revoked', 'success'); s.close(); onRevoked(); } catch (e) { ui.toast(e.message, 'error'); }
+  };
+  const s = ui.openSheet({
+    title: k.name, subtitle: `${k.prefix}…`,
+    body: h('div', { class: 'adm-sheet' },
+      ui.listGroup({},
+        ui.listRow({ icon: 'shield-check', tone: 'blue', title: 'Access', subtitle: describeScopes(k.scopes), multiline: true }),
+        ui.listRow({ icon: 'calendar', tone: 'gray', title: 'Created', value: ui.fmtDate(k.createdAt) }),
+        ui.listRow({ icon: 'activity', tone: 'green', title: 'Last used', value: k.lastUsedAt ? ui.fmtDateTime(k.lastUsedAt) : 'Never' }),
+        ui.listRow({ icon: 'clock', tone: 'orange', title: 'Expires', value: k.expiresAt ? ui.fmtDate(k.expiresAt) : 'Never' }),
+        ui.listRow({ icon: 'key', tone: 'gray', title: 'Status', badge: ui.badge(k.status, k.status === 'active' ? 'success' : 'neutral') })),
+      k.status === 'active' ? ui.listGroup({ footer: 'It stops working at once.' }, ui.listRow({ title: 'Revoke key', danger: true, onClick: revoke })) : null),
+    actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })],
+  });
+  return s;
 }
 
 export default {
@@ -140,43 +173,40 @@ export default {
   render(root, ctx) {
     const { ui, auth } = ctx;
     const { h } = ui;
-    const list = h('div', { 'aria-live': 'polite' });
-    const newBtn = ui.button('New API key', { variant: 'primary', icon: 'plus', onClick: () => createSheet(ctx, (r) => { showKeyOnce(ctx, r); load(); }) });
-    root.append(ui.page({ title: 'Developer & API keys', subtitle: 'Let scripts, integrations and AI agents work with your company’s data', actions: auth.synced && auth.isAdmin() ? [newBtn] : [] },
+    const list = h('div', { 'aria-live': 'polite', class: 'dev-keys' });
+    const canCreate = auth.synced && auth.isAdmin();
+    const newKey = () => createSheet(ctx, (r) => { showKeyOnce(ctx, r); load(); });
+    root.append(ui.page({ title: 'Developer & API keys', subtitle: 'Let scripts, integrations and AI agents work with your company’s data', back: { href: '#/settings', label: 'Settings' }, className: 'is-reading dev-page' },
       list,
-      h('section', { class: 'card stack', style: { marginTop: 'var(--s4)' } }, h('h3', null, 'Connect an AI agent over MCP'), guide(ui)),
-      h('p', { class: 'muted' }, `API reference (OpenAPI): `, h('a', { href: '/api/v1/openapi.json', target: '_blank', rel: 'noopener' }, '/api/v1/openapi.json'))));
+      ui.listGroup({ header: 'Agents and the API', footer: 'Agents act for your company within the key’s scopes, at most 120 requests a minute. Full guide: docs/ai/mcp.md in the Fishtape repository.' },
+        ui.listRow({ icon: 'zap', tone: 'purple', title: 'Connect an AI agent over MCP', subtitle: 'Claude Code, Claude Desktop and other MCP clients', multiline: true,
+          onClick: () => { const s = ui.openSheet({ title: 'Connect an AI agent over MCP', wide: true, body: guide(ui), actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })] }); } }),
+        ui.listRow({ icon: 'file-text', tone: 'gray', title: 'API reference (OpenAPI)', subtitle: '/api/v1/openapi.json', href: '/api/v1/openapi.json', target: '_blank', rel: 'noopener' })),
+      canCreate ? ui.actionBar({ label: 'New API key', icon: 'plus', onClick: newKey }) : null));
     let alive = true;
     async function load() {
-      if (!auth.synced) { ui.clear(list).append(ui.empty({ icon: 'key', title: 'Sign in to manage API keys', text: 'API keys belong to a company on the server. The demo on this device has none.' })); return; }
-      if (!auth.isAdmin()) { ui.clear(list).append(ui.empty({ icon: 'lock', title: 'Owners and admins only' })); return; }
-      ui.clear(list).append(h('p', { class: 'muted' }, 'Loading keys…'));
+      if (!auth.synced) { ui.clear(list).append(ui.empty({ icon: 'key', title: 'Sign in to manage API keys', text: 'API keys belong to a company on the server. The demo on this device has none.', compact: true })); return; }
+      if (!auth.isAdmin()) { ui.clear(list).append(ui.empty({ icon: 'lock', title: 'Owners and admins only', compact: true })); return; }
+      ui.clear(list).append(ui.listGroup({ header: 'Keys' }, ui.listRow({ title: 'Loading keys…' })));
       let data;
       try {
         const { api } = await import('../session.js');
         ({ data } = await api.get('/api/v1/api-keys'));
       } catch (e) {
-        if (alive) ui.clear(list).append(ui.empty({ icon: 'alert', title: e.code === 'offline' ? 'You are offline' : 'Keys could not be loaded', text: e.code === 'offline' ? 'API keys need a connection.' : e.message }));
+        if (alive) ui.clear(list).append(ui.empty({ icon: 'alert', title: e.code === 'offline' ? 'You are offline' : 'Keys could not be loaded', text: e.code === 'offline' ? 'API keys need a connection.' : e.message, compact: true }));
         return;
       }
       if (!alive) return;
       const rows = data.map((k) => ({ ...k, status: keyStatus(k) })).sort((a, b) => (a.status !== 'active') - (b.status !== 'active') || String(b.createdAt).localeCompare(String(a.createdAt)));
-      ui.clear(list).append(ui.table({
-        columns: [
-          { key: 'name', label: 'Name', render: (k) => h('div', null, h('strong', null, k.name), h('div', { class: 'muted mono dev-prefix' }, `${k.prefix}…`)) },
-          { key: 'scopes', label: 'Access', render: (k) => h('span', { class: 'dev-scope-text' }, describeScopes(k.scopes)) },
-          { key: 'created', label: 'Created', render: (k) => ui.fmtDate(k.createdAt), sort: (k) => k.createdAt },
-          { key: 'used', label: 'Last used', render: (k) => (k.lastUsedAt ? ui.fmtDateTime(k.lastUsedAt) : h('span', { class: 'muted' }, 'Never')), sort: (k) => k.lastUsedAt || '' },
-          { key: 'expires', label: 'Expires', render: (k) => (k.expiresAt ? ui.fmtDate(k.expiresAt) : 'Never') },
-          { key: 'status', label: 'Status', render: (k) => ui.badge(k.status, k.status === 'active' ? 'success' : 'neutral') },
-          { key: 'x', label: '', render: (k) => (k.status === 'active' ? ui.button('Revoke', { size: 'sm', variant: 'ghost danger', onClick: async () => {
-            if (!(await ui.confirmDialog(`Revoke "${k.name}"? Anything using it stops working immediately.`, { title: 'Revoke API key', okLabel: 'Revoke' }))) return;
-            try { const { api } = await import('../session.js'); await api.del(`/api/v1/api-keys/${encodeURIComponent(k.id)}`); ui.toast('Key revoked', 'success'); load(); } catch (e) { ui.toast(e.message, 'error'); }
-          } }) : '') },
-        ],
-        rows,
-        empty: ui.empty({ icon: 'key', title: 'No API keys yet', text: 'Create one for each tool or agent, with only the access it needs.', action: ui.button('New API key', { variant: 'primary', icon: 'plus', onClick: () => newBtn.click() }) }),
-      }));
+      ui.clear(list).append(rows.length
+        ? ui.listGroup({ header: `Keys · ${rows.filter((k) => k.status === 'active').length} active`, footer: 'Tap a key to see what it can do, when it was last used, or revoke it.' },
+          rows.map((k) => ui.listRow({
+            icon: 'key', tone: k.status === 'active' ? 'amber' : 'gray', title: k.name,
+            subtitle: `${k.prefix}… · ${describeScopes(k.scopes)} · ${k.lastUsedAt ? `used ${ui.fmtDate(k.lastUsedAt)}` : 'never used'}`,
+            badge: ui.badge(k.status, k.status === 'active' ? 'success' : 'neutral'), dataset: { key: k.id, keyStatus: k.status },
+            onClick: () => keySheet(ctx, k, load),
+          })))
+        : ui.empty({ icon: 'key', title: 'No API keys yet', text: 'Create one for each tool or agent, with only the access it needs.', compact: true }));
     }
     load();
     return () => { alive = false; };

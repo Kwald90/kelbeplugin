@@ -37,14 +37,19 @@ export default {
     const { h } = ui;
     const signedIn = Boolean(app?.session?.me || session.me);
     const view = params[0] === 'contact' ? 'contact' : params[0] ? 'article' : 'index';
-    const body = h('div', { class: 'stack help' });
-    const actions = view === 'contact' ? [] : [ui.button('Contact support', { icon: 'mail', onClick: () => nav('help/contact') })];
-    root.append(ui.page({ title: view === 'contact' ? 'Contact support' : 'Help', subtitle: view === 'index' ? 'How-to guides from the Fishtape team' : null, actions }, body));
+    const body = h('div', { class: 'help' });
+    const back = view === 'index' ? null : { href: '#/help', label: 'Help' };
+    let term = '';
+    let onSearch = null;
+    const search = view === 'index' ? ui.searchField({ placeholder: 'Search help', label: 'Search help', onInput: (v) => { term = v; onSearch?.(v); } }) : null;
+    const contactBar = view === 'contact' ? null : ui.actionBar({ label: 'Contact support', icon: 'mail', onClick: () => nav('help/contact') });
+    root.append(ui.page({ title: view === 'contact' ? 'Contact support' : 'Help', subtitle: view === 'index' ? 'How-to guides from the Fishtape team' : null, back, search, className: 'is-reading help-page' }, body, contactBar));
     let alive = true;
 
     const offline = (e) => {
       ui.clear(body);
       const demo = !signedIn;
+      if (search) search.hidden = true;
       body.append(ui.empty({
         icon: demo ? 'info' : 'alert',
         title: demo ? 'Help needs your Fishtape account' : 'Help is not available right now',
@@ -55,26 +60,19 @@ export default {
 
     // ---- index ----------------------------------------------------------------------
     async function index() {
-      body.append(h('p', { class: 'muted' }, 'Loading help…'));
+      body.append(ui.listGroup({}, ui.listRow({ title: 'Loading help…' })));
       let idx;
       try { idx = await loadIndex(); } catch (e) { if (alive) offline(e); return; }
       if (!alive) return;
       let cat = '';
-      let term = '';
       let hits = null;
       let timer = null;
-      const listHost = h('div', { class: 'stack' });
-      const chips = h('div', { class: 'help-chips', role: 'tablist', 'aria-label': 'Categories' });
+      const listHost = h('div');
+      const chips = h('div', { class: 'help-chips' });
       const drawChips = () => {
-        ui.clear(chips);
-        for (const c of [{ id: '', name: 'All' }, ...idx.categories]) {
-          chips.append(h('button', { type: 'button', role: 'tab', class: 'help-chip', 'aria-selected': String(cat === c.id), onClick: () => { cat = c.id; hits = null; drawChips(); draw(); } }, c.name));
-        }
+        ui.clear(chips).append(ui.tabs([{ id: '', label: 'All' }, ...idx.categories.map((c) => ({ id: c.id, label: c.name }))], cat, (id) => { cat = id; hits = null; drawChips(); draw(); }));
       };
-      const card = (a) => h('a', { class: 'card help-card', href: `#/help/${a.slug}` },
-        h('div', { class: 'help-card-cat' }, a.categoryName || 'General'),
-        h('strong', null, a.title),
-        h('p', null, a.snippet || a.summary || ''));
+      const row = (a) => ui.listRow({ title: a.title, subtitle: a.snippet || a.summary || null, href: `#/help/${a.slug}`, multiline: true, dataset: { article: a.slug } });
       function draw() {
         ui.clear(listHost);
         const q = term.trim().toLowerCase();
@@ -84,34 +82,34 @@ export default {
           listHost.append(ui.empty({ icon: 'search', title: 'Nothing found', text: 'Try other words, or ask us.', action: ui.button('Contact support', { onClick: () => nav('help/contact') }) }));
           return;
         }
-        if (q || cat) { listHost.append(h('div', { class: 'help-grid' }, rows.map(card))); return; }
+        if (q || cat) { listHost.append(ui.listGroup({ header: `${rows.length} article${rows.length === 1 ? '' : 's'}` }, rows.map(row))); return; }
         for (const c of idx.categories) {
           const mine = rows.filter((a) => a.categoryId === c.id);
-          if (mine.length) listHost.append(...ui.section(c.name, h('div', { class: 'help-grid' }, mine.map(card))));
+          if (mine.length) listHost.append(ui.listGroup({ header: c.name }, mine.map(row)));
         }
         const loose = rows.filter((a) => !idx.categories.some((c) => c.id === a.categoryId));
-        if (loose.length) listHost.append(...ui.section('More', h('div', { class: 'help-grid' }, loose.map(card))));
+        if (loose.length) listHost.append(ui.listGroup({ header: 'More' }, loose.map(row)));
       }
-      const search = ui.searchBox('Search help', (v) => {
-        term = v; hits = null; draw();
+      onSearch = (v) => {
+        hits = null; draw();
         clearTimeout(timer);
         if (v.trim().length >= 3) {
           timer = setTimeout(async () => {
             try { const r = await api.post('/api/v1/help/search', { q: v.trim() }); if (alive && term === v) { hits = r.data; draw(); } } catch { /* the local filter stands */ }
           }, 350);
         }
-      });
+      };
       ui.clear(body);
-      body.append(h('div', { class: 'help-search' }, search), chips, listHost,
-        h('div', { class: 'card help-contact-card' }, ui.icon('mail', 20), h('div', { class: 'grow' }, h('strong', null, "Can't find it?"), h('div', { class: 'muted' }, `Send us a message from here, or email ${idx.support?.email || 'support'}.`)),
-          ui.button('Contact support', { variant: 'primary', onClick: () => nav('help/contact') })));
+      body.append(chips, listHost,
+        ui.listGroup({ footer: `Send us a message from here, or email ${idx.support?.email || 'support'}. We usually reply within one business day.` },
+          ui.listRow({ icon: 'mail', tone: 'blue', title: 'Can’t find it? Contact support', href: '#/help/contact' })));
       drawChips();
       draw();
     }
 
     // ---- article --------------------------------------------------------------------
     async function article(slug) {
-      body.append(h('p', { class: 'muted' }, 'Loading…'));
+      body.append(ui.listGroup({}, ui.listRow({ title: 'Loading…' })));
       let a;
       try { a = await api.get(`/api/v1/help/articles/${encodeURIComponent(slug)}`); } catch (e) {
         if (!alive) return;
@@ -130,14 +128,15 @@ export default {
       content.innerHTML = renderMarkdown(a.body, { origin: location.origin });
       ui.clear(body);
       body.append(
-        h('div', { class: 'row' }, ui.button('All help', { variant: 'ghost', icon: 'chevron-left', onClick: () => nav('help') }), h('span', { class: 'grow' }), a.categoryName ? ui.badge(a.categoryName, 'info') : null),
-        h('article', { class: 'card help-article-card' },
+        h('article', { class: 'help-article-card' },
+          a.categoryName ? h('div', { class: 'help-card-cat' }, a.categoryName) : null,
           h('h2', { class: 'help-title' }, a.title),
           a.summary ? h('p', { class: 'help-summary' }, a.summary) : null,
           content,
           h('p', { class: 'muted help-updated' }, `Updated ${ui.fmtDate(a.updatedAt)}`)),
-        h('div', { class: 'card help-contact-card' }, ui.icon('mail', 20), h('div', { class: 'grow' }, h('strong', null, 'Still stuck?'), h('div', { class: 'muted' }, 'Tell us what you were trying to do.')),
-          ui.button('Contact support', { onClick: () => nav('help/contact') })));
+        ui.listGroup({ footer: 'Tell us what you were trying to do.' },
+          ui.listRow({ icon: 'mail', tone: 'blue', title: 'Still stuck? Contact support', href: '#/help/contact' }),
+          ui.listRow({ icon: 'book', tone: 'gray', title: 'All help', href: '#/help' })));
     }
 
     // ---- contact --------------------------------------------------------------------
@@ -150,46 +149,52 @@ export default {
       const category = h('select', { name: 'category' }, [['question', 'A question'], ['problem', 'Something is not working'], ['billing', 'Billing'], ['idea', 'An idea'], ['other', 'Something else']]
         .map(([v, l]) => h('option', { value: v }, l)));
       const message = h('textarea', { name: 'message', required: true, rows: 7, maxlength: 10000, placeholder: 'What were you doing, what did you expect, and what happened?' });
-      const shotName = h('span', { class: 'muted' }, 'No screenshot');
-      const pick = ui.button('Attach a screenshot', { icon: 'image', onClick: async () => {
+      const shotRow = ui.listRow({ icon: 'image', tone: 'purple', title: 'Attach a screenshot', subtitle: 'No screenshot', chevron: false, onClick: async () => {
         const f = await ui.pickFile('image/png,image/jpeg,image/webp');
         if (!f) return;
         if (f.size > MAX_SHOT) { ui.toast('Pick an image under 5 MB', 'error'); return; }
         shot = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
-        shotName.textContent = f.name;
+        shotRow.querySelector('.ios-row-sub').textContent = f.name;
       } });
-      const send = ui.button('Send', { variant: 'primary', type: 'submit', icon: 'send' });
-      const form = h('form', { class: 'card stack help-form', onSubmit: async (e) => {
-        e.preventDefault();
-        if (!subject.value.trim() || !message.value.trim()) return;
-        send.disabled = true;
+      let sending = false;
+      const form = h('form', { class: 'help-form', onSubmit: (e) => { e.preventDefault(); send(); } },
+        h('div', { class: 'form-grid' },
+          h('label', { class: 'field span-2' }, h('span', null, 'What is it about?'), category),
+          h('label', { class: 'field span-2' }, h('span', null, 'Subject *'), subject),
+          h('label', { class: 'field span-2' }, h('span', null, 'Message *'), message)),
+        h('button', { type: 'submit', hidden: true }));
+      const sendBar = ui.actionBar({ label: 'Send', icon: 'send', onClick: () => send() });
+      async function send() {
+        if (sending) return;
+        if (!form.reportValidity() || !subject.value.trim() || !message.value.trim()) return;
+        sending = true;
+        sendBar.querySelector('.btn').disabled = true;
         ui.clear(status);
         try {
           const r = await api.post('/api/v1/support/requests', {
             subject: subject.value.trim(), message: message.value.trim(), category: category.value, page: lastPage || '#/help', ...(shot ? { screenshot: shot } : {}),
           });
-          ui.clear(form);
-          form.append(ui.empty({
+          ui.clear(body);
+          body.append(ui.empty({
             icon: 'check', title: 'Message sent',
             text: `Your reference is ${r?.reference || 'on its way'}.${r?.confirmationEmailed ? ' We emailed you a copy.' : ''} We usually reply by email within one business day.`,
             action: ui.button('Back to help', { onClick: () => nav('help') }),
           }));
+          ui.toast('Message sent', 'success');
         } catch (err) {
-          send.disabled = false;
+          sending = false;
+          sendBar.querySelector('.btn').disabled = false;
           status.append(h('div', { class: 'help-error' }, ui.icon('alert', 18), h('div', null,
-            h('strong', null, "Your message wasn't sent."),
+            h('strong', null, 'Your message wasn’t sent.'),
             h('div', null, `${err.message} You can also email `, h('a', { href: `mailto:${supportEmail}?subject=${encodeURIComponent(subject.value.trim())}` }, supportEmail), '.'))));
         }
-      } },
-      h('label', { class: 'field' }, h('span', null, 'What is it about?'), category),
-      h('label', { class: 'field' }, h('span', null, 'Subject *'), subject),
-      h('label', { class: 'field' }, h('span', null, 'Message *'), message),
-      h('div', { class: 'row help-shot' }, pick, shotName),
-      h('p', { class: 'muted help-note' }, `We'll see your name, company and the screen you came from${lastPage ? ` (${lastPage})` : ''}. Don't include passwords or card numbers.`),
-      status,
-      h('div', { class: 'row' }, ui.button('Cancel', { variant: 'ghost', onClick: () => nav('help') }), h('span', { class: 'grow' }), send));
+      }
       ui.clear(body);
-      body.append(form);
+      body.append(
+        ui.listGroup({ header: 'Your message', className: 'adm-form-group' }, h('div', { class: 'adm-form' }, form)),
+        ui.listGroup({ footer: `We’ll see your name, company and the screen you came from${lastPage ? ` (${lastPage})` : ''}. Don’t include passwords or card numbers.` }, shotRow),
+        status,
+        sendBar);
       setTimeout(() => subject.focus(), 30);
     }
 
