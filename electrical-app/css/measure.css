@@ -1,5 +1,8 @@
-/* AR tape measure (#/measure). */
-.measure-capture { display: flex; flex-direction: column; gap: var(--s2); }
-.measure-capture .row { flex-wrap: wrap; gap: var(--s2); }
-.measure-readout { text-align: center; padding: var(--s2) 0 var(--s1); }
-.measure-big { font-size: var(--fs-lg); font-weight: 700; }
+/* AR tape measure (#/measure): saved measurements as inset lists by job; Measure length (and Area) in
+   the action bar; a measurement's sheet shows the reading big, then the form, then Delete. */
+.measure-list .ios-row-value { color: var(--text); font-weight: 600; max-width: 55%; }
+.measure-more { margin-top: var(--s6); }
+.measure-readout { text-align: center; padding: var(--s3) 0 var(--s2); border-radius: var(--r-group); background: var(--fill); }
+.measure-big { font-size: var(--fs-title1); line-height: var(--lh-title1); font-weight: 700; font-variant-numeric: tabular-nums; }
+.measure-del { margin: var(--s2) 0 0; }
+.measure-del .ios-list { background: var(--fill); }
