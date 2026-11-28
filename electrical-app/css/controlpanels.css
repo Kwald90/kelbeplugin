@@ -1,7 +1,15 @@
-/* Control panels (#/controlpanels). Schedule tables on screen + a printable shop package. */
+/* Control panels (#/controlpanels). Apple-style: a list of panels; a panel with its BOM total as the
+   hero, then each schedule as an inset card (wide editing grids stay grids), print in the action bar. */
 
-.cp-hint { margin: 0 0 var(--s2); }
-.cp-bomstat { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s2); }
+.cp-hint { margin: 0 0 var(--s3); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+.cp-body { display: flex; flex-direction: column; gap: var(--s5); }
+.cp-hero .status-card { margin: 0; }
+.cp-hero .status-title { font-size: var(--fs-large-title); line-height: var(--lh-large-title); }
+.cp-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cp-sec-head h2 { margin: 0 var(--s4); font-size: var(--fs-footnote); line-height: var(--lh-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
+.cp-card { background: var(--surface); border-radius: var(--r-group); padding: var(--s4); min-width: 0; }
+.cp-more, .cp-danger { margin: 0; }
+.cp-row .btn.sm.icon { min-width: var(--tap); min-height: var(--tap); }
 
 /* Schedule rows: a header row + input rows sharing a grid template set inline per table. */
 .cp-rows { display: grid; gap: var(--s1); }
@@ -14,14 +22,21 @@
 
 .cp-addrow {
   justify-self: start; display: inline-flex; align-items: center; gap: var(--s1);
-  background: none; border: 1px dashed var(--line); color: var(--accent-fill);
-  border-radius: var(--radius); padding: var(--s1) var(--s2); cursor: pointer; font: inherit;
+  background: none; border: 1px dashed var(--border-input); color: var(--accent);
+  border-radius: var(--r-md); min-height: var(--tap); padding: 0 var(--s3); cursor: pointer; font: inherit; font-weight: 600; margin-top: var(--s2);
 }
 .cp-addrow:hover { background: var(--surface-2); }
+.cp-addrow:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
 
 @media (max-width: 720px) {
   .cp-rowhead { display: none; }
-  .cp-row, .cp-bom-grid { grid-template-columns: 1fr 1fr auto !important; }
+  /* phones: two columns, the first field and the description-like third field full width, Remove
+     at the end of the row */
+  .cp-row, .cp-bom-grid { grid-template-columns: 1fr 1fr !important; grid-auto-flow: row dense; padding: var(--s3) 0; border-bottom: .5px solid var(--separator); }
+  .cp-row > :first-child, .cp-row > :nth-child(3) { grid-column: 1 / -1; }
+  .cp-row > .btn:last-child { grid-column: 2; justify-self: end; }
+  .cp-row .cp-ext { justify-self: start; font-weight: 700; }
+  .cp-row:last-of-type { border-bottom: 0; }
 }
 
 /* ---- printable package ---- */

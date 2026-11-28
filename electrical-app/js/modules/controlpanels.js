@@ -55,33 +55,39 @@ function listView(root, ctx) {
   const { h } = ui;
   const money = moneyFormatter(store.settings());
   const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
-  const host = h('div', { class: 'stack' });
+  const host = h('div', { class: 'cp-list' });
+  let q = '';
   const draw = () => {
     ui.clear(host);
     const note = focusNote(ctx, listJob(), () => { showAll = true; draw(); });
     if (note) host.append(note);
+    const needle = q.trim().toLowerCase();
     const all = store.list('controlPanels', focusFilter(listJob())).sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
-    host.append(all.length ? ui.table({
-      columns: [
-        { key: 'tag', label: 'Tag / name', render: (p) => panelLabel(p), sort: (p) => panelLabel(p).toLowerCase() },
-        { key: 'job', label: 'Job', render: (p) => jobLabel(jobs.get(p.jobId)) },
-        { key: 'encl', label: 'Enclosure', render: (p) => p.enclosureType || '—' },
-        { key: 'io', label: 'I/O', align: 'right', render: (p) => ioCounts(p).total || 0 },
-        { key: 'bom', label: 'BOM', align: 'right', render: (p) => money(bomTotals(p).materialCents) },
-        { key: 'updated', label: 'Updated', render: (p) => ui.fmtDate(p.updatedAt || p.createdAt), sort: (p) => p.updatedAt || p.createdAt || '' },
-      ],
-      rows: all, onRowClick: (p) => nav(`controlpanels/${p.id}`),
-    }) : ui.empty({
-      icon: 'grid', title: 'No control panels yet',
-      text: 'Document a built control panel: enclosure and ratings, a components bill of materials, the I/O list, a wiring schedule and the nameplate engraving schedule — then print the shop package.',
-      action: ui.button('New panel', { variant: 'primary', icon: 'plus', href: '#/controlpanels/new' }),
-    }));
+    const rows = all.filter((p) => !needle || [panelLabel(p), p.enclosureType, p.systemVoltage, jobLabel(jobs.get(p.jobId))].join(' ').toLowerCase().includes(needle));
+    if (!rows.length) {
+      host.append(all.length ? ui.empty({ icon: 'grid', title: 'No panels match', text: 'Try a tag, a name or a job number.' }) : ui.empty({
+        icon: 'grid', title: 'No control panels yet',
+        text: 'Document a built control panel: enclosure and ratings, a components bill of materials, the I/O list, a wiring schedule and the nameplate engraving schedule — then print the shop package.',
+        action: ui.button('New panel', { variant: 'primary', icon: 'plus', href: '#/controlpanels/new' }),
+      }));
+      return;
+    }
+    host.append(ui.listGroup({ header: `${rows.length} panel${rows.length === 1 ? '' : 's'}` }, rows.map((p) => {
+      const io = ioCounts(p).total || 0;
+      return ui.listRow({
+        icon: 'grid', tone: 'purple', title: panelLabel(p),
+        subtitle: [jobs.get(p.jobId)?.number, p.enclosureType, `${io} I/O`, ui.fmtDate(p.updatedAt || p.createdAt)].filter(Boolean).join(' · '),
+        value: money(bomTotals(p).materialCents), multiline: true,
+        href: `#/controlpanels/${p.id}`, dataset: { controlPanel: p.id },
+      });
+    })));
   };
   root.append(ui.page({
     title: 'Control panels',
-    subtitle: 'Panel builds for industrial and controls work: BOM, I/O, wiring and nameplate schedules',
-    actions: [ui.button('New panel', { variant: 'primary', icon: 'plus', href: '#/controlpanels/new' })],
-  }, host));
+    subtitle: 'Panel builds: BOM, I/O, wiring and nameplate schedules',
+    className: 'is-reading cp-list-page',
+    search: ui.searchField({ placeholder: 'Tags, names, jobs', label: 'Search control panels', onInput: (v) => { q = v; draw(); } }),
+  }, host, ui.actionBar({ label: 'New panel', icon: 'plus', href: '#/controlpanels/new', dataset: { primary: 'new-control-panel' } })));
   draw();
   const offStore = store.on('controlPanels', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus(() => { showAll = false; draw(); });
@@ -103,6 +109,7 @@ function detail(root, ctx, id) {
   const items = store.list('items').sort((x, y) => String(x.name).localeCompare(String(y.name)));
 
   const save = (patch) => store.update('controlPanels', id, patch);
+  const setTitle = () => { titleEl.textContent = panelLabel(p); navTitleEl.textContent = panelLabel(p); };
   const header = () => ({
     name: p.name, tag: p.tag, enclosureType: p.enclosureType, enclosureRating: p.enclosureRating,
     systemVoltage: p.systemVoltage, sccr: p.sccr, jobId: p.jobId, clientId: p.clientId, notes: p.notes,
@@ -122,8 +129,8 @@ function detail(root, ctx, id) {
   };
   const enclosureOpts = [{ value: '', label: '—' }, ...ENCLOSURE_TYPES.map((t) => ({ value: t, label: t }))];
   const headGrid = h('div', { class: 'form-grid' },
-    fieldEl({ label: 'Panel name', name: 'name', value: p.name, placeholder: 'Main PLC panel' }, (v) => { p.name = v; titleEl.textContent = panelLabel(p); }),
-    fieldEl({ label: 'Tag', name: 'tag', value: p.tag, placeholder: 'CP-101' }, (v) => { p.tag = v; titleEl.textContent = panelLabel(p); }),
+    fieldEl({ label: 'Panel name', name: 'name', value: p.name, placeholder: 'Main PLC panel' }, (v) => { p.name = v; setTitle(); }),
+    fieldEl({ label: 'Tag', name: 'tag', value: p.tag, placeholder: 'CP-101' }, (v) => { p.tag = v; setTitle(); }),
     fieldEl({ label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: p.jobId || '', options: [{ value: '', label: '—' }, ...ui.recordOptions(jobs, (j) => `${j.number} - ${j.title}`)] }, (v) => { p.jobId = v || null; const j = v && store.get('jobs', v); if (j) p.clientId = j.clientId || p.clientId; }, 0),
     fieldEl({ label: 'Enclosure type', name: 'enclosureType', type: 'select', value: p.enclosureType || '', options: enclosureOpts }, (v) => { p.enclosureType = v; }, 0),
     fieldEl({ label: 'Enclosure rating / size', name: 'enclosureRating', value: p.enclosureRating, placeholder: 'e.g. 36x30x12, painted steel' }, (v) => { p.enclosureRating = v; }),
@@ -164,15 +171,15 @@ function detail(root, ctx, id) {
   const gridStyle = (cols) => ({ 'grid-template-columns': `${cols.map((c) => c.w || '1fr').join(' ')} auto` });
 
   // ----- components / BOM -----
-  const bomStat = h('div', { class: 'cp-bomstat' });
+  const bomStat = h('div', { class: 'cp-hero' });
   const drawBom = () => {
     const t = bomTotals(p);
     const c = ioCounts(p);
-    ui.clear(bomStat).append(
-      ui.stat({ label: 'BOM lines', value: String(t.lineCount) }),
-      ui.stat({ label: 'Pieces', value: String(t.totalQty) }),
-      ui.stat({ label: 'Material (cost)', value: money(t.materialCents), tone: 'accent' }),
-      ui.stat({ label: 'I/O points', value: String(c.total), hint: `${c.DI} DI · ${c.DO} DO · ${c.AI} AI · ${c.AO} AO` }));
+    ui.clear(bomStat).append(ui.statusCard({
+      tone: 'neutral', icon: 'grid', eyebrow: 'Material (cost)', label: 'Bill of materials',
+      title: h('span', { class: 'num' }, money(t.materialCents)),
+      meta: `${t.lineCount} BOM line${t.lineCount === 1 ? '' : 's'} · ${t.totalQty} piece${t.totalQty === 1 ? '' : 's'} · ${c.total} I/O point${c.total === 1 ? '' : 's'} (${c.DI} DI · ${c.DO} DO · ${c.AI} AI · ${c.AO} AO)`,
+    }));
   };
   const bomRowsHost = h('div', { class: 'cp-rows' });
   const drawBomRows = () => {
@@ -280,31 +287,30 @@ function detail(root, ctx, id) {
     });
   }
 
+  const section = (title, hint, body) => h('section', { class: 'cp-sec' },
+    h('div', { class: 'cp-sec-head' }, h('h2', null, title)),
+    h('div', { class: 'cp-card' }, hint ? h('p', { class: 'muted cp-hint' }, hint) : null, body));
   const page = ui.page({
     title: panelLabel(p),
-    subtitle: h('span', null, ui.h('a', { href: '#/controlpanels' }, 'Control panels'), ' / ', panelLabel(p)),
-    actions: [
-      ui.button('Print package', { icon: 'printer', variant: 'primary', onClick: print }),
-      auth.can('estimates') ? ui.button('Add to estimate', { icon: 'file-text', onClick: addToEstimate }) : null,
-      ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete panel', onClick: remove }),
-    ],
+    subtitle: jobLabel(p.jobId ? store.get('jobs', p.jobId) : null),
+    back: { href: '#/controlpanels', label: 'All panels' },
+    className: 'cp-page',
   },
-    h('div', { class: 'stack' },
-      h('section', { class: 'card' }, h('h3', null, 'Panel'), headGrid),
-      h('section', { class: 'card' }, h('h3', null, 'Summary'), bomStat),
-      h('section', { class: 'card' },
-        h('h3', null, 'Components (bill of materials)'),
-        h('p', { class: 'muted cp-hint' }, 'Pick price-book items or type custom parts. Enter material cost per unit; the extended cost rolls up into the BOM total.'),
-        bomRowsHost),
-      h('section', { class: 'card' },
-        h('h3', null, 'I/O list'),
-        h('p', { class: 'muted cp-hint' }, 'Field I/O to the PLC: tag, type (DI/DO/AI/AO), the device, the panel terminal and the PLC address.'),
-        ioTable.el),
-      h('section', { class: 'card' }, h('h3', null, 'Terminal / wiring schedule'), wireTable.el),
-      h('section', { class: 'card' }, h('h3', null, 'Nameplate / engraving schedule'), nameTable.el),
-      h('div', { class: 'row' }, ui.button('Back to control panels', { variant: 'ghost', href: '#/controlpanels' }))));
+    h('div', { class: 'cp-body' },
+      bomStat,
+      section('Panel', null, headGrid),
+      section('Components (bill of materials)', 'Pick price-book items or type custom parts. Enter material cost per unit; the extended cost rolls up into the BOM total.', bomRowsHost),
+      section('I/O list', 'Field I/O to the PLC: tag, type (DI/DO/AI/AO), the device, the panel terminal and the PLC address.', ioTable.el),
+      section('Terminal / wiring schedule', null, wireTable.el),
+      section('Nameplate / engraving schedule', null, nameTable.el),
+      ui.listGroup({ className: 'cp-more' },
+        ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print the shop package', subtitle: 'BOM, I/O, wiring and nameplates', onClick: print }),
+        auth.can('estimates') ? ui.listRow({ icon: 'file-text', tone: 'orange', title: 'Add BOM to estimate', subtitle: 'Priced components, at cost', onClick: addToEstimate }) : null),
+      ui.listGroup({ className: 'cp-danger' }, ui.listRow({ title: 'Delete panel', danger: true, onClick: remove }))),
+    ui.actionBar({ label: 'Print package', icon: 'printer', onClick: print, dataset: { primary: 'print-package' } }));
   root.append(page);
   const titleEl = page.querySelector('.page-head h1');
+  const navTitleEl = page.querySelector('.navbar-title');
 
   drawBom();
   drawBomRows();

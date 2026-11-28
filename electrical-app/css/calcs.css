@@ -482,5 +482,5 @@ html.is-printing .panel-print { display: block; }
    app.css, which squeezes the back label ("‹ Pan…") on a phone. Keep the back label whole here.
    (Asked for as a shared change: the nav-bar title should give way to the back label everywhere.) */
 @media (max-width: 600px) {
-  :is(.calc-page, .bend-page, .wr-run-page, .panel-page, .cp-page) > .navbar .navbar-title { max-width: 44vw; }
+  :is(.calc-page, .bend-page, .wr-run-page, .panel-page, .cp-page) > .navbar .navbar-title { max-width: 32vw; }
 }
