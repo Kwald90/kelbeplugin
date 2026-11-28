@@ -12,6 +12,7 @@ import { endOfLastMonth, locksFrom, isLateHours, zoneFor, dayIn, REVERSAL_ACTION
 import { RULE_DEFS, RULE_STATUS, resolveRules, ruleValueText, ruleProblem, ruleRecordProblem } from '../lib/rules.js';
 import { STANDARD_COST_CODES, COST_CODE_GROUPS, activeCostCodes, costCodeLabel, costCodeProblem, missingStandardCodes } from '../lib/cost-codes.js';
 import { entryMinutes, fmtH, isCorrection, entryDay } from '../lib/timesheet.js';
+import { card, summary, note, factSheet, matches } from '../lib/money-ui.js';
 
 export const PENDING_RUNS_META = 'pendingPayrollRuns';
 // The same key lib/doc-view.js ruleRows() reads, so documents use the table this screen loaded.
@@ -66,8 +67,8 @@ export default {
     const draw = () => {
       const { ui, nav } = ctx;
       const body = ui.h('div', { class: 'books' });
-      ui.clear(host).append(ui.page({ title: 'Books', subtitle: 'Month-end: the closing date, payroll runs, the rules table and cost codes' },
-        ui.h('div', { class: 'ops-tabs-row' }, ui.tabs(SECTIONS.map(({ id, label }) => ({ id, label })), section, (id) => nav(SECTIONS.find((s) => s.id === id).href))),
+      ui.clear(host).append(ui.page({ title: 'Books', subtitle: 'Month-end controls', className: 'is-reading mx-page books-page' },
+        ui.h('div', { class: 'mx-tabs-row' }, ui.tabs(SECTIONS.map(({ id, label }) => ({ id, label })), section, (id) => nav(SECTIONS.find((s) => s.id === id).href))),
         body));
       if (section === 'payroll') payrollSection(body, ctx, draw);
       else if (section === 'rules') rulesSection(body, ctx, draw);
@@ -76,7 +77,8 @@ export default {
     };
     draw();
     let pending = null;
-    const later = () => { clearTimeout(pending); pending = setTimeout(draw, 80); };
+    // Redraw on data changes, but not under an open sheet (it would steal the form).
+    const later = () => { clearTimeout(pending); pending = setTimeout(() => { if (!document.querySelector('.sheet, .dialog')) draw(); }, 80); };
     const watch = { closing: ['settings'], payroll: ['payrollRuns', 'timeEntries', 'settings'], rules: ['rules'], 'cost-codes': ['costCodes', 'jobs', 'settings'] }[section];
     const offs = watch.map((c) => ctx.store.on(c, later));
     return () => { offs.forEach((f) => f()); clearTimeout(pending); };
@@ -86,7 +88,7 @@ export default {
 // ---- helpers -------------------------------------------------------------------------------
 
 function offline(ui, text) {
-  return ui.h('div', { class: 'card books-note' }, ui.icon('info', 18), ui.h('p', null, text));
+  return note(ui, text, { className: 'books-note' });
 }
 
 async function serverCall(ctx, fn, failText) {
@@ -96,9 +98,16 @@ async function serverCall(ctx, fn, failText) {
   }
 }
 
-function list(ui, items, render) {
-  return ui.h('ul', { class: 'books-list' }, items.map((x) => ui.h('li', null, render(x))));
+/** A sheet listing short text items (the pre-close checklist, late postings). */
+function itemsSheet(ui, title, items) {
+  const s = ui.openSheet({
+    title,
+    body: ui.listGroup({}, items.length ? items.map((t) => ui.listRow({ title: t, chevron: false, multiline: true })) : ui.listRow({ title: 'Nothing', chevron: false })),
+    actions: [ui.h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })],
+  });
 }
+
+const actorName = (a) => String(a || '').replace(/^[a-z_]+:[^ ]* ?/, '') || '—';
 
 // ---- closing date ------------------------------------------------------------------------------
 
@@ -107,16 +116,18 @@ function closingSection(body, ctx, redraw) {
   const { h } = ui;
   const closing = store.settings().closing || {};
   const admin = auth.isAdmin?.() ?? ['owner', 'admin'].includes(auth.role());
-  const head = h('div', { class: 'grid ops-stats books-stats' },
-    ui.stat({ label: 'Books closed through', value: closing.booksThrough || 'Not closed', hint: closing.lockedBy ? `by ${closing.lockedBy}` : 'Records on or before it are read-only' }),
-    ui.stat({ label: 'Payroll exported through', value: closing.payrollThrough || 'Nothing yet', hint: 'Hours are locked by run, not by date' }));
-  body.append(head,
-    h('p', { class: 'muted books-small' }, 'A closed record is changed by reversal, never edited: an invoice by a credit note, a payment by a reversal, a bill by a supplier credit, a stock move by an opposite move, hours by a correction. Records that arrive late (a phone syncing on the 2nd) are kept and posted on the first open day.'));
+  body.append(
+    summary(ui, [
+      { label: 'Books closed through', value: closing.booksThrough || 'Not closed', hint: closing.lockedBy ? `by ${closing.lockedBy}` : 'Records on or before it are read-only' },
+      { label: 'Payroll exported through', value: closing.payrollThrough || 'Nothing yet', hint: 'Hours lock by run, not by date' },
+    ], { label: 'Closing dates', className: 'books-stats' }),
+    h('p', { class: 'ios-group-footer mx-hint books-small' }, 'A closed record is changed by reversal, never edited: an invoice by a credit note, a payment by a reversal, a bill by a supplier credit, a stock move by an opposite move, hours by a correction. Records that arrive late (a phone syncing on the 2nd) are kept and posted on the first open day.'),
+    );
   if (!auth.synced) {
     body.append(offline(ui, 'Closing the books happens on your company’s server. In the demo nothing is locked. Sign in to your company to close a month.'));
     return;
   }
-  const status = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const status = h('div', null, ui.listGroup({}, ui.listRow({ title: 'Loading…', chevron: false })));
   body.append(status);
   ctx.app.api.get('/api/v1/closing').then((s) => drawStatus(s)).catch((e) => {
     ui.clear(status).append(offline(ui, e.code === 'offline' ? 'You are offline. The closing date shown above is from the last sync; closing or reopening needs a connection.' : e.message));
@@ -126,51 +137,45 @@ function closingSection(body, ctx, redraw) {
     const qb = s.quickbooks || {};
     const parts = [];
     if (qb.connected) {
-      parts.push(h('div', { class: 'card books-qbo' },
-        h('strong', null, 'QuickBooks'),
-        h('p', { class: 'books-small' }, `Books closed through ${qb.bookCloseDate || 'not set'}, GST filed through ${qb.taxFiledThrough || 'not set'}, time locked through ${qb.timeLockedThrough || 'not set'}.`),
-        s.booksBehindQuickBooks ? h('p', { class: 'books-warn' }, ui.icon('alert', 16), ` Fishtape's closing date is earlier than QuickBooks' (${qb.bookCloseDate}). Close Fishtape through the same day so both agree.`) : null));
+      parts.push(ui.listGroup({ header: 'QuickBooks', className: 'books-qbo' },
+        ui.listRow({ title: 'Books closed through', value: qb.bookCloseDate || 'not set', chevron: false }),
+        ui.listRow({ title: 'GST filed through', value: qb.taxFiledThrough || 'not set', chevron: false }),
+        ui.listRow({ title: 'Time locked through', value: qb.timeLockedThrough || 'not set', chevron: false })));
+      if (s.booksBehindQuickBooks) parts.push(note(ui, `Fishtape's closing date is earlier than QuickBooks' (${qb.bookCloseDate}). Close Fishtape through the same day so both agree.`, { tone: 'warning' }));
     }
-    if (admin) parts.push(closeForm(s));
-    else parts.push(h('p', { class: 'muted books-small' }, 'Only an owner or admin closes the books (with two-step sign-in).'));
-    parts.push(h('h2', { class: 'section' }, `Late postings (${s.latePostings?.count || 0})`),
-      s.latePostings?.count ? list(ui, s.latePostings.items.slice(0, 50), (x) => {
+    if (admin) parts.push(...closeForm(s));
+    else parts.push(note(ui, 'Only an owner or admin closes the books (with two-step sign-in).', { tone: 'neutral', icon: 'lock' }));
+    const late = s.latePostings?.items || [];
+    parts.push(ui.listGroup({ header: `Late postings · ${s.latePostings?.count || 0}`, footer: late.length ? null : 'Nothing arrived late for a closed period.' },
+      late.slice(0, 50).map((x) => {
         const rec = store.get(x.collection, x.id);
-        return h('span', null, `${COLL_LABEL[x.collection] || x.collection} ${rec?.number || rec?.title || rec?.description || x.id.slice(0, 8)}`, h('span', { class: 'muted' }, ` posted ${x.postedOn}`));
-      }) : h('p', { class: 'muted' }, 'Nothing arrived late for a closed period.'));
+        return ui.listRow({ title: `${COLL_LABEL[x.collection] || x.collection} ${rec?.number || rec?.title || rec?.description || x.id.slice(0, 8)}`, value: `posted ${x.postedOn}`, chevron: false });
+      })));
     parts.push(rejections(s));
-    parts.push(h('h2', { class: 'section' }, 'History'),
-      ui.table({
-        columns: [
-          { key: 'at', label: 'When', render: (r) => ui.fmtDateTime(r.at) },
-          { key: 'kind', label: 'Lock', render: (r) => (r.kind === 'books' ? 'Books' : 'Payroll') },
-          { key: 'through', label: 'Through', render: (r) => r.through || 'cleared' },
-          { key: 'previous', label: 'Was', render: (r) => r.previous || '—' },
-          { key: 'actor', label: 'By', render: (r) => String(r.actor || '').replace(/^[a-z]+:[^ ]* ?/, '') || '—' },
-          { key: 'reason', label: 'Reason', render: (r) => r.reason || '' },
-        ],
-        rows: s.history || [], empty: h('p', { class: 'muted' }, 'The books have never been closed.'),
-      }));
+    parts.push(ui.listGroup({ header: 'History', footer: (s.history || []).length ? null : 'The books have never been closed.' },
+      (s.history || []).map((r) => ui.listRow({
+        icon: r.kind === 'books' ? 'lock' : 'clock', tone: r.kind === 'books' ? 'blue' : 'amber',
+        title: `${r.kind === 'books' ? 'Books' : 'Payroll'} ${r.through ? `through ${r.through}` : 'cleared'}`,
+        subtitle: [ui.fmtDateTime(r.at), actorName(r.actor), r.previous ? `was ${r.previous}` : null, r.reason].filter(Boolean).join(' · '), multiline: Boolean(r.reason), chevron: false,
+      }))));
     ui.clear(status).append(...parts);
   }
 
   function closeForm(s) {
     const today = s.today || todayOf(store);
-    const input = h('input', { class: 'input', type: 'date', name: 'through', value: endOfLastMonth(today), max: today, 'aria-label': 'Close through' });
+    const input = h('input', { class: 'mx-inline', type: 'date', name: 'through', value: endOfLastMonth(today), max: today, 'aria-label': 'Close through' });
     const reason = h('textarea', { class: 'input', name: 'reason', rows: 2, placeholder: 'Why (needed to move the date back, or to close with items still open)' });
-    const checklist = h('div', { class: 'stack' });
-    let checked = null;
+    const checklist = h('div');
     const check = async () => {
-      checked = null;
-      ui.clear(checklist).append(h('p', { class: 'muted' }, 'Checking…'));
+      ui.clear(checklist).append(ui.listGroup({}, ui.listRow({ title: 'Checking…', chevron: false })));
       try {
         const pf = await serverCall(ctx, (api) => api.get(`/api/v1/closing/preflight?through=${encodeURIComponent(input.value)}`), 'The pre-close checklist');
-        checked = pf;
         const open = Object.entries(pf.counts).filter(([, n]) => n > 0);
         ui.clear(checklist).append(open.length
-          ? h('div', { class: 'books-preflight' }, h('p', { class: 'books-warn' }, ui.icon('alert', 16), ` ${pf.open} thing${pf.open === 1 ? ' is' : 's are'} still open for this period.`),
-            ...open.map(([k, n]) => h('details', null, h('summary', null, `${PREFLIGHT_LABEL[k] || k}: ${n}`), list(ui, pf.lists[k] || [], (x) => `${x.label}${x.state ? ` (${x.state})` : ''}`))))
-          : h('p', { class: 'books-ok' }, ui.icon('check', 16), ' Nothing is open for this period.'));
+          ? h('div', { class: 'books-preflight' }, ui.listGroup({ header: `Still open · ${pf.open}`, footer: 'Clear them, or say why you are closing anyway.' },
+            open.map(([k, n]) => ui.listRow({ icon: 'alert', tone: 'orange', title: PREFLIGHT_LABEL[k] || k, value: String(n),
+              onClick: () => itemsSheet(ui, PREFLIGHT_LABEL[k] || k, (pf.lists[k] || []).map((x) => `${x.label}${x.state ? ` (${x.state})` : ''}`)) }))))
+          : note(ui, 'Nothing is open for this period.', { tone: 'success', icon: 'check', className: 'books-ok' }));
       } catch { ui.clear(checklist); }
     };
     const close = async (through) => {
@@ -185,35 +190,34 @@ function closingSection(body, ctx, redraw) {
         if (e.code === 'preflight_open') ui.toast('Some things are still open. Check them, or say why you are closing anyway.', 'error', 5000);
       }
     };
-    return h('div', { class: 'card books-close' },
-      h('h2', { class: 'section' }, 'Close the books'),
-      h('div', { class: 'row books-row' }, h('label', { class: 'field' }, h('span', null, 'Close through'), input),
-        ui.button('Check what is open', { icon: 'list', onClick: check }),
-        ui.button('Close', { variant: 'primary', icon: 'lock', onClick: () => close(input.value) })),
+    return [
+      ui.listGroup({ header: 'Close the books', className: 'books-close', footer: 'Defaults to the end of last month. Check what is open first.' },
+        ui.listRow({ icon: 'calendar', tone: 'blue', title: 'Close through', accessory: input }),
+        ui.listRow({ icon: 'list', tone: 'orange', title: 'Check what is open', onClick: check }),
+        s.books.through ? ui.listRow({ icon: 'unlock', tone: 'gray', title: 'Clear the closing date', onClick: () => close(null) }) : null),
       checklist,
-      h('label', { class: 'field' }, h('span', null, 'Reason'), reason),
-      s.books.through ? h('div', { class: 'row' }, ui.button('Clear the closing date', { variant: 'ghost', icon: 'unlock', onClick: () => close(null) })) : null,
-      h('p', { class: 'muted books-small' }, checked ? '' : 'Defaults to the end of last month. Check what is open first.'));
+      card(ui, { header: 'Reason' }, reason),
+      ui.actionBar({ label: 'Close the books', icon: 'lock', onClick: () => close(input.value), dataset: { primary: 'close-books' } }),
+    ];
   }
 
   function rejections(s) {
-    const box = h('div', { class: 'stack' }, h('h2', { class: 'section' }, `Refused writes (${s.rejections?.thisWeek || 0} this week)`));
-    if (!['owner', 'admin', 'office'].includes(auth.role())) return box;
-    const listBox = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-    box.append(listBox);
+    const box = h('div');
+    const head = `Refused writes · ${s.rejections?.thisWeek || 0} this week`;
+    if (!['owner', 'admin', 'office'].includes(auth.role())) { box.append(ui.listGroup({ header: head })); return box; }
+    box.append(ui.listGroup({ header: head }, ui.listRow({ title: 'Loading…', chevron: false })));
     ctx.app.api.get('/api/v1/closing/rejections').then((r) => {
       const open = r.data.filter((x) => !x.resolvedAt);
-      ui.clear(listBox).append(open.length ? ui.table({
-        columns: [
-          { key: 'at', label: 'When', render: (x) => ui.fmtDateTime(x.at) },
-          { key: 'what', label: 'What', render: (x) => `${COLL_LABEL[x.collection] || x.collection} ${store.get(x.collection, x.recordId)?.number || x.recordId.slice(0, 12)}` },
-          { key: 'who', label: 'Who', render: (x) => String(x.actor || '').replace(/^[a-z_]+:/, '').slice(0, 40) },
-          { key: 'why', label: 'Why', render: (x) => h('span', null, x.message || x.code, REVERSAL_ACTION[x.collection] && x.code === 'period_locked' ? h('span', { class: 'muted' }, ` (${REVERSAL_ACTION[x.collection]} instead)`) : null) },
-          { key: 'ok', label: '', render: (x) => ui.button('Mark resolved', { size: 'sm', onClick: async () => { await serverCall(ctx, (api) => api.post(`/api/v1/closing/rejections/${x.id}/resolve`, {}), 'Marking it resolved').catch(() => {}); redraw(); } }) },
-        ],
-        rows: open,
-      }) : h('p', { class: 'muted' }, 'Nothing was refused.'));
-    }).catch(() => ui.clear(listBox));
+      const resolve = async (x) => { await serverCall(ctx, (api) => api.post(`/api/v1/closing/rejections/${x.id}/resolve`, {}), 'Marking it resolved').catch(() => {}); redraw(); };
+      ui.clear(box).append(ui.listGroup({ header: head, footer: open.length ? 'Tap one to mark it resolved.' : 'Nothing was refused.' },
+        open.map((x) => ui.listRow({
+          icon: 'alert', tone: 'red', multiline: true,
+          title: `${COLL_LABEL[x.collection] || x.collection} ${store.get(x.collection, x.recordId)?.number || x.recordId.slice(0, 12)}`,
+          subtitle: [ui.fmtDateTime(x.at), String(x.actor || '').replace(/^[a-z_]+:/, '').slice(0, 40), x.message || x.code, REVERSAL_ACTION[x.collection] && x.code === 'period_locked' ? `${REVERSAL_ACTION[x.collection]} instead` : null].filter(Boolean).join(' · '),
+          onClick: () => factSheet(ui, { title: 'Refused write', rows: [['When', ui.fmtDateTime(x.at)], ['Who', String(x.actor || '').replace(/^[a-z_]+:/, '').slice(0, 40)], ['Why', x.message || x.code]],
+            actions: (closeIt) => [h('span', { class: 'grow' }), ui.button('Cancel', { variant: 'ghost', onClick: closeIt }), ui.button('Mark resolved', { variant: 'primary', onClick: () => { closeIt(); resolve(x); } })] }),
+        }))));
+    }).catch(() => ui.clear(box));
     return box;
   }
 }
@@ -230,48 +234,42 @@ function payrollSection(body, ctx, redraw) {
   const pendingRuns = store.meta(PENDING_RUNS_META) || [];
 
   if (pendingRuns.length) {
-    body.append(h('div', { class: 'card books-pending' },
-      h('p', { class: 'books-warn' }, ui.icon('alert', 16), ` ${pendingRuns.length} payroll export${pendingRuns.length === 1 ? ' is' : 's are'} waiting to lock ${pendingRuns.length === 1 ? 'its' : 'their'} timesheets (made offline).`),
-      ui.button('Lock them now', { variant: 'primary', icon: 'lock', onClick: () => retryPendingRuns(ctx).then(redraw) })));
+    body.append(note(ui, `${pendingRuns.length} payroll export${pendingRuns.length === 1 ? ' is' : 's are'} waiting to lock ${pendingRuns.length === 1 ? 'its' : 'their'} timesheets (made offline).`, { tone: 'warning', className: 'books-pending' }),
+      ui.actionBar({ label: 'Lock them now', icon: 'lock', onClick: () => retryPendingRuns(ctx).then(redraw), dataset: { primary: 'lock-runs' } }));
   }
 
-  body.append(h('h2', { class: 'section' }, 'Payroll runs'),
-    ui.table({
-      columns: [
-        { key: 'period', label: 'Period', render: (r) => `${r.from} to ${r.to}` },
-        { key: 'format', label: 'Format', render: (r) => r.format || '' },
-        { key: 'entries', label: 'Entries', align: 'right', render: (r) => String((r.entryIds || []).length + (r.lateEntryIds || []).length) },
-        { key: 'hours', label: 'Hours', align: 'right', render: (r) => fmtH(r.totals?.minutes || 0) },
-        { key: 'when', label: 'Exported', render: (r) => `${ui.fmtDateTime(r.exportedAt)}${r.exportedBy?.name ? ` by ${r.exportedBy.name}` : ''}` },
-        { key: 'status', label: 'Status', render: (r) => (r.status === 'reopened' ? h('span', { title: r.reopenReason || '' }, ui.badge('reopened', 'warning')) : ui.badge('locked', 'success')) },
-        { key: 'act', label: '', render: (r) => (admin && r.status === 'exported' && auth.synced ? ui.button('Reopen', { size: 'sm', icon: 'unlock', onClick: () => reopen(r) }) : null) },
-      ],
-      rows: runs,
-      empty: h('p', { class: 'muted' }, 'No payroll runs yet. Export payroll from Time clock → Timesheets; the export locks those timesheets.'),
-    }));
+  body.append(ui.listGroup({ header: 'Payroll runs', className: 'mx-list', footer: runs.length ? null : 'Export payroll from Time clock → Timesheets; the export locks those timesheets.' },
+    runs.length ? null : ui.listRow({ title: 'No payroll runs yet', chevron: false }),
+    runs.map((r) => {
+      const n = (r.entryIds || []).length + (r.lateEntryIds || []).length;
+      const canReopen = admin && r.status === 'exported' && auth.synced;
+      return ui.listRow({
+        icon: r.status === 'reopened' ? 'unlock' : 'lock', tone: r.status === 'reopened' ? 'orange' : 'green',
+        title: `${r.from} to ${r.to}`, subtitle: [r.format, `${n} entr${n === 1 ? 'y' : 'ies'}`, `${ui.fmtDateTime(r.exportedAt)}${r.exportedBy?.name ? ` by ${r.exportedBy.name}` : ''}`].filter(Boolean).join(' · '),
+        value: fmtH(r.totals?.minutes || 0), badge: r.status === 'reopened' ? ui.badge('reopened', 'warning') : null,
+        onClick: () => factSheet(ui, {
+          title: `Payroll ${r.from} to ${r.to}`,
+          rows: [['Status', r.status === 'reopened' ? 'Reopened' : 'Locked'], ['Format', r.format || '—'], ['Entries', String(n)], ['Hours', fmtH(r.totals?.minutes || 0)], ['Exported', ui.fmtDateTime(r.exportedAt)], ['By', r.exportedBy?.name || '—'], r.reopenReason ? ['Why reopened', r.reopenReason, { multiline: true }] : null],
+          actions: (close) => [h('span', { class: 'grow' }), ui.button('Close', { variant: 'ghost', onClick: close }), canReopen ? ui.button('Reopen', { variant: 'danger solid', icon: 'unlock', onClick: () => { close(); reopen(r); } }) : null].filter(Boolean),
+        }),
+      });
+    })));
 
-  body.append(h('h2', { class: 'section' }, `Late hours (${late.length})`),
-    h('p', { class: 'muted books-small' }, 'Hours worked on or before the last payroll export that were not in it (synced late, approved late, or left out). They stay editable and go in the next payroll export as prior-period rows.'),
-    late.length ? ui.table({
-      columns: [
-        { key: 'who', label: 'Person', render: (e) => people.get(e.employeeId)?.name || 'Someone' },
-        { key: 'day', label: 'Worked', render: (e) => entryDay(e) },
-        { key: 'kind', label: 'Type', render: (e) => (isCorrection(e) ? ui.badge('correction', 'info') : e.approved ? ui.badge('approved', 'success') : ui.badge('not approved', 'warning')) },
-        { key: 'hours', label: 'Hours', align: 'right', render: (e) => fmtH(entryMinutes(e)) },
-        { key: 'job', label: 'Job', render: (e) => store.get('jobs', e.jobId)?.number || '—' },
-      ],
-      rows: late,
-    }) : h('p', { class: 'muted' }, 'No late hours.'));
+  body.append(ui.listGroup({ header: `Late hours · ${late.length}`, className: 'mx-list', footer: 'Hours worked on or before the last payroll export that were not in it (synced late, approved late, or left out). They stay editable and go in the next payroll export as prior-period rows.' },
+    late.length ? late.map((e) => ui.listRow({
+      title: people.get(e.employeeId)?.name || 'Someone', subtitle: [entryDay(e), store.get('jobs', e.jobId)?.number].filter(Boolean).join(' · '),
+      value: fmtH(entryMinutes(e)), badge: isCorrection(e) ? ui.badge('correction', 'info') : e.approved ? null : ui.badge('not approved', 'warning'), chevron: false,
+    })) : ui.listRow({ title: 'No late hours', chevron: false })));
 
   // Vacation and holiday pay: each cheque (no accrual) or accrued (the month-end export accrues them).
   if (auth.can('invoices') || auth.can('settings')) {
     const pay = store.settings().payroll || {};
-    const sel = (name, value) => h('select', { class: 'input', name, 'aria-label': name }, [['each-cheque', 'Paid on each cheque'], ['accrue', 'Accrued and paid later']].map(([v, l]) => h('option', { value: v, selected: (value || 'each-cheque') === v }, l)));
-    const vac = sel('vacationPayMode', pay.vacationPayMode);
-    const hol = sel('holidayPayMode', pay.holidayPayMode);
-    body.append(h('h2', { class: 'section' }, 'Vacation and holiday pay'),
-      h('div', { class: 'row books-row' }, h('label', { class: 'field' }, h('span', null, 'Vacation pay'), vac), h('label', { class: 'field' }, h('span', null, 'General holiday pay'), hol),
-        ui.button('Save', { onClick: () => { store.saveSettings({ payroll: { ...(store.settings().payroll || {}), vacationPayMode: vac.value, holidayPayMode: hol.value } }); ui.toast('Saved', 'success'); } })));
+    const sel = (name, value, label) => h('select', { class: 'mx-inline', name, 'aria-label': label, onChange: (e) => {
+      store.saveSettings({ payroll: { ...(store.settings().payroll || {}), [name]: e.target.value } }); ui.toast(`${label}: saved`, 'success');
+    } }, [['each-cheque', 'Each cheque'], ['accrue', 'Accrued']].map(([v, l]) => h('option', { value: v, selected: (value || 'each-cheque') === v }, l)));
+    body.append(ui.listGroup({ header: 'Vacation and holiday pay', footer: 'Paid on each cheque, or accrued and paid later (month-end then accrues them).' },
+      ui.listRow({ title: 'Vacation pay', accessory: sel('vacationPayMode', pay.vacationPayMode, 'Vacation pay') }),
+      ui.listRow({ title: 'General holiday pay', accessory: sel('holidayPayMode', pay.holidayPayMode, 'General holiday pay') })));
   }
 
   async function reopen(run) {
@@ -326,12 +324,13 @@ function rulesSection(body, ctx, redraw) {
   const { h } = ui;
   const province = store.settings().company?.province || 'ON';
   const canEdit = auth.can('invoices');
-  const box = h('div', { class: 'stack' });
-  body.append(h('p', { class: 'muted books-small' }, 'Legal and statutory values Fishtape uses: prompt-payment days, holdback, tax timing, payroll maximums. A value marked "verify" never drives a deadline. A company value overrides Fishtape\'s and must name its source.'), box);
+  const box = h('div');
+  let q = '';
+  body.append(h('p', { class: 'ios-group-footer mx-hint books-small' }, 'Legal and statutory values Fishtape uses: prompt-payment days, holdback, tax timing, payroll maximums. A value marked "verify" never drives a deadline. A company value overrides Fishtape\'s and must name its source.'), h('div', { class: 'books-gap' }), box);
   if (!auth.synced) { box.append(offline(ui, 'The rules table loads when you\'re signed in.')); return; }
   const cached = store.meta(RULES_META);
   if (cached) drawRules(cached, true);
-  else box.append(h('p', { class: 'muted' }, 'Loading…'));
+  else box.append(ui.listGroup({}, ui.listRow({ title: 'Loading…', chevron: false })));
   ctx.app.api.get(`/api/v1/rules/effective?province=${encodeURIComponent(province)}`)
     .then((r) => { store.setMeta(RULES_META, { ...r, fetchedAt: new Date().toISOString() }); drawRules(r, false); })
     .catch((e) => { if (!cached) ui.clear(box).append(offline(ui, e.code === 'offline' ? 'You are offline and the rules table has not loaded on this device yet.' : e.message)); });
@@ -341,21 +340,26 @@ function rulesSection(body, ctx, redraw) {
     // Company records on this device win over the server's last answer for display (edits made offline).
     const resolved = resolveRules(data.rules.filter((r) => r.origin === 'platform'), company, { province, on: todayOf(store) });
     const rows = Object.entries(RULE_DEFS).filter(([, d]) => d.scope === 'all' || d.province === province).map(([key, def]) => ({ key, def, r: resolved.get(key) || null }));
-    ui.clear(box).append(
-      stale ? h('p', { class: 'muted books-small' }, `Shown from this device (loaded ${ui.fmtDateTime(data.fetchedAt)}).`) : null,
-      ui.table({
-        columns: [
-          { key: 'label', label: 'Rule', render: (x) => h('div', null, h('strong', null, x.def.label), h('div', { class: 'muted books-small' }, x.def.kind === 'deadline' ? 'Drives an alarm or a countdown' : x.def.kind === 'rate' ? 'Used in a calculation' : 'A choice')) },
-          { key: 'value', label: 'Value', render: (x) => ruleValueText(x.def, x.r?.value ?? null) },
-          { key: 'status', label: 'Status', render: (x) => h('span', { class: 'row-inline' }, ui.badge(x.r?.status || 'verify', x.r?.status === 'verified' ? 'success' : x.r?.status === 'sourced' ? 'info' : 'warning'),
-            x.r && x.r.status !== 'verified' ? h('span', { class: 'muted books-small' }, ' unconfirmed') : null,
-            x.r?.staleOverride ? ui.badge('your value is older than Fishtape\'s', 'warning') : null,
-            x.r?.missingYear ? ui.badge(`${x.r.missingYear} value not loaded`, 'danger') : null) },
-          { key: 'source', label: 'Source', render: (x) => h('span', { class: 'books-small' }, x.r?.origin === 'company' ? 'Your company: ' : '', x.r?.source || '—') },
-          { key: 'edit', label: '', render: (x) => (canEdit ? ui.button(x.r?.origin === 'company' ? 'Edit' : 'Override', { size: 'sm', onClick: () => editRule(x.key, x.def, x.r) }) : null) },
-        ],
-        rows,
-      }));
+    const listHost = h('div');
+    const drawList = () => {
+      const needle = q.trim().toLowerCase();
+      const shown = rows.filter((x) => matches(needle, x.def.label, x.r?.source, x.key));
+      ui.clear(listHost).append(ui.listGroup({ header: `${shown.length} rule${shown.length === 1 ? '' : 's'}`, className: 'mx-list', footer: stale ? `Shown from this device (loaded ${ui.fmtDateTime(data.fetchedAt)}).` : null },
+        shown.map((x) => {
+          const st = x.r?.status || 'verify';
+          return ui.listRow({
+            title: x.def.label, multiline: true,
+            subtitle: [x.def.kind === 'deadline' ? 'Drives an alarm or a countdown' : x.def.kind === 'rate' ? 'Used in a calculation' : 'A choice', x.r?.origin === 'company' ? `Your company: ${x.r?.source || ''}` : x.r?.source].filter(Boolean).join(' · '),
+            value: ruleValueText(x.def, x.r?.value ?? null),
+            badge: h('span', { class: 'mx-badges' }, ui.badge(st, st === 'verified' ? 'success' : st === 'sourced' ? 'info' : 'warning'),
+              x.r?.staleOverride ? ui.badge('older than Fishtape\'s', 'warning') : null,
+              x.r?.missingYear ? ui.badge(`${x.r.missingYear} not loaded`, 'danger') : null),
+            onClick: canEdit ? () => editRule(x.key, x.def, x.r) : null, dataset: { rule: x.key },
+          });
+        })));
+    };
+    ui.clear(box).append(ui.searchField({ placeholder: 'Search rules', onInput: (v) => { q = v; drawList(); } }), h('div', { class: 'books-gap' }), listHost);
+    drawList();
   }
 
   function editRule(key, def, cur) {
@@ -367,6 +371,7 @@ function rulesSection(body, ctx, redraw) {
         : { label: `Value (${def.unit})`, name: 'value', type: ['days', 'years', 'cents', 'pct', 'factor'].includes(def.unit) ? 'number' : def.unit === 'date' ? 'date' : 'text', step: 'any', value: v ?? '' };
     ui.formSheet({
       title: def.label,
+      submitLabel: own ? 'Save' : 'Override',
       fields: [
         valueField,
         { label: 'In force from', name: 'effectiveFrom', type: 'date', value: own?.effectiveFrom || cur?.effectiveFrom || '' },
@@ -413,38 +418,34 @@ function costCodesSection(body, ctx, redraw) {
   const requireOnTime = Boolean(store.settings().costCodes?.requireOnTime);
 
   body.append(
-    h('p', { class: 'muted books-small' }, 'One short list of job phases, shared by estimates, invoices, time, bills, purchase orders, stock moves, material requests, field tickets and change orders. Reports group anything without a code as "Uncoded".'),
-    h('div', { class: 'row books-row' },
-      canEdit ? ui.button('Add a code', { variant: 'primary', icon: 'plus', onClick: () => edit(null) }) : null,
-      canEdit && missing.length ? ui.button(`Add the standard codes (${missing.length})`, { icon: 'list', onClick: () => { for (const c of missing) store.add('costCodes', c); ui.toast('Standard codes added', 'success'); } }) : null,
-      h('span', { class: 'grow' }),
-      canEdit ? h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: requireOnTime, onChange: (e) => { store.saveSettings({ costCodes: { ...(store.settings().costCodes || {}), requireOnTime: e.target.checked } }); } }),
-        h('span', null, 'Ask for a code at clock-in when the job has no phase set')) : null),
-    ui.table({
-      columns: [
-        { key: 'code', label: 'Code', render: (c) => h('strong', null, c.code) },
-        { key: 'name', label: 'Name', render: (c) => c.name },
-        { key: 'group', label: 'Group', render: (c) => COST_CODE_GROUPS.find((g) => g.id === c.group)?.label || '—' },
-        { key: 'bill', label: 'Billable', render: (c) => (c.billable === false ? ui.badge('not billable', 'warning') : 'yes') },
-        { key: 'active', label: 'Status', render: (c) => (c.active === false ? ui.badge('inactive', 'neutral') : ui.badge('active', 'success')) },
-      ],
-      rows: all, onRowClick: canEdit ? edit : null,
-      empty: ui.empty({ icon: 'list', title: 'No cost codes yet', text: `Start with the standard nine (${STANDARD_COST_CODES.map((c) => c.code).join(', ')}) or add your own.` }),
-    }));
+    h('p', { class: 'ios-group-footer mx-hint books-small' }, 'One short list of job phases, shared by estimates, invoices, time, bills, purchase orders, stock moves, material requests, field tickets and change orders. Reports group anything without a code as "Uncoded".'),
+    h('div', { class: 'books-gap' }),
+    all.length ? ui.listGroup({ header: `${all.length} cost code${all.length === 1 ? '' : 's'}`, className: 'mx-list' }, all.map((c) => ui.listRow({
+      leading: h('span', { class: 'books-code num' }, c.code),
+      title: c.name, subtitle: [COST_CODE_GROUPS.find((g) => g.id === c.group)?.label, c.note].filter((x) => x && x !== c.name).join(' · ') || null,
+      badge: h('span', { class: 'mx-badges' }, c.billable === false ? ui.badge('not billable', 'warning') : null, c.active === false ? ui.badge('inactive', 'neutral') : null),
+      onClick: canEdit ? () => edit(c) : null, dataset: { costCode: c.id },
+    }))) : ui.empty({ icon: 'list', title: 'No cost codes yet', text: `Start with the standard nine (${STANDARD_COST_CODES.map((c) => c.code).join(', ')}) or add your own.`, compact: true }),
+    canEdit ? ui.listGroup({ header: 'Options' },
+      missing.length ? ui.listRow({ icon: 'list', tone: 'green', title: `Add the standard codes (${missing.length})`, onClick: () => { for (const c of missing) store.add('costCodes', c); ui.toast('Standard codes added', 'success'); } }) : null,
+      ui.listRow({ icon: 'clock', tone: 'amber', title: 'Ask for a code at clock-in', subtitle: 'When the job has no phase set',
+        accessory: h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: requireOnTime, 'aria-label': 'Ask for a code at clock-in when the job has no phase set',
+          onChange: (e) => { store.saveSettings({ costCodes: { ...(store.settings().costCodes || {}), requireOnTime: e.target.checked } }); } }) })) : null);
 
   // Each job's current phase: clock-ins and new tickets take it without asking.
   const jobs = store.list('jobs', (j) => ['scheduled', 'in-progress', 'on-hold'].includes(j.status)).sort((a, b) => String(a.number).localeCompare(String(b.number)));
   if (active.length && jobs.length && auth.can('jobs') && auth.isManager()) {
-    body.append(h('h2', { class: 'section' }, 'Current phase per job'),
-      h('p', { class: 'muted books-small' }, 'The crew clock in to the job; the phase set here becomes the cost code of their time without asking.'),
-      h('div', { class: 'books-phases' }, jobs.map((j) => h('label', { class: 'field books-phase' }, h('span', null, `${j.number} · ${j.title}`),
-        h('select', { class: 'input', 'aria-label': `Phase for ${j.number}`, onChange: (e) => store.update('jobs', j.id, { currentCostCodeId: e.target.value || null }, { summary: 'job phase' }) },
-          h('option', { value: '' }, 'No phase'), active.map((c) => h('option', { value: c.id, selected: c.id === j.currentCostCodeId }, costCodeLabel(c))))))));
+    body.append(ui.listGroup({ header: 'Current phase per job', footer: 'The crew clock in to the job; the phase set here becomes the cost code of their time without asking.' },
+      jobs.map((j) => ui.listRow({ title: j.title || j.number, subtitle: j.number,
+        accessory: h('select', { class: 'mx-inline', 'aria-label': `Phase for ${j.number}`, onChange: (e) => store.update('jobs', j.id, { currentCostCodeId: e.target.value || null }, { summary: 'job phase' }) },
+          h('option', { value: '' }, 'No phase'), active.map((c) => h('option', { value: c.id, selected: c.id === j.currentCostCodeId }, costCodeLabel(c)))) }))));
   }
+  if (canEdit) body.append(ui.actionBar({ label: 'Add a code', icon: 'plus', onClick: () => edit(null), dataset: { primary: 'add-code' } }));
 
   function edit(cc) {
     ui.formSheet({
       title: cc ? `Cost code ${cc.code}` : 'New cost code',
+      submitLabel: cc ? 'Save' : 'Add code',
       fields: [
         { label: 'Code', name: 'code', value: cc?.code || '', required: true, hint: 'Up to 20 characters, e.g. 150' },
         { label: 'Name', name: 'name', value: cc?.name || '', required: true },
