@@ -1,21 +1,17 @@
 /* Thermal / IR inspection (modules/irinspection.js). Tokens only. Loaded by the module. */
-.ir-summary { font-size: var(--fs-sm); }
-.ir-hint { font-size: var(--fs-sm); margin: 0 0 var(--s2); }
-.ir-findhead { align-items: center; gap: var(--s2); }
-.ir-findings { display: flex; flex-direction: column; gap: var(--s2); }
-.ir-finding { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2); background: var(--surface-2, transparent); }
-.ir-finding-top { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s2); }
-.ir-fnum { font-weight: 700; color: var(--text-muted); min-width: 2em; }
-.ir-delta { font-variant-numeric: tabular-nums; color: var(--text-muted); font-size: var(--fs-sm); }
-.ir-sevbadge { margin-left: auto; }
-.ir-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s1) var(--s2); margin-bottom: var(--s2); }
-.ir-f { display: flex; flex-direction: column; gap: 2px; }
-.ir-flbl { font-size: var(--fs-sm); color: var(--text-muted); }
-.ir-photos { display: flex; gap: var(--s3); flex-wrap: wrap; }
-.ir-photoblock { display: flex; flex-direction: column; gap: 2px; }
-.ir-photolbl { font-size: var(--fs-sm); }
-.ir-addrow { display: inline-flex; align-items: center; gap: var(--s1); border: 1px dashed var(--border); border-radius: var(--radius); padding: var(--s2); background: none; color: var(--text); cursor: pointer; }
-.ir-addrow:hover { background: var(--surface-2, transparent); }
+/* Survey: status card, target, findings as rows (kit: css/fielddocs.css). */
+.ir-detail .status-card { margin-bottom: var(--s5); }
+.ir-detail .fd-more { margin-bottom: var(--s5); }
+
+/* Finding sheet: three temperature fields in a row, ΔT and the suggested severity under them. */
+.ir-temps { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+.ir-temps .input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ir-result { display: flex; align-items: center; gap: var(--s3); min-height: var(--tap); }
+.ir-delta { font-size: var(--fs-title3); line-height: var(--lh-title3); font-variant-numeric: tabular-nums; }
+.ir-sev .fd-choice-btn { font-size: var(--fs-footnote); padding: 0 4px; }
+.ir-photos { display: flex; gap: var(--s4); flex-wrap: wrap; }
+.ir-photoblock { display: flex; flex-direction: column; gap: var(--s1); }
+.ir-photolbl { font-size: var(--fs-footnote); font-weight: 600; color: var(--text-muted); }
 
 /* Printable IR inspection report. */
 .ir-print { display: none; }

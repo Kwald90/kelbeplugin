@@ -63,3 +63,7 @@
 /* A row of plain, secondary actions inside a card (Print, PDF). */
 .fd-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .fd-actions > .btn { min-height: var(--tap); }
+
+/* Pushed screens: the hidden nav-bar title reserves up to 60vw (app.css), which cuts the back label
+   to "Surv…". Until the shared rule changes, keep it narrower here so "‹ Surveys" fits. */
+.fd-pushed > .navbar .navbar-title { max-width: 40vw; }

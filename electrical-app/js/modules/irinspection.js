@@ -3,15 +3,18 @@
 // (location, measured/reference °C, ΔT, a severity band, a recommended action, a thermal + a visible
 // photo), an overall summary and a printable report.
 //   #/irinspection          the list
-//   #/irinspection/:id       one report (findings editor)
+//   #/irinspection/:id       one report (findings as rows, each opens in a sheet)
 // Pure logic: js/lib/irinspection.js.
+// Flow (docs/ux/flow-guide.md): list with the job row and search; the survey is a pushed screen with
+// the worst finding as a status card, the target first, camera details behind a disclosure, findings
+// as rows and "Add finding" in the action bar. ΔT and the suggested severity update as you type.
 import {
   newInspection, newFinding, computeDelta, findingSeverity, summarize, sortFindings, severityLabel,
-  inspectionLabel, SEVERITY_BANDS, severityOf, MAX_FINDINGS,
+  SEVERITY_BANDS, severityOf, MAX_FINDINGS,
 } from '../lib/irinspection.js';
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, focusFilter } from '../lib/job-focus.js';
-import { focusNote } from '../lib/job-focus-ui.js';
+import { jobScope, group, more, choice, dangerRow, sheetFoot, dayLabel, monthLabel, groupBy, matches, loadKitCss } from './fielddocs/kit.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/irinspection.css"]')) return;
@@ -27,12 +30,12 @@ export default {
   group: 'field',
   perm: 'jobs',
   render(root, ctx) {
-    loadCss();
+    loadCss(); loadKitCss();
     const [sub] = ctx.params;
     if (sub === 'new') {
-      // A new survey starts on the job in the link, else the "Working on" job.
+      // A new survey starts on the job in the link, else the "Working on" job, with me as the inspector.
       const job = ctx.store.get('jobs', ctx.query.jobId || jobFocus(ctx.store, ctx.auth)) || null;
-      const r = ctx.store.add('irInspections', newInspection({ job, by: ctx.store.actorId, date: ctx.ui.today() }));
+      const r = ctx.store.add('irInspections', { ...newInspection({ job, by: ctx.store.actorId, date: ctx.ui.today() }), target: job?.title || '', inspector: ctx.auth.who?.().name || '' });
       ctx.nav(`#/irinspection/${r.id}`); return;
     }
     if (sub) return detail(root, ctx, sub);
@@ -42,35 +45,53 @@ export default {
 
 const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '—');
 const sevTone = { none: 'success', investigate: 'info', 'repair-scheduled': 'warning', 'repair-immediate': 'danger' };
+const sevTile = { none: 'green', investigate: 'blue', 'repair-scheduled': 'orange', 'repair-immediate': 'red' };
+const sevCard = { none: 'success', investigate: 'info', 'repair-scheduled': 'warning', 'repair-immediate': 'danger' };
+const fmtDelta = (d) => (d == null ? 'ΔT —' : `ΔT ${d > 0 ? '+' : ''}${d} °C`);
 
 function listView(root, ctx) {
-  const { store, ui, nav, auth } = ctx;
-  // Opens on the "Working on" job (lib/job-focus.js); "Show all" lifts it until the focus changes.
-  let showAll = false;
-  const listJob = () => (showAll ? '' : jobFocus(store, auth));
+  const { store, ui, auth, query } = ctx;
   const { h } = ui;
-  const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
-  const host = h('div', { class: 'stack' });
+  // Opens on the "Working on" job (lib/job-focus.js); the job row changes it until the focus changes.
+  let jobId = query.jobId || jobFocus(store, auth);
+  let q = '';
+  const body = h('div', { class: 'ir-list' });
+  const newHref = () => `#/irinspection/new${jobId ? `?jobId=${jobId}` : ''}`;
   const draw = () => {
-    ui.clear(host);
-    const note = focusNote(ctx, listJob(), () => { showAll = true; draw(); });
-    if (note) host.append(note);
-    const all = store.list('irInspections', focusFilter(listJob())).sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
-    host.append(all.length ? ui.table({
-      columns: [
-        { key: 'date', label: 'Date', render: (r) => ui.fmtDate(r.date || r.createdAt), sort: (r) => r.date || r.createdAt },
-        { key: 'target', label: 'Target', render: (r) => (r.target || '—') },
-        { key: 'job', label: 'Job', render: (r) => jobLabel(jobs.get(r.jobId)) },
-        { key: 'n', label: 'Findings', align: 'right', render: (r) => (r.findings || []).length },
-        { key: 'worst', label: 'Worst', render: (r) => { const s = summarize(r.findings); return ui.badge(severityLabel(s.worst), sevTone[s.worst] || 'neutral'); } },
-      ],
-      rows: all, onRowClick: (r) => nav(`irinspection/${r.id}`),
-    }) : ui.empty({ icon: 'activity', title: 'No IR inspections yet', text: 'Record a thermographic survey of panels and gear: each hot spot with its temperature, ΔT, severity and a thermal + visible photo — a report for the client and the service file.', action: ui.button('New inspection', { variant: 'primary', icon: 'plus', href: '#/irinspection/new' }) }));
+    ui.clear(body);
+    const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
+    const needle = q.trim().toLowerCase();
+    const all = store.list('irInspections');
+    const rows = all.filter(focusFilter(jobId)).filter((r) => matches(needle, r.target, r.inspector, r.instrument, r.summary, jobLabel(jobs.get(r.jobId))))
+      .sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
+    body.append(jobScope(ctx, { jobId, allowNone: false, onPick: (id) => { jobId = id; draw(); } }));
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'activity', title: needle ? 'No surveys match' : all.length ? 'None for this job' : 'No IR inspections yet',
+        text: needle ? 'Try the equipment, the inspector or a job number.' : 'Record a thermographic survey of panels and gear: each hot spot with its temperature, ΔT, severity and a thermal and visible photo. A report for the client and the service file.',
+        action: needle || ctx.readOnly ? null : ui.button('New inspection', { variant: 'primary', icon: 'plus', href: newHref() }) }));
+      return;
+    }
+    for (const [month, list] of groupBy(rows, (r) => monthLabel(r.date || r.createdAt))) {
+      body.append(ui.listGroup({ header: `${month} · ${list.length}`, className: 'fd-list' }, list.map((r) => {
+        const s = summarize(r.findings);
+        return ui.listRow({
+          icon: 'activity', tone: s.total ? sevTile[s.worst] || 'gray' : 'gray',
+          title: (r.target || '').trim() || 'IR inspection',
+          subtitle: [dayLabel(ui, r.date || r.createdAt), jobs.get(r.jobId)?.number, `${s.total} finding${s.total === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+          badge: s.total ? ui.badge(severityLabel(s.worst), sevTone[s.worst] || 'neutral') : null,
+          href: `#/irinspection/${r.id}`, dataset: { inspection: r.id },
+        });
+      })));
+    }
   };
-  root.append(ui.page({ title: 'Thermal / IR inspection', subtitle: 'Infrared surveys of electrical equipment, with severity and a printable report', actions: [ui.button('New inspection', { variant: 'primary', icon: 'plus', href: '#/irinspection/new' })] }, host));
+  root.append(ui.page({
+    title: 'Thermal / IR inspection', subtitle: 'Infrared surveys of electrical equipment', className: 'is-reading ir-page',
+    search: ui.searchField({ placeholder: 'Equipment, inspector, job', label: 'Search IR inspections', onInput: (v) => { q = v; draw(); } }),
+  }, body,
+  ctx.readOnly ? null : ui.actionBar({ label: 'New inspection', icon: 'plus', onClick: () => ctx.nav(newHref()), dataset: { primary: 'new-ir' } })));
   draw();
   const offStore = store.on('irInspections', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
-  const offFocus = onJobFocus(() => { showAll = false; draw(); });
+  const offFocus = onJobFocus((id) => { jobId = id; draw(); });
   return () => { offStore(); offFocus(); };
 }
 
@@ -89,9 +110,7 @@ function detail(root, ctx, id) {
     summary: r.summary, notes: r.notes,
   });
 
-  const worstBadge = h('span');
-  const drawWorst = () => { const s = summarize(r.findings); ui.clear(worstBadge).append(ui.badge(severityLabel(s.worst), sevTone[s.worst] || 'neutral')); };
-
+  // Every field saves as you type (a short debounce), as before.
   const fieldEl = (f, onVal, delay = 400) => {
     const el = ui.field(f);
     const c = el.querySelector('[name]');
@@ -99,92 +118,134 @@ function detail(root, ctx, id) {
     return el;
   };
 
-  const grid = h('div', { class: 'form-grid' },
-    fieldEl({ label: 'Job (optional)', name: 'jobId', type: 'select', rank: 'jobs', value: r.jobId || '', options: [{ value: '', label: '—' }, ...ui.recordOptions(jobs, (j) => `${j.number} - ${j.title}`)] }, (v) => { r.jobId = v || null; const j = v && store.get('jobs', v); if (j) { r.clientId = j.clientId || r.clientId; if (!r.target) r.target = j.title || ''; } }, 0),
-    fieldEl({ label: 'Asset (optional)', name: 'assetId', type: 'select', value: r.assetId || '', options: [{ value: '', label: '—' }, ...assetsFor().map((x) => ({ value: x.id, label: x.name || x.model || 'Asset' }))] }, (v) => { r.assetId = v || null; const a = v && store.get('assets', v); if (a && !r.target) r.target = a.name || ''; }, 0),
+  const cardHost = h('div');
+  const drawCard = () => {
+    const s = summarize(r.findings);
+    ui.clear(cardHost).append(ui.statusCard({
+      tone: s.total ? sevCard[s.worst] || 'neutral' : 'neutral', icon: 'activity', eyebrow: 'Worst finding',
+      title: s.total ? severityLabel(s.worst) : 'No findings yet',
+      meta: s.total ? `${s.total} finding${s.total === 1 ? '' : 's'} · ${s['repair-immediate']} immediate · ${s['repair-scheduled']} scheduled · ${s.investigate} investigate` : 'Add each hot spot with its temperatures. ΔT and the severity are worked out for you.',
+      dataset: { irWorst: s.worst },
+    }));
+  };
+
+  const survey = h('div', { class: 'form-grid' },
     fieldEl({ label: 'Target', name: 'target', value: r.target, placeholder: 'Panel / equipment surveyed', span: true }, (v) => { r.target = v; }),
     fieldEl({ label: 'Survey date', name: 'date', type: 'date', value: r.date }, (v) => { r.date = v; }, 0),
+    fieldEl({ label: 'Ambient (°C)', name: 'ambientC', type: 'number', value: r.ambientC ?? '' }, (v) => { r.ambientC = v === '' || v == null ? null : Number(v); }));
+  const setup = h('div', { class: 'form-grid' },
+    fieldEl({ label: 'Job (optional)', name: 'jobId', type: 'select', rank: 'jobs', value: r.jobId || '', options: [{ value: '', label: '—' }, ...ui.recordOptions(jobs, (j) => `${j.number} - ${j.title}`)] }, (v) => { r.jobId = v || null; const j = v && store.get('jobs', v); if (j) { r.clientId = j.clientId || r.clientId; if (!r.target) r.target = j.title || ''; } }, 0),
+    fieldEl({ label: 'Asset (optional)', name: 'assetId', type: 'select', value: r.assetId || '', options: [{ value: '', label: '—' }, ...assetsFor().map((x) => ({ value: x.id, label: x.name || x.model || 'Asset' }))] }, (v) => { r.assetId = v || null; const a = v && store.get('assets', v); if (a && !r.target) r.target = a.name || ''; }, 0),
     fieldEl({ label: 'Inspector', name: 'inspector', value: r.inspector, placeholder: 'Who surveyed' }, (v) => { r.inspector = v; }),
     fieldEl({ label: 'Camera / instrument', name: 'instrument', value: r.instrument, placeholder: 'e.g. FLIR E8' }, (v) => { r.instrument = v; }),
-    fieldEl({ label: 'Emissivity', name: 'emissivity', type: 'number', value: r.emissivity ?? '', placeholder: 'e.g. 0.95' }, (v) => { r.emissivity = v === '' ? null : Number(v); }),
-    fieldEl({ label: 'Ambient (°C)', name: 'ambientC', type: 'number', value: r.ambientC ?? '' }, (v) => { r.ambientC = v === '' ? null : Number(v); }),
+    fieldEl({ label: 'Emissivity', name: 'emissivity', type: 'number', value: r.emissivity ?? '', placeholder: 'e.g. 0.95' }, (v) => { r.emissivity = v === '' || v == null ? null : Number(v); }));
+  const setupBox = more(ui, r.instrument ? `Job, asset, inspector, camera · ${r.instrument}` : 'Job, asset, inspector and camera', setup);
+  if (!r.instrument) setupBox.open = true;
+  const wrapUp = h('div', { class: 'form-grid' },
     fieldEl({ label: 'Overall summary', name: 'summary', type: 'textarea', value: r.summary, span: true, placeholder: 'Condition of the equipment surveyed' }, (v) => { r.summary = v; }, 600),
     fieldEl({ label: 'Notes', name: 'notes', type: 'textarea', value: r.notes, span: true }, (v) => { r.notes = v; }, 600));
 
-  // ---- findings ----
-  const summaryEl = h('div', { class: 'ir-summary muted' });
-  const drawSummary = () => { const s = summarize(r.findings); ui.clear(summaryEl).append(`${s.total} finding${s.total === 1 ? '' : 's'} · ${s['repair-immediate']} immediate · ${s['repair-scheduled']} scheduled · ${s.investigate} investigate`); };
-
-  const findHost = h('div', { class: 'ir-findings' });
+  // ---- findings: one row each, worst first in the report; a finding opens in a sheet ----
+  const findHost = h('div');
   function drawFindings() {
-    ui.clear(findHost);
-    r.findings.forEach((f, i) => findHost.append(findingCard(f, i)));
-    if (r.findings.length < MAX_FINDINGS) findHost.append(h('button', { type: 'button', class: 'ir-addrow', onClick: () => { r.findings.push(newFinding()); save({ findings: r.findings }); drawFindings(); drawWorst(); } }, ui.icon('plus', 16), 'Add finding'));
-    drawSummary();
+    const s = summarize(r.findings);
+    ui.clear(findHost).append(ui.listGroup({ header: `Findings · ${s.total}`, className: 'fd-list ir-findings',
+      footer: 'Severity is suggested from ΔT using common NETA thermographic bands; the governing standard and the AHJ decide the real thresholds, so override any finding as needed.' },
+    r.findings.map((f, i) => {
+      const sv = findingSeverity(f);
+      const d = computeDelta(f);
+      return ui.listRow({
+        icon: 'activity', tone: sevTile[sv] || 'gray',
+        title: `#${i + 1} ${(f.location || '').trim() || 'Finding'}`,
+        subtitle: [f.component, f.measuredC != null ? `${f.measuredC} °C` : null, d != null ? fmtDelta(d) : null, f.loadAmps != null ? `${f.loadAmps} A` : null].filter(Boolean).join(' · ') || 'No readings yet',
+        badge: ui.badge(severityLabel(sv), sevTone[sv] || 'neutral'),
+        onClick: () => editFinding(i), dataset: { finding: String(i) },
+      });
+    }),
+    !ctx.readOnly && r.findings.length < MAX_FINDINGS ? ui.listRow({ icon: 'plus', tone: 'blue', title: 'Add finding', onClick: () => editFinding(null), chevron: false, dataset: { irAdd: '1' } }) : null));
   }
-  function findingCard(f, i) {
+
+  function editFinding(index) {
+    const isNew = index == null;
+    const f = structuredClone(isNew ? { ...newFinding(), referenceC: r.ambientC ?? null } : r.findings[index]);
     f.thermalPhotos = f.thermalPhotos || [];
     f.visiblePhotos = f.visiblePhotos || [];
-    const bump = () => { clearTimeout(f._t); f._t = setTimeout(() => { save({ findings: r.findings }); }, 350); };
-    const sevBadge = h('span', { class: 'ir-sevbadge' });
-    const deltaOut = h('span', { class: 'ir-delta' });
-    const sevSel = h('select', { class: 'input', 'aria-label': 'Severity' },
-      [{ id: '', label: 'Auto from ΔT' }, ...SEVERITY_BANDS.map((b) => ({ id: b.id, label: b.label }))].map((o) => h('option', { value: o.id, selected: (f.severity || '') === o.id }, o.label)));
+    const num = (name, label, value, placeholder) => {
+      const el = h('input', { class: 'input num', name, type: 'number', inputmode: 'decimal', step: 'any', value: value ?? '', placeholder, 'aria-label': label });
+      return [el, h('label', { class: 'field' }, h('span', null, label), el)];
+    };
+    const txt = (name, label, value, placeholder, max) => {
+      const el = h('input', { class: 'input', name, value: value || '', placeholder, 'aria-label': label });
+      el.addEventListener('input', () => { f[name] = el.value.slice(0, max); });
+      return h('label', { class: 'field' }, h('span', null, label), el);
+    };
+    const [meas, measF] = num('measuredC', 'Measured °C', f.measuredC, '°C');
+    const [ref, refF] = num('referenceC', 'Reference °C', f.referenceC, '°C');
+    const [load, loadF] = num('loadAmps', 'Load (A)', f.loadAmps, 'A');
+    const deltaOut = h('strong', { class: 'ir-delta' });
+    const sevOut = h('span');
+    const actionInput = h('input', { class: 'input', name: 'action', value: f.action || '', placeholder: 'Recommended action', 'aria-label': 'Recommended action' });
+    actionInput.addEventListener('input', () => { f.action = actionInput.value.slice(0, 500); });
     const refresh = () => {
       const d = computeDelta(f);
       f.deltaC = d;
-      ui.clear(deltaOut).append(d == null ? 'ΔT —' : `ΔT ${d > 0 ? '+' : ''}${d} °C`);
+      deltaOut.textContent = fmtDelta(d);
       const sv = findingSeverity(f);
-      ui.clear(sevBadge).append(ui.badge(severityLabel(sv), sevTone[sv] || 'neutral'));
-      if (!f.action) { const suggested = severityOf(sv).action; if (actionInput.value === '') actionInput.placeholder = suggested; }
+      ui.clear(sevOut).append(ui.badge(severityLabel(sv), sevTone[sv] || 'neutral'));
+      actionInput.placeholder = f.action ? 'Recommended action' : severityOf(sv).action;
     };
-    const loc = h('input', { class: 'input', value: f.location || '', placeholder: 'Location (e.g. Panel A, breaker 12)', 'aria-label': 'Location' });
-    loc.addEventListener('input', () => { f.location = loc.value.slice(0, 200); bump(); });
-    const comp = h('input', { class: 'input', value: f.component || '', placeholder: 'Component', 'aria-label': 'Component' });
-    comp.addEventListener('input', () => { f.component = comp.value.slice(0, 200); bump(); });
-    const load = h('input', { class: 'input num', type: 'number', inputmode: 'decimal', step: 'any', value: f.loadAmps ?? '', placeholder: 'A', 'aria-label': 'Load (A)' });
-    load.addEventListener('input', () => { f.loadAmps = load.value === '' ? null : Number(load.value); bump(); });
-    const meas = h('input', { class: 'input num', type: 'number', inputmode: 'decimal', step: 'any', value: f.measuredC ?? '', placeholder: '°C', 'aria-label': 'Measured °C' });
-    meas.addEventListener('input', () => { f.measuredC = meas.value === '' ? null : Number(meas.value); refresh(); bump(); });
-    const ref = h('input', { class: 'input num', type: 'number', inputmode: 'decimal', step: 'any', value: f.referenceC ?? '', placeholder: '°C', 'aria-label': 'Reference / ambient °C' });
-    ref.addEventListener('input', () => { f.referenceC = ref.value === '' ? null : Number(ref.value); refresh(); bump(); });
-    sevSel.addEventListener('change', () => { f.severity = sevSel.value; refresh(); bump(); });
-    const actionInput = h('input', { class: 'input', value: f.action || '', placeholder: 'Recommended action', 'aria-label': 'Recommended action' });
-    actionInput.addEventListener('input', () => { f.action = actionInput.value.slice(0, 500); bump(); });
-    const notes = h('input', { class: 'input', value: f.notes || '', placeholder: 'Notes', 'aria-label': 'Finding notes' });
-    notes.addEventListener('input', () => { f.notes = notes.value.slice(0, 1000); bump(); });
-    const rm = ui.button('', { variant: 'ghost danger', size: 'sm', icon: 'x', title: 'Remove finding', onClick: () => { r.findings.splice(i, 1); save({ findings: r.findings }); drawFindings(); drawWorst(); } });
-
-    const photos = h('div', { class: 'ir-photos' },
-      h('div', { class: 'ir-photoblock' }, h('span', { class: 'ir-photolbl muted' }, 'Thermal'), photoStrip({ photos: f.thermalPhotos, max: 1, label: 'Thermal', toast: ui.toast, onChange: () => save({ findings: r.findings }) })),
-      h('div', { class: 'ir-photoblock' }, h('span', { class: 'ir-photolbl muted' }, 'Visible'), photoStrip({ photos: f.visiblePhotos, max: 1, label: 'Visible', toast: ui.toast, onChange: () => save({ findings: r.findings }) })));
-
-    const card = h('div', { class: 'ir-finding' },
-      h('div', { class: 'ir-finding-top' }, h('span', { class: 'ir-fnum' }, `#${i + 1}`), loc, deltaOut, sevBadge, rm),
-      h('div', { class: 'ir-grid' },
-        labeled('Component', comp), labeled('Load (A)', load), labeled('Measured °C', meas), labeled('Reference °C', ref),
-        labeled('Severity', sevSel), labeled('Recommended action', actionInput)),
-      labeled('Notes', notes),
-      photos);
+    meas.addEventListener('input', () => { f.measuredC = meas.value === '' ? null : Number(meas.value); refresh(); });
+    ref.addEventListener('input', () => { f.referenceC = ref.value === '' ? null : Number(ref.value); refresh(); });
+    load.addEventListener('input', () => { f.loadAmps = load.value === '' ? null : Number(load.value); });
+    const sevPick = choice(ui, [['', 'Auto', 'accent'], ...SEVERITY_BANDS.map((b) => [b.id, b.id === 'repair-immediate' ? 'Now' : b.id === 'repair-scheduled' ? 'Repair' : b.label, b.id === 'repair-immediate' ? 'danger' : b.id === 'none' ? 'success' : 'accent'])],
+      f.severity || '', (v) => { f.severity = v; refresh(); }, { label: 'Severity', className: 'ir-sev' });
+    const notesEl = h('input', { class: 'input', name: 'findingNotes', value: f.notes || '', placeholder: 'Notes', 'aria-label': 'Finding notes' });
+    notesEl.addEventListener('input', () => { f.notes = notesEl.value.slice(0, 1000); });
     refresh();
-    return card;
-    function labeled(lbl, el) { return h('label', { class: 'ir-f' }, h('span', { class: 'ir-flbl' }, lbl), el); }
+    const commit = () => {
+      if (isNew) r.findings.push(f); else r.findings[index] = f;
+      save({ findings: r.findings }); drawFindings(); drawCard();
+    };
+    const remove = async () => {
+      if (!(await ui.confirmDialog(`Remove finding #${index + 1}?`, { okLabel: 'Remove' }))) return;
+      r.findings.splice(index, 1); save({ findings: r.findings }); drawFindings(); drawCard(); sheet.close();
+    };
+    const body = h('div', { class: 'stack fd-sheet' },
+      group(ui, {}, txt('location', 'Location', f.location, 'e.g. Panel A, breaker 12', 200), txt('component', 'Component', f.component, 'Lug, breaker, bus…', 200)),
+      group(ui, { header: 'Temperatures' }, h('div', { class: 'form-grid ir-temps' }, measF, refF, loadF),
+        h('div', { class: 'ir-result' }, deltaOut, sevOut)),
+      group(ui, { header: 'Severity', footer: 'Auto follows ΔT. Pick a band to override it.' }, sevPick, h('label', { class: 'field' }, h('span', null, 'Recommended action'), actionInput)),
+      group(ui, { header: 'Photos' }, h('div', { class: 'ir-photos' },
+        h('div', { class: 'ir-photoblock' }, h('span', { class: 'ir-photolbl' }, 'Thermal'), photoStrip({ photos: f.thermalPhotos, max: 1, label: 'Thermal', toast: ui.toast })),
+        h('div', { class: 'ir-photoblock' }, h('span', { class: 'ir-photolbl' }, 'Visible'), photoStrip({ photos: f.visiblePhotos, max: 1, label: 'Visible', toast: ui.toast })))),
+      group(ui, {}, h('label', { class: 'field' }, h('span', null, 'Notes'), notesEl)),
+      !isNew && !ctx.readOnly ? dangerRow(ui, 'Remove finding', remove) : null,
+      isNew && !ctx.readOnly && r.findings.length + 1 < MAX_FINDINGS ? ui.listGroup({}, ui.listRow({ icon: 'plus', tone: 'blue', title: 'Save and add the next finding', chevron: false, onClick: () => { commit(); sheet.close(); editFinding(null); } })) : null);
+    const sheet = ui.openSheet({
+      title: isNew ? `Finding #${r.findings.length + 1}` : `Finding #${index + 1}`, detent: 'large', body,
+      initialFocus: isNew ? 'input[name=location]' : null,
+      actions: sheetFoot(ui, () => sheet, ctx.readOnly ? null : ui.button(isNew ? 'Add finding' : 'Save', { variant: 'primary', icon: 'check', onClick: () => { commit(); sheet.close(); ui.toast(isNew ? 'Finding added' : 'Finding saved', 'success'); } })).filter(Boolean),
+    });
   }
 
   const remove = async () => { if (!(await ui.confirmDialog('Delete this IR inspection?', { okLabel: 'Delete' }))) return; store.remove('irInspections', id); ui.toast('Inspection deleted'); nav('#/irinspection'); };
 
   root.append(ui.page({
-    title: inspectionLabel(r),
-    subtitle: h('span', null, ui.h('a', { href: '#/irinspection' }, 'Thermal / IR inspection'), ' / survey'),
-    actions: [worstBadge, ui.button('Print report', { icon: 'printer', onClick: () => printReport(ctx, r) }), ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete', onClick: remove })],
+    title: (r.target || '').trim() || 'IR inspection',
+    subtitle: [r.date ? ui.fmtDate(r.date) : null, r.jobId ? store.get('jobs', r.jobId)?.number : null, r.instrument].filter(Boolean).join(' · ') || null,
+    back: { href: '#/irinspection', label: 'Surveys' },
+    className: 'is-reading ir-detail fd-pushed',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print report', onClick: () => printReport(ctx, r) })],
   },
-    h('div', { class: 'stack' },
-      h('section', { class: 'card' }, h('h3', null, 'Survey'), grid),
-      h('section', { class: 'card' }, h('div', { class: 'row ir-findhead' }, h('h3', null, 'Findings'), h('span', { class: 'grow' }), summaryEl),
-        h('p', { class: 'muted ir-hint' }, 'Severity is suggested from ΔT using common NETA thermographic bands; the governing standard and the AHJ decide the real thresholds, so override any finding as needed.'),
-        findHost),
-      h('div', { class: 'row' }, ui.button('Back to inspections', { variant: 'ghost', href: '#/irinspection' })))));
-  drawWorst();
+  cardHost,
+  group(ui, { header: 'Survey' }, survey),
+  findHost,
+  group(ui, { header: 'Wrap-up' }, wrapUp),
+  setupBox,
+  ui.listGroup({}, ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print report', subtitle: 'Worst findings first, with the photos', onClick: () => printReport(ctx, r) })),
+  ctx.readOnly ? null : dangerRow(ui, 'Delete inspection', remove),
+  ctx.readOnly ? null : ui.actionBar({ label: 'Add finding', icon: 'plus', onClick: () => editFinding(null), dataset: { primary: 'add-finding' } })));
+  drawCard();
   drawFindings();
 }
 
