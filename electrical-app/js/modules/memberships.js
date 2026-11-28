@@ -29,7 +29,7 @@ function loadCss() {
 export default {
   id: 'memberships',
   title: 'Service plans',
-  icon: 'refresh',
+  icon: REFRESH_ICON, // no 'refresh' glyph in icons.js (shared); module icons may be SVG markup
   group: 'work',
   perm: 'clients',
   render(root, ctx) {

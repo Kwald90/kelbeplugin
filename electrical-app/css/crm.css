@@ -62,7 +62,7 @@
 .crm-closed-toggle .ios-row-title { color: var(--accent); }
 
 /* lead board (wide screens; still reachable on phones, where it scrolls sideways) */
-.crm-board-wrap { margin: 0 calc(-1 * var(--s5)); padding: 0 var(--s5); }
+.crm-board-wrap { min-width: 0; }
 .crm-kanban { grid-auto-columns: minmax(250px, 1fr); }
 .crm-kanban .kanban-col { background: var(--fill); border: 0; border-radius: var(--r-group); }
 .crm-kanban .kanban-card { border: 0; border-radius: var(--r-md); }
