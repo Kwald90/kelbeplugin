@@ -1,0 +1,64 @@
+/* Field-record screens: the shared bits from js/modules/fielddocs/kit.js (daily log, punch list, RFIs,
+   submittals, fire-alarm verification, IR, testing, field tickets, safety). Tokens only. */
+
+/* The "which job" row on top of a list. */
+.fd-scope { margin-bottom: var(--s4); }
+.fd-scope .ios-row-value { color: var(--accent); font-size: var(--fs-subhead); }
+
+/* Segments under the job row. */
+.fd-seg { margin: 0 0 var(--s5); }
+.fd-seg .segment { min-height: 40px; }
+
+/* An inset grouped card holding form fields. */
+.fd-card { background: var(--surface); border-radius: var(--r-group); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.fd-card > .form-grid { gap: var(--s3); }
+.fd-card .field > span { font-size: var(--fs-footnote); }
+.fd-card .input, .fd-card .field input:not([type=checkbox]):not([type=radio]), .fd-card .field select, .fd-card .field textarea { min-height: var(--tap); background: var(--bg); border-color: transparent; }
+.sheet .fd-card { background: var(--bg); }
+.sheet .fd-card .input, .sheet .fd-card .field input:not([type=checkbox]):not([type=radio]), .sheet .fd-card .field select, .sheet .fd-card .field textarea { background: var(--surface); }
+.fd-card .field.check { min-height: var(--tap); }
+.fd-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+
+/* Sheets: fields at a comfortable size, one column on phones. */
+.fd-sheet .form-grid { gap: var(--s3); }
+.fd-sheet .field input:not([type=checkbox]):not([type=radio]), .fd-sheet .field select, .fd-sheet .field textarea { min-height: var(--tap); }
+@media (max-width: 560px) { .fd-sheet .form-grid, .fd-card > .form-grid { grid-template-columns: minmax(0, 1fr); } }
+.fd-sheet-status { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; color: var(--text-muted); font-size: var(--fs-subhead); }
+
+/* A quiet disclosure for the less-used fields. */
+.fd-more { border-radius: var(--r-group); background: var(--surface); }
+.sheet .fd-more, .fd-card .fd-more { background: var(--fill); }
+.fd-more > summary { cursor: pointer; list-style: none; display: flex; align-items: center; min-height: var(--row); padding: 0 var(--s4); font-weight: 600; font-size: var(--fs-body); color: var(--accent); }
+.fd-more > summary::-webkit-details-marker { display: none; }
+.fd-more > summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(45deg); transition: transform var(--t-base); }
+.fd-more[open] > summary::after { transform: rotate(-135deg); }
+.fd-more > summary:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -3px; border-radius: var(--r-group); }
+.fd-more-body { padding: 0 var(--s4) var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
+
+/* Big choice buttons: pass / fail / n/a, yes / no. 44pt and more for gloves. */
+.fd-choice { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 2px; border-radius: 12px; background: var(--fill); min-width: 0; }
+.fd-choice-btn { min-height: var(--tap); padding: 0 var(--s2); border: 0; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-subhead); font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-choice-btn:active { opacity: .7; }
+.fd-choice-btn[aria-checked="true"] { background: var(--control-thumb); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
+.fd-choice-btn.tone-success[aria-checked="true"] { background: var(--tile-green); color: var(--on-tile); }
+.fd-choice-btn.tone-danger[aria-checked="true"] { background: var(--tile-red); color: var(--on-tile); }
+.fd-choice-btn.tone-accent[aria-checked="true"] { background: var(--accent-fill); color: var(--on-accent); }
+.fd-choice-btn:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+
+/* The red last row. */
+.fd-danger { margin-top: var(--s6); }
+.fd-danger .ios-row { justify-content: center; }
+.fd-danger .ios-row-text { align-items: center; }
+
+/* Lists: a little more room for the right-hand value; hide it on narrow phones when a badge shows. */
+.fd-list .ios-row-value { font-size: var(--fs-subhead); }
+.fd-list .ios-row .badge { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { .fd-list .ios-row:has(.badge) .ios-row-value { display: none; } }
+.fd-hint-row { margin-top: calc(-1 * var(--s3)); }
+
+/* Status card meta that holds badges. */
+.fd-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; }
+
+/* A row of plain, secondary actions inside a card (Print, PDF). */
+.fd-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.fd-actions > .btn { min-height: var(--tap); }

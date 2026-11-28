@@ -1,15 +1,15 @@
 /* Jobsite daily log / diary (modules/dailylog.js). Tokens only. Loaded by the module. */
-.dl-stats { grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
-.dl-toolbar { gap: var(--s2); align-items: center; flex-wrap: wrap; }
-.dl-filter { max-width: 320px; }
-.dl-h3 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
-.dl-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s1) var(--s2); }
-.dl-crew-item { display: flex; align-items: center; gap: var(--s1); font-size: var(--fs-sm); }
+/* List: the kit's job row, status card and segments (css/fielddocs.css), then days by month. */
+.dl-page .status-card { margin-bottom: var(--s4); }
 
-@media (max-width: 720px) {
-  .dl-stats { grid-template-columns: 1fr; }
-  .dl-filter { max-width: none; }
-}
+/* Day sheet: weather presets, then the crew as 44pt toggle rows. */
+.dl-weather { grid-auto-columns: minmax(0, 1fr); }
+.dl-crew-count { text-transform: none; letter-spacing: 0; }
+.dl-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px var(--s3); }
+.dl-crew-item { display: flex; align-items: center; gap: var(--s3); min-height: var(--tap); padding: 0 var(--s1); border-radius: var(--r-sm); font-size: var(--fs-body); cursor: pointer; }
+.dl-crew-item:active { background: var(--fill); }
+.dl-crew-item input { flex: none; width: 24px; height: 24px; }
+@media (max-width: 560px) { .dl-crew { grid-template-columns: minmax(0, 1fr); } }
 
 /* Printable daily report. */
 .dl-print { display: none; }
