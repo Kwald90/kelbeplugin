@@ -842,7 +842,7 @@ try {
     await fred.goto('/#/quickbooks');
     await fred.waitFor('/No access/.test(document.querySelector("main")?.innerText || "")', 'No access');
     await fred.goto('/#/time/week');
-    await fred.waitFor('!!document.querySelector("main table, main .empty")', 'the timesheet');
+    await fred.waitFor('!!document.querySelector("main .time-crew, main .clk-entries, main .empty")', 'the timesheet');
     await sleep(800);
     if (await fred.evaluate('!!document.querySelector(".qbo-badge-host, .qbo-badge")')) throw new Error('a QuickBooks badge on the foreman screen');
     if (fred.qboCalls.length) throw new Error(`the foreman app called ${J(fred.qboCalls)}`);

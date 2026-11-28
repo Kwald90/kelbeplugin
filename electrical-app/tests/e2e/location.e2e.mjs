@@ -13,8 +13,11 @@
 //   Automatic day: Jackson sets his home ("I'm at home now") and turns it on. Leaving home clocks
 //     him in as travel; a stop at EECOL and the drives around it go to J-1001 when he gets there;
 //     leaving J-1001 is travel and getting home clocks him out, all with no taps. The server never
-//     sees his home. In Your day he moves the drive home to J-1002 and merges two parts. Console
-//     stays clean.
+//     sees his home. In Your day he taps the drive home and moves it to J-1002 (job picker sheet),
+//     then taps a part and merges it into the one before. Console stays clean.
+//   The clock is one status card (.clk-clock, data-state) with the big action in the bottom bar
+//   (.action-bar [data-primary=clock-in|clock-out|arrive]); the job to clock in to is picked in a
+//   sheet ([data-clock-job] row, then [data-pick=<job id>] or [data-pick=""] for no job).
 //
 //   cd server && npm ci
 //   node electrical-app/tests/e2e/location.e2e.mjs [scratch dir]
@@ -212,6 +215,7 @@ async function openPage(name, { width, height, mobile }) {
     async goto(path) { await send('Page.navigate', { url: ORIGIN + path }); await sleep(300); await waitFor(`document.readyState === "complete" && location.href.startsWith(${J(ORIGIN)})`, 'load'); },
     fill: (sel, val) => evaluate(`(() => { const el = [...document.querySelectorAll(${J(sel)})].at(-1); if (!el) throw new Error('missing ' + ${J(sel)}); el.value = ${J(String(val))}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`),
     click: (text, within = 'body') => evaluate(`(() => { const root = [...document.querySelectorAll(${J(within)})].at(-1); const el = root && [...root.querySelectorAll('button, a, [role=button], [role=tab]')].find((b) => (b.textContent.trim() === ${J(text)} || b.getAttribute('aria-label') === ${J(text)}) && !b.disabled && b.getClientRects().length); if (!el) throw new Error('no button: ' + ${J(text)} + ' in ' + ${J(within)}); el.click(); return true; })()`),
+    tap: (sel) => evaluate(`(() => { const el = [...document.querySelectorAll(${J(sel)})].at(-1); if (!el) throw new Error('missing ' + ${J(sel)}); el.click(); return true; })()`),
     at: (p, accuracy = 12) => send('Emulation.setGeolocationOverride', { latitude: p.lat, longitude: p.lng, accuracy }),
     async shot(file) { try { const { data } = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(SCRATCH, `${file}.png`), Buffer.from(data, 'base64')); } catch { /* ignore */ } },
     async mouse(type, x, y) { await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'mouse' }); },
@@ -245,6 +249,19 @@ async function signIn(p, who) {
 const synced = (p) => p.waitFor('kelbe.sync.syncNow().then(() => kelbe.sync.status().waiting === 0 && kelbe.sync.status().state === "synced")', 'synced', 30000);
 const entriesOf = async (emp) => (await superDb.query("SELECT id, data FROM time_entries WHERE tenant_id = $1 AND deleted_at IS NULL AND data->>'employeeId' = $2 ORDER BY data->>'clockIn'", [tg, emp])).rows.map((r) => ({ ...r.data, id: r.id }));
 const dialogOpen = (title) => `!!document.querySelector('[role=dialog][aria-label=${J(title)}]')`;
+/** Pick the job to clock in to from the picker sheet ('' = no job). */
+async function pickClockJob(p, jobId) {
+  await p.tap('[data-clock-job]');
+  await p.waitFor(`!!document.querySelector('[role=dialog] [data-pick=${J(jobId)}]')`, 'the job picker');
+  await p.tap(`[role=dialog] [data-pick=${J(jobId)}]`);
+  await p.waitFor(`document.querySelector('[data-clock-job]')?.dataset.clockJob === ${J(jobId || 'none')}`, 'the job picked');
+}
+/** The big Clock out at the bottom, then "Clock out" in the confirmation. */
+async function clockOut(p) {
+  await p.tap('.action-bar [data-primary=clock-out]');
+  await p.waitFor(dialogOpen('Clock out?'), 'the clock-out question');
+  await p.click('Clock out', '[role=dialog]');
+}
 const CONSENT = 'Location while you are clocked in';
 const csvIn = (dir) => readdirSync(dir).filter((f) => f.endsWith('.csv') && !f.endsWith('.crdownload'));
 
@@ -298,16 +315,16 @@ try {
     await signIn(jack, people.jack);
     await jack.waitFor(`!!kelbe.store.get("jobs", ${J(jobIds['J-1002'])})?.site`, 'job sites synced to the phone');
     await jack.evaluate('location.hash = "#/time"');
-    await jack.waitFor('!!document.querySelector(".ops-clock")', 'the clock');
-    await jack.fill('select[name=clockJob]', '');
-    await jack.click('Clock in', '.ops-clock');
+    await jack.waitFor('document.querySelector(".clk-clock")?.dataset.state === "off"', 'the clock');
+    await pickClockJob(jack, ''); // no job: the phone picks it from where he is
+    await jack.tap('.action-bar [data-primary=clock-in]');
     await jack.waitFor(dialogOpen(CONSENT), 'the notice');
     const notice = await jack.evaluate(`document.querySelector('[role=dialog][aria-label=${J(CONSENT)}]').innerText`);
     if (!/When: while you are clocked in/.test(notice) || !/Automatic day is your choice/.test(notice) || /only while you are clocked in/i.test(notice) || !/deleted after 90 days/.test(notice) || !/Live crew map is off/.test(notice)) throw new Error(notice.slice(0, 400));
     await jack.shot('03-notice');
     await jack.click('Allow while clocked in', '[role=dialog]');
     await jack.waitFor(`(() => { const e = kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut)[0]; return e && e.siteCheck?.inside && e.jobId === ${J(jobIds['J-1001'])}; })()`, 'clocked in to J-1001 from location');
-    await jack.waitFor('/at the site/.test(document.querySelector(".ops-clock").innerText)', 'at-the-site badge');
+    await jack.waitFor('/at the site/.test(document.querySelector(".clk-clock").innerText)', 'at-the-site badge');
     await jack.shot('04-clocked-in');
     const consents = await jack.evaluate('kelbe.store.list("locationConsents").map((c) => c.choice + " v" + c.policyVersion)');
     return `notice shown, consent ${consents.join(', ')}; entry on J-1001, at the site`;
@@ -321,7 +338,7 @@ try {
     await jack.shot('05-left-site');
     await jack.click('Start travel', '.loc-suggest');
     await jack.waitFor('kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut && t.kind === "travel").length === 1', 'travelling');
-    await jack.waitFor('document.querySelector(".ops-clock")?.dataset.state === "travel"', 'the clock shows travel');
+    await jack.waitFor('document.querySelector(".clk-clock")?.dataset.state === "travel"', 'the clock shows travel');
     await sleep(1100);
     await jack.at(offset(B, -30, 10), 10);
     await jack.evaluate('kelbe.tracker.checkNow().then(() => true)');
@@ -330,7 +347,7 @@ try {
     await jack.click('Start work here', '.loc-suggest');
     await jack.waitFor(`kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut && t.kind === "work" && t.jobId === ${J(jobIds['J-1002'])}).length === 1`, 'working at J-1002');
     await sleep(1100);
-    await jack.click('Clock out', '.ops-clock');
+    await clockOut(jack);
     await jack.waitFor('!kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut).length', 'clocked out');
     await synced(jack);
     const rows = await entriesOf('emp-jack');
@@ -344,15 +361,15 @@ try {
 
   await step('clocking in 4.2 km from the job is flagged, and the notice is not shown again', async () => {
     await jack.at(offset(A, -4200), 9);
-    await jack.waitFor('!!document.querySelector("select[name=clockJob]")', 'the clock, off');
-    await jack.fill('select[name=clockJob]', jobIds['J-1001']);
-    await jack.click('Clock in', '.ops-clock');
+    await jack.waitFor('document.querySelector(".clk-clock")?.dataset.state === "off"', 'the clock, off');
+    await pickClockJob(jack, jobIds['J-1001']);
+    await jack.tap('.action-bar [data-primary=clock-in]');
     await jack.waitFor('kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut && t.flag).length === 1', 'flagged entry');
     if (await jack.evaluate(dialogOpen(CONSENT))) throw new Error('the notice came back');
-    await jack.waitFor('/4\\.2 km from the job site/.test(document.querySelector(".ops-clock").innerText)', 'the flag on the clock');
+    await jack.waitFor('/4\\.2 km from the job site/.test(document.querySelector(".clk-clock").innerText)', 'the flag on the clock');
     await jack.shot('07-off-site');
     await sleep(800);
-    await jack.click('Clock out', '.ops-clock');
+    await clockOut(jack);
     await jack.waitFor('!kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut).length', 'clocked out again');
     // A full Monday on J-1001 this week, so the timesheet and payroll have real hours (10 h: 2 h overtime in Manitoba).
     await jack.evaluate(`(() => { const d = new Date(); const dow = (d.getDay() + 6) % 7; const m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow, 7, 0); const e = new Date(m.getTime() + 10 * 3600e3);
@@ -365,10 +382,10 @@ try {
 
   await step('Jackson sees his own location records, on a phone-width page', async () => {
     await jack.evaluate('location.hash = "#/time/location"');
-    await jack.waitFor('/Your location records/.test(document.querySelector("main").innerText) && document.querySelectorAll(".loc-day .list-row").length >= 6', 'my location list');
+    await jack.waitFor('/Your location records/.test(document.querySelector("main").innerText) && document.querySelectorAll(".loc-day .ios-row").length >= 6', 'my location list');
     const txt = await jack.evaluate('document.querySelector("main").innerText');
     if (!/Allowed while you are clocked in/.test(txt) || !/Only you can see these/.test(txt)) throw new Error(txt.slice(0, 300));
-    const listed = await jack.evaluate('document.querySelectorAll(".loc-day .list-row").length');
+    const listed = await jack.evaluate('document.querySelectorAll(".loc-day .ios-row").length');
     for (const hash of ['#/time/location', '#/time', '#/time/week']) {
       await jack.evaluate(`location.hash = ${J(hash)}`);
       await sleep(400);
@@ -398,8 +415,8 @@ try {
 
   await step('the week: work and travel per person, approve everyone in one tap', async () => {
     await fore.evaluate('location.hash = "#/time/week"');
-    await fore.waitFor('!!document.querySelector(".time-crew tr[data-emp=emp-jack]")', 'crew week');
-    const row = await fore.evaluate('document.querySelector(".time-crew tr[data-emp=emp-jack]").innerText.replace(/\\s+/g, " ")');
+    await fore.waitFor('!!document.querySelector(".time-crew [data-emp=emp-jack]")', 'crew week');
+    const row = await fore.evaluate('document.querySelector(".time-crew [data-emp=emp-jack]").innerText.replace(/\\s+/g, " ")');
     await fore.shot('10-week');
     await fore.click(await fore.evaluate('[...document.querySelectorAll("main button")].find((b) => /^Approve week for everyone/.test(b.textContent.trim())).textContent.trim()'), 'main');
     await fore.waitFor('kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && t.clockOut).every((t) => t.approved)', 'approved');
@@ -547,14 +564,23 @@ try {
     await jack.waitFor('document.querySelectorAll(".day-timeline .day-row:not(.gap)").length >= 5', 'Your day');
     const txt = await jack.evaluate('document.querySelector(".day-timeline").innerText');
     if (!/At EECOL/.test(txt) || !/\bauto\b/.test(txt)) throw new Error(txt.slice(0, 400));
-    if (!/Automatic day is on/.test(await jack.evaluate('document.querySelector(".ops-clock").innerText'))) throw new Error('the clock does not say Automatic day is on');
+    if (!/Automatic day is on/.test(await jack.evaluate('document.querySelector(".clk-clock").innerText'))) throw new Error('the clock does not say Automatic day is on');
     await jack.shot('14-your-day');
     const rows = await autoToday();
     const last = rows.at(-1);
-    await jack.fill(`.day-row[data-entry="${last.id}"] select`, jobIds['J-1002']);
+    // Tap the drive home: its sheet, then the job picker.
+    await jack.tap(`.day-row[data-entry="${last.id}"] .day-part`);
+    await jack.waitFor('!!document.querySelector("[role=dialog] [data-part-action=job]")', 'the part sheet');
+    await jack.shot('14b-part-sheet');
+    await jack.tap('[role=dialog] [data-part-action=job]');
+    await jack.waitFor(`!!document.querySelector('[role=dialog] [data-pick=${J(jobIds['J-1002'])}]')`, 'the job picker');
+    await jack.tap(`[role=dialog] [data-pick=${J(jobIds['J-1002'])}]`);
     await jack.waitFor(`kelbe.store.get("timeEntries", ${J(last.id)}).jobId === ${J(jobIds['J-1002'])}`, 'job changed');
     // Merge the drive on from EECOL into the stop before it.
-    await jack.click('Merge with the part before', `.day-row[data-entry="${rows[2].id}"]`);
+    await jack.waitFor(`!!document.querySelector('.day-row[data-entry="${rows[2].id}"] .day-part') && !document.querySelector('[role=dialog]')`, 'Your day redrawn');
+    await jack.tap(`.day-row[data-entry="${rows[2].id}"] .day-part`);
+    await jack.waitFor('!!document.querySelector("[role=dialog] [data-part-action=merge]")', 'the merge row');
+    await jack.click('Merge with the part before', '[role=dialog]');
     await jack.waitFor(`!kelbe.store.get("timeEntries", ${J(rows[2].id)})`, 'merged');
     for (const hash of ['#/time', '#/time/location', '#/time/week']) {
       await jack.evaluate(`location.hash = ${J(hash)}`);
