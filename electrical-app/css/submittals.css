@@ -1,16 +1,10 @@
 /* Submittal log (modules/submittals.js). Tokens only. Loaded by the module. */
-.sub-stats { grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
-.sub-toolbar { gap: var(--s2); align-items: center; flex-wrap: wrap; }
-.sub-filter { max-width: 320px; }
-.sub-tabs { margin: var(--s2) 0; }
-.sub-desc { font-weight: 600; }
-.sub-sub { font-size: var(--fs-sm); }
-.sub-h3 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+/* List: the kit's job row, status card and segments (css/fielddocs.css), then the submittals. */
+.sub-page .status-card { margin-bottom: var(--s4); }
 
-@media (max-width: 720px) {
-  .sub-stats { grid-template-columns: 1fr 1fr; }
-  .sub-filter { max-width: none; }
-}
+/* Submittal sheet: the next step as the first row. */
+.sub-step { margin-bottom: 0; }
+.sub-step .ios-group-header h2 { text-transform: none; letter-spacing: 0; font-size: var(--fs-subhead); }
 
 /* Printable submittal register. */
 .sub-print { display: none; }
