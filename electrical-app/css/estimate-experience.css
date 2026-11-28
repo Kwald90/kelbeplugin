@@ -101,6 +101,7 @@ input.mx-inline[type=number] { width: 96px; text-align: right; }
 .estimate-experience .estimate-tax-reason:has(.qbo-notax:not([hidden])) { margin-top: var(--s4); padding-top: var(--s3); border-top: .5px solid var(--separator); }
 .estimate-experience .estimate-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-subhead); line-height: var(--lh-subhead); }
 .estimate-experience .estimate-pricing .form-grid { margin-top: var(--s3); }
+.resi-checklist .mx-hint-top { margin: 0 var(--s4) var(--s4); }
 .mx-status-chips { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .mx-status-chips:empty { display: none; }
 

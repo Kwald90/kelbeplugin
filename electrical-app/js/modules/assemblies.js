@@ -8,6 +8,7 @@
 import { newAssembly, newComponent, materialUnitCents, labourUnitHours, unitSellCents, activeAssemblies, MAX_COMPONENTS } from '../lib/assemblies.js';
 import { moneyFormatter } from '../lib/money.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
+import { card, summary, matches } from '../lib/money-ui.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/assemblies.css"]')) return;
@@ -33,33 +34,37 @@ export default {
 
 // ---------- list ----------
 function listView(root, ctx) {
-  const { store, ui, nav } = ctx;
+  const { store, ui } = ctx;
   const { h } = ui;
   const money = moneyFormatter(store.settings());
   const rate = store.settings().labourRateCents ?? 9500;
-  const host = h('div', { class: 'stack' });
+  const host = h('div', { class: 'mx-list' });
+  let q = '';
 
   const draw = () => {
     ui.clear(host);
     // Most-used kits first (counted onto quotes or opened here); the rest by name.
     const all = rankByUse('assemblies', activeAssemblies(store.list('assemblies')).sort((a, b) => String(a.name).localeCompare(String(b.name))));
-    host.append(all.length ? ui.table({
-      columns: [
-        { key: 'name', label: 'Assembly', render: (a) => a.name || 'Untitled', sort: (a) => a.name || '' },
-        { key: 'cat', label: 'Category', render: (a) => a.category || '—', sort: (a) => a.category || '' },
-        { key: 'parts', label: 'Parts', align: 'right', render: (a) => (a.components || []).length },
-        { key: 'mat', label: 'Material', align: 'right', render: (a) => money(materialUnitCents(a)), sort: (a) => materialUnitCents(a) },
-        { key: 'hrs', label: 'Labour (h)', align: 'right', render: (a) => (labourUnitHours(a) || 0).toString() },
-        { key: 'sell', label: 'Est. sell', align: 'right', render: (a) => money(unitSellCents(a, { labourRateCents: rate, markupPct: store.settings().markupPct || 0 }).totalCents), sort: (a) => unitSellCents(a, { labourRateCents: rate }).totalCents },
-      ],
-      rows: all, onRowClick: (a) => { noteUse('assemblies', a.id); nav(`assemblies/${a.id}`); },
-    }) : ui.empty({ icon: 'layers', title: 'No assemblies yet', text: 'Build kits like "duplex receptacle" or "2x4 LED troffer" once — components plus the labour hours — then count them on an estimate instead of adding every part by hand.', action: ui.button('New assembly', { variant: 'primary', icon: 'plus', href: '#/assemblies/new' }) }));
+    const needle = q.trim().toLowerCase();
+    const rows = all.filter((a) => matches(needle, a.name, a.category, a.description));
+    if (!all.length) {
+      host.append(ui.empty({ icon: 'layers', title: 'No assemblies yet', text: 'Build kits like "duplex receptacle" or "2x4 LED troffer" once — components plus the labour hours — then count them on an estimate instead of adding every part by hand.', action: ui.button('New assembly', { variant: 'primary', icon: 'plus', href: '#/assemblies/new' }) }));
+      return;
+    }
+    if (!rows.length) { host.append(ui.empty({ icon: 'search', title: 'No assemblies match', text: 'Try a name or a category.', compact: true })); return; }
+    host.append(ui.listGroup({ header: needle ? `${rows.length} match${rows.length === 1 ? '' : 'es'}` : 'Most used first', footer: 'Sell price per unit at your labour rate plus markup.' }, rows.map((a) => ui.listRow({
+      icon: 'layers', tone: 'teal',
+      title: a.name || 'Untitled',
+      subtitle: [a.category, `${(a.components || []).length} part${(a.components || []).length === 1 ? '' : 's'}`, `${money(materialUnitCents(a))} material`, labourUnitHours(a) ? `${labourUnitHours(a)} h` : null].filter(Boolean).join(' · '),
+      value: money(unitSellCents(a, { labourRateCents: rate, markupPct: store.settings().markupPct || 0 }).totalCents),
+      href: `#/assemblies/${a.id}`, onClick: () => noteUse('assemblies', a.id), dataset: { assembly: a.id },
+    }))));
   };
 
   root.append(ui.page({
-    title: 'Assembly estimating', subtitle: 'Reusable kits of material and labour you count on a quote',
-    actions: [ui.button('New assembly', { variant: 'primary', icon: 'plus', href: '#/assemblies/new' })],
-  }, host));
+    title: 'Assemblies', subtitle: 'Kits of material and labour you count on a quote', className: 'is-reading mx-page asm-page',
+    search: ui.searchField({ placeholder: 'Name or category', label: 'Search assemblies', onInput: (v) => { q = v; draw(); } }),
+  }, host, ui.actionBar({ label: 'New assembly', icon: 'plus', href: '#/assemblies/new' })));
   draw();
   return store.on('assemblies', draw);
 }
@@ -77,20 +82,22 @@ function editor(root, ctx, id) {
 
   const save = () => store.update('assemblies', id, { name: a.name, category: a.category, description: a.description, unit: a.unit, labourHours: a.labourHours, components: a.components });
 
-  const totals = h('div', { class: 'asm-totals' });
+  const totals = h('div');
   const drawTotals = () => {
     const s = unitSellCents(a, { labourRateCents: rate, markupPct: store.settings().markupPct || 0 });
-    ui.clear(totals).append(
-      ui.stat({ label: 'Material (cost)', value: money(materialUnitCents(a)) }),
-      ui.stat({ label: 'Labour', value: `${labourUnitHours(a) || 0} h`, hint: money(s.labourCents) }),
-      ui.stat({ label: 'Est. sell / unit', value: money(s.totalCents), hint: `at ${money(rate)}/h + markup` }));
+    ui.clear(totals).append(summary(ui, [
+      { label: 'Material', value: money(materialUnitCents(a)), hint: 'cost per unit' },
+      { label: 'Labour', value: `${labourUnitHours(a) || 0} h`, hint: money(s.labourCents) },
+      { label: 'Sell / unit', value: money(s.totalCents), hint: `at ${money(rate)}/h + markup`, tone: 'accent' },
+    ], { label: 'Per unit', className: 'asm-totals' }));
   };
 
   const rowsHost = h('div', { class: 'asm-rows' });
   const drawRows = () => {
     ui.clear(rowsHost);
+    if (!a.components.length) rowsHost.append(h('p', { class: 'estimate-hint' }, 'No components yet. Add the parts one unit needs.'));
     a.components.forEach((c, i) => rowsHost.append(componentRow(c, i)));
-    if (a.components.length < MAX_COMPONENTS) rowsHost.append(h('button', { type: 'button', class: 'asm-addrow', onClick: addRow }, ui.icon('plus', 16), 'Add component'));
+    addBtn.disabled = a.components.length >= MAX_COMPONENTS;
   };
 
   function componentRow(c, i) {
@@ -109,11 +116,13 @@ function editor(root, ctx, id) {
     qty.addEventListener('input', () => { c.qty = qty.value === '' ? 0 : Number(qty.value); clearTimeout(qty._t); qty._t = setTimeout(() => { save(); drawTotals(); }, 400); });
     const cost = h('input', { class: 'input num', type: 'number', inputmode: 'decimal', step: '0.01', min: '0', value: c.unitCents == null ? '' : (c.unitCents / 100), 'aria-label': 'Unit cost' });
     cost.addEventListener('input', () => { c.unitCents = cost.value === '' ? 0 : Math.round(Number(cost.value) * 100); clearTimeout(cost._t); cost._t = setTimeout(() => { save(); drawTotals(); }, 400); });
-    const rm = ui.button('', { variant: 'ghost danger', size: 'sm', icon: 'x', title: 'Remove', onClick: () => { a.components.splice(i, 1); save(); drawRows(); drawTotals(); } });
-    return h('div', { class: 'asm-row' }, pick, desc, qty, cost, rm);
+    const rm = ui.button('', { variant: 'ghost danger', size: 'sm', icon: 'trash', title: 'Remove component', onClick: () => { a.components.splice(i, 1); save(); drawRows(); drawTotals(); } });
+    const lab = (text, el) => h('label', { class: 'asm-cell' }, h('span', { class: 'asm-label' }, text), el);
+    return h('div', { class: 'asm-row' }, lab('Item', pick), lab('Description', desc), lab('Qty', qty), lab('Unit $', cost), rm);
   }
 
-  function addRow() { a.components.push(newComponent()); save(); drawRows(); }
+  function addRow() { a.components.push(newComponent()); save(); drawRows(); rowsHost.querySelector('.asm-row:last-child select')?.focus(); }
+  const addBtn = ui.button('Add component', { icon: 'plus', onClick: addRow });
 
   const fieldEl = (f, onVal) => {
     const el = ui.field(f);
@@ -135,18 +144,14 @@ function editor(root, ctx, id) {
   };
 
   root.append(ui.page({
-    title: a.name || 'New assembly',
-    subtitle: h('span', null, ui.h('a', { href: '#/assemblies' }, 'Assemblies'), ' / ', a.name || 'Untitled'),
-    actions: [ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete assembly', onClick: remove })],
+    title: a.name || 'New assembly', subtitle: a.category || 'Assembly',
+    back: { href: '#/assemblies', label: 'Assemblies' }, className: 'is-reading mx-page asm-editor',
   },
-    h('div', { class: 'stack' },
-      h('section', { class: 'card' }, h('h3', null, 'Assembly'), head),
-      h('section', { class: 'card' }, h('h3', null, 'Components (material cost per unit)'),
-        h('p', { class: 'muted asm-hint' }, 'Pick price-book items or type custom parts. Enter material cost only — labour is charged separately from the hours above, and material markup is applied on the estimate.'),
-        h('div', { class: 'asm-rowhead muted' }, h('span', null, 'Item'), h('span', null, 'Description'), h('span', { class: 'num' }, 'Qty'), h('span', { class: 'num' }, 'Unit $'), h('span', null, '')),
-        rowsHost),
-      h('section', { class: 'card' }, h('h3', null, 'Per unit'), totals),
-      h('div', { class: 'row' }, ui.button('Back to assemblies', { variant: 'ghost', href: '#/assemblies' })))));
+  totals,
+  card(ui, { header: 'Assembly' }, head),
+  card(ui, { header: 'Components', footer: 'Pick price-book items or type custom parts. Enter material cost only — labour is charged from the hours above, and material markup is applied on the estimate.' },
+    rowsHost, h('div', { class: 'mx-actions' }, addBtn)),
+  ui.listGroup({ className: 'mx-danger' }, ui.listRow({ title: 'Delete assembly', danger: true, onClick: remove }))));
 
   drawRows();
   drawTotals();

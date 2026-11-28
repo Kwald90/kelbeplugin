@@ -338,22 +338,16 @@ function renderDetail(root, ctx, id) {
     const boxes = {};
     const spec = (r) => `${r.amps} A${r.poles >= 2 ? ' 2-pole' : ''}${r.breakerType !== 'standard' ? ' ' + r.breakerType.toUpperCase() : ''}`;
     const tierLabel = { required: 'Code expects these on most dwellings', recommended: 'Standard good practice', optional: 'Add if the house has it' };
-    const body = h('div', { class: 'stack resi-checklist' },
-      h('p', { class: 'muted' }, 'Tick the circuits this house needs — each adds a line you can price. A reminder from the Canadian Electrical Code and common practice; verify against the code in force where you work.'),
+    const body = h('div', { class: 'resi-checklist' },
+      h('p', { class: 'ios-group-footer mx-hint-top' }, 'Switch on the circuits this house needs — each adds a line you can price. A reminder from the Canadian Electrical Code and common practice; verify against the code in force where you work.'),
       ...['required', 'recommended', 'optional'].map((t) => {
         const group = rows.filter((r) => r.tier === t);
         if (!group.length) return null;
-        return h('div', { class: 'stack resi-tier' },
-          h('div', { class: 'resi-tier-label muted' }, tierLabel[t]),
-          ...group.map((r) => {
-            const cb = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: r.defaultOn, 'aria-label': r.label });
-            boxes[r.id] = cb;
-            return h('label', { class: 'resi-row' },
-              h('span', { class: 'grow' }, h('strong', null, r.label),
-                h('span', { class: 'resi-spec muted' }, ` · ${spec(r)}${r.count > 1 ? ` × ${r.count}` : ''}`),
-                r.note ? h('div', { class: 'resi-note muted' }, r.note) : null),
-              cb);
-          }));
+        return ui.listGroup({ header: tierLabel[t], className: 'resi-tier' }, group.map((r) => {
+          const cb = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: r.defaultOn, 'aria-label': r.label });
+          boxes[r.id] = cb;
+          return ui.listRow({ title: r.label, subtitle: [`${spec(r)}${r.count > 1 ? ` × ${r.count}` : ''}`, r.note].filter(Boolean).join(' · '), accessory: cb, multiline: true });
+        }));
       }).filter(Boolean));
     const s = ui.openSheet({
       title: 'Residential circuits', body,
@@ -390,14 +384,11 @@ function renderDetail(root, ctx, id) {
     crewSel.addEventListener('change', (e) => { crewLevelId = e.target.value; });
     const crewField = h('label', { class: 'field asm-crew' }, h('span', null, 'Crew doing this work'), crewSel,
       h('span', { class: 'hint' }, 'A slower crew takes more hours and bills at its own rate — a 1st-year apprentice is slower than a journeyman. “Standard” leaves the quote exactly as before.'));
-    const list = all.length ? h('div', { class: 'asm-pick' }, all.map((a) => {
-      const inp = h('input', { class: 'input', type: 'number', inputmode: 'numeric', min: '0', step: '1', value: '', placeholder: '0', 'aria-label': `Count of ${a.name}` });
+    const list = all.length ? ui.listGroup({ header: 'How many of each', className: 'asm-pick' }, all.map((a) => {
+      const inp = h('input', { class: 'mx-inline num', type: 'number', inputmode: 'numeric', min: '0', step: '1', value: '', placeholder: '0', 'aria-label': `Count of ${a.name}` });
       inp.addEventListener('input', () => { counts[a.id] = Number(inp.value) || 0; });
-      return h('div', { class: 'asm-pick-row' },
-        h('div', null, h('strong', null, a.name || 'Untitled'),
-          h('div', { class: 'meta' }, `${money(materialUnitCents(a))} material${labourUnitHours(a) ? ` · ${labourUnitHours(a)} h labour` : ''}${a.category ? ` · ${a.category}` : ''}`)),
-        inp);
-    })) : h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'No assemblies yet. Build reusable kits of material and labour, then count them here.'), ui.button('Create assemblies', { variant: 'primary', icon: 'plus', href: '#/assemblies' }));
+      return ui.listRow({ title: a.name || 'Untitled', subtitle: `${money(materialUnitCents(a))} material${labourUnitHours(a) ? ` · ${labourUnitHours(a)} h labour` : ''}${a.category ? ` · ${a.category}` : ''}`, accessory: inp });
+    })) : ui.empty({ icon: 'layers', title: 'No assemblies yet', text: 'Build reusable kits of material and labour, then count them here.', compact: true, action: ui.button('Create assemblies', { variant: 'primary', icon: 'plus', href: '#/assemblies' }) });
     const body = all.length ? h('div', { class: 'stack' }, crewField, list) : list;
     const s = ui.openSheet({
       title: 'Add assemblies', body,
