@@ -254,35 +254,36 @@ try {
   });
   const tg = (await superDb.query("SELECT id FROM tenants WHERE name = 'TG Electrical'")).rows[0].id;
 
-  await step('onboarding: dashboard card, checklist ticks itself off as steps are done', async () => {
+  await step('onboarding: dashboard card, one step per screen, ticks itself off as steps are done', async () => {
     await evaluate('location.hash = "#/dashboard"');
     await waitFor('!!document.querySelector(".ob-card")', 'checklist card on the dashboard');
-    const before = await evaluate('document.querySelector(".ob-card .muted").textContent');
+    const before = await evaluate('document.querySelector(".ob-card .status-meta").textContent');
     await click('Continue', '.ob-card');
     await waitFor('!!document.querySelector(".ob-step.open[data-step=company]")', 'company step open');
     await fill('.ob-step.open input[name=name]', 'TG Electrical Ltd');
     await fill('.ob-step.open input[name=phone]', '403-555-0100');
     await fill('.ob-step.open input[name=gstHstNo]', '123456789 RT0001');
-    await click('Save', '.ob-step.open');
-    await waitFor('!!document.querySelector(".ob-step.done[data-step=company]")', 'company done');
-    // province: the next open step; pick Alberta and confirm
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().company.gstHstNo === "123456789 RT0001" && kelbe.store.settings().company.name === "TG Electrical Ltd"', 'company saved');
+    // province: the next screen; pick Alberta and confirm
     await waitFor('!!document.querySelector(".ob-step.open[data-step=province]")', 'province step opens next');
     await evaluate('{ const s = document.querySelector(".ob-step.open select[name=province]"); s.value = "AB"; s.dispatchEvent(new Event("change", { bubbles: true })); }');
-    await click('Confirm', '.ob-step.open');
-    await waitFor('!!document.querySelector(".ob-step.done[data-step=province]") && kelbe.store.settings().company.province === "AB"', 'province done (AB)');
-    await evaluate('{ const el = document.querySelector("[data-step=logo]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().company.province === "AB" && !!document.querySelector(".ob-step.open[data-step=rates]")', 'province confirmed (AB); rates next');
+    await fill('.ob-step.open input[name=labourRateCents]', '110');
+    await click('Continue', '.ob-step.open');
+    await waitFor('kelbe.store.settings().labourRateCents === 11000 && !!document.querySelector(".ob-step.done[data-step=rates]")', 'rates done, back on the overview');
+    await waitFor('!!document.querySelector(".ob-step.done[data-step=company]") && !!document.querySelector(".ob-step.done[data-step=province]")', 'essentials ticked on the overview');
+    // the logo: a later step, opened from the overview
+    await evaluate('{ document.querySelector(".ob-later").open = true; document.querySelector("[data-step=logo] .ob-step-head").click(); }');
     await waitFor('!!document.querySelector(".ob-step.open[data-step=logo]")', 'logo step');
     await chooseFile('Upload logo', logoSvg, '.ob-step.open');
     await waitFor('kelbe.store.settings().company.logo?.startsWith("data:image/")', 'logo stored');
     const logoLen = await evaluate('kelbe.store.settings().company.logo.length');
     await waitFor('!!document.querySelector(".ob-step.done[data-step=logo]")', 'logo done');
-    await evaluate('{ const el = document.querySelector("[data-step=rates]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
-    await waitFor('!!document.querySelector(".ob-step.open[data-step=rates]")', 'rates step');
-    await fill('.ob-step.open input[name=labourRateCents]', '110');
-    await click('Confirm', '.ob-step.open');
-    await waitFor('kelbe.store.settings().labourRateCents === 11000 && !!document.querySelector(".ob-step.done[data-step=rates]")', 'rates done');
     // crew: invite one member by email (PIN-only would work too)
-    await evaluate('{ const el = document.querySelector("[data-step=crew]"); if (!el.classList.contains("open")) el.querySelector(".ob-step-head").click(); }');
+    await evaluate('location.hash = "#/onboarding?step=crew"');
+    await waitFor('!!document.querySelector(".ob-step.open[data-step=crew]")', 'crew step');
     await click('Invite someone', '.ob-step.open');
     await waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'invite sheet');
     await fill('[role=dialog] input[name=name]', 'Sam Rivera');
@@ -291,7 +292,9 @@ try {
     await waitFor('!!document.querySelector(".ob-step.done[data-step=crew]")', 'crew done', 20000);
     const invite = (await superDb.query("SELECT count(*)::int AS n FROM email_outbox WHERE template = 'invite' AND to_address = 'sam@tgelectrical.test'")).rows[0].n;
     if (invite !== 1) throw new Error(`invite emails: ${invite}`);
-    const after = await evaluate('document.querySelector(".ob-card strong").textContent');
+    await evaluate('location.hash = "#/onboarding"');
+    await waitFor('!!document.querySelector(".ob-start")', 'the overview');
+    const after = await evaluate('document.querySelector(".ob-start .status-title").textContent');
     await shot('onboarding');
     return `${before} → ${after}; logo ${logoLen} chars; invite queued`;
   });

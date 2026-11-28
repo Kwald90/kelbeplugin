@@ -33,29 +33,37 @@ try {
   const button = (text, scope = root) => [...scope.querySelectorAll('button,a')].find(el => el.textContent.trim() === text);
   const fill = (name, value) => { const el = root.querySelector('.ob-step.open [name=' + name + ']'); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); };
   render(); await Promise.resolve();
-  ok(root.querySelector('[data-step=company]').classList.contains('open'), 'company is the first open essential');
+  ok(root.querySelector('.ob-start') && root.querySelector('#ob-essentials-title'), 'the overview shows progress and the essentials');
+  ok(root.querySelector('.action-bar [data-ob-next=company]'), 'company is the first essential: Continue setup opens it');
   ok(!root.querySelector('.ob-later').open, 'later setup starts collapsed');
   ok(root.querySelector('.ob-quote-entry a')?.textContent.includes('Start a draft quote'), 'unfinished essentials offer a clearly labelled draft');
   ok(writes === 0, 'opening setup does not silently change progress');
+  root.querySelector('.action-bar [data-ob-next=company]').click();
+  ok(root.querySelector('.ob-step.open[data-step=company]') && !root.querySelector('.ob-step.open [name=province]'), 'one step per screen: company alone');
   fill('name', 'Test Electrical'); fill('phone', '403-555-0100'); fill('gstHstNo', '123456789 RT0001');
-  button('Save', root.querySelector('.ob-step.open')).click();
-  ok(root.querySelector('[data-step=company]').classList.contains('done'), 'company details persist and verify');
-  ok(root.querySelector('[data-step=province]').classList.contains('open'), 'province follows company');
-  button('Confirm', root.querySelector('.ob-step.open')).click();
-  ok(settings.onboarding.provinceAt && root.querySelector('[data-step=rates]').classList.contains('open'), 'confirmed province advances directly to rates');
+  button('Continue', root.querySelector('.ob-step.open')).click();
+  ok(settings.company.name === 'Test Electrical' && settings.company.gstHstNo === '123456789 RT0001', 'company details persist');
+  ok(root.querySelector('.ob-step.open[data-step=province]'), 'province follows company');
+  button('Continue', root.querySelector('.ob-step.open')).click();
+  ok(settings.onboarding.provinceAt && root.querySelector('.ob-step.open[data-step=rates]'), 'confirmed province advances directly to rates');
   fill('labourRateCents', '110'); fill('markupPct', '12');
-  button('Confirm', root.querySelector('.ob-step.open')).click();
+  button('Continue', root.querySelector('.ob-step.open')).click();
   ok(settings.labourRateCents === 11000 && settings.markupPct === 12 && settings.onboarding.ratesAt, 'rates save in existing fields and units');
+  ok(root.querySelector('[data-step=company]').classList.contains('done') && root.querySelector('[data-step=rates]').classList.contains('done'), 'the last essential returns to the overview with the essentials ticked');
   ok(root.querySelector('.ob-start').textContent.includes('3 of 3 essentials verified'), 'essentials readiness is explicit');
-  ok(root.querySelector('.ob-start').textContent.includes('3 of 9 setup steps completed'), 'essentials do not imply all setup is complete');
+  const total = root.querySelectorAll('[data-step]').length;
+  ok(total >= 9 && root.querySelector('.ob-start').textContent.includes('3 of ' + total + ' setup steps completed'), 'essentials do not imply all setup is complete');
   ok(root.querySelector('.ob-quote-entry a')?.textContent.includes('Create first quote'), 'verified essentials prioritize first quote without a price book');
   ok(root.querySelector('.ob-later [data-step=pricebook]'), 'price book remains accessible under later setup');
   root.querySelector('[data-step=company] .ob-step-head').click();
   ok(root.querySelector('.ob-step.open [name=gstHstNo]')?.value === '123456789 RT0001', 'completed essentials can be reopened for review');
+  root.querySelector('.navbar-back').click();
+  ok(root.querySelector('.ob-start') && !root.querySelector('.ob-step.open'), 'back returns to the overview');
   render({ step: 'crew' });
-  ok(root.querySelector('.ob-later').open && root.querySelector('[data-step=crew]').classList.contains('open'), 'direct later-step link expands its section');
+  ok(root.querySelector('.ob-step.open[data-step=crew]') && root.querySelector('.navbar-back'), 'a direct later-step link opens that step, with a way back');
   button('Skip this step', root.querySelector('.ob-step.open')).click();
   ok(settings.onboarding.skipped.crew === true, 'skip marker persists unchanged');
+  ok(!root.querySelector('.ob-step.open[data-step=crew]'), 'skipping moves on');
   render({ step: 'crew' }); button('Undo skip', root.querySelector('.ob-step.open')).click();
   ok(!settings.onboarding.skipped.crew, 'undo skip clears only that marker');
   settings.onboarding.provinceAt = null; settings.onboarding.skipped.province = true; render();
@@ -64,7 +72,7 @@ try {
   ok(!root.querySelector('.ob-quote-entry a') && root.textContent.includes('Estimates are turned off'), 'disabled estimates have explanation and no quote link');
   settings.modules.estimates = true; count = 2; render();
   ok(root.querySelector('.ob-quote-entry a')?.getAttribute('href') === '#/estimates', 'existing estimates open the list');
-  button('Hide checklist').click(); await Promise.resolve();
+  button('Hide checklist').click(); await new Promise((r) => setTimeout(r, 0));
   ok(settings.onboarding.dismissedAt && onboardingCard({ store, ui, auth }) === null, 'dismissed checklist stays hidden on the dashboard');
   render(); button('Show on the dashboard').click();
   ok(settings.onboarding.dismissedAt === null && settings.onboarding.skipped.province, 'restore preserves skipped and completed setup');
@@ -75,7 +83,7 @@ try {
 `;
 
 const server = createServer((req, res) => {
-  if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=/css/tokens.css><link rel=stylesheet href=/css/app.css><link rel=stylesheet href=/css/onboarding.css><main style="max-width:390px;width:100%"></main><pre hidden></pre><script type="module" src="/test.mjs"></script>'); return; }
+  if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=/css/tokens.css><link rel=stylesheet href=/css/app.css><link rel=stylesheet href=/css/onboarding.css><link rel=stylesheet href=/css/account.css><main style="max-width:390px;width:100%"></main><pre hidden></pre><script type="module" src="/test.mjs"></script>'); return; }
   if (req.url === '/test.mjs') { res.setHeader('Content-Type', 'text/javascript'); res.end(script); return; }
   const path = resolve(app, '.' + new URL(req.url, 'http://localhost').pathname);
   if (!path.startsWith(resolve(app) + '\\') && !path.startsWith(resolve(app) + '/')) { res.writeHead(403).end(); return; }
