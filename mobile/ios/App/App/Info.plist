@@ -72,13 +72,20 @@
 	<!-- Export compliance: the app only uses standard HTTPS/TLS from iOS, so no question on each upload. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- Location: only while clocked in (docs/compliance/privacy.md). One fix at each clock change; with "Always",
-	     arrivals at and departures from job sites while the app is closed (region monitoring and significant
-	     location changes, no continuous GPS). No UIBackgroundModes entry is needed for those. -->
+	<!-- Location (docs/compliance/privacy.md, "Location while clocked in"). While clocked in: one fix at each clock
+	     change; with "Always", arrivals at and departures from job sites while the app is closed (region monitoring
+	     and significant location changes). Automatic day, a worker's own opt-in: off the clock only the home region,
+	     acted on only on their work days; while driving on the clock, standard location updates at modest accuracy
+	     for the kilometres (only the total is kept). Those drive updates need the "location" background mode;
+	     FishtapeGeofencePlugin.swift turns allowsBackgroundLocationUpdates on only while driving. -->
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Fishtape records where you are when you clock in, clock out or travel between jobs, so your timesheet fills in itself. Only while you are clocked in.</string>
+	<string>Fishtape records where you are when you clock in, clock out or travel between jobs, so your timesheet fills in itself. With Automatic day turned on, it also notices when you leave home on a work day.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Allow "Always" so Fishtape can notice when you arrive at or leave a job site with the app closed, and record your travel time. Only while you are clocked in; clocking out stops it.</string>
+	<string>Allow "Always" so Fishtape can notice when you arrive at or leave a job site or supplier with the app closed, and record your travel time and kilometres (only the total, never your route). With Automatic day on, it also watches the area around your home on your work days, to clock you in when you leave and out when you get home. Your home location stays on this phone.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Fishtape uses the camera to measure wire runs along walls and conduit (and record the run so you can re-check it later), to take photos for your jobs, and to record a video walkthrough of the site.</string>
 	<key>NSMicrophoneUsageDescription</key>
