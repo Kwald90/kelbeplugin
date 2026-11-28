@@ -20,6 +20,7 @@ import { uploadWalkthroughVideo, fetchWalkthroughMedia, deleteWalkthroughMedia, 
 import { liveDictationSupported, startLiveDictation, appendPhrase, aiTranscriptionAvailable, setAiTranscription } from '../lib/transcribe.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/walkthroughs.css"]')) return;
@@ -46,42 +47,61 @@ export default {
 const jobLabel = (j) => (j ? `${j.number || ''}${j.number ? ' · ' : ''}${j.title || 'Job'}`.trim() : '—');
 const clientName = (store, id) => (id ? store.get('clients', id)?.name || null : null);
 
-// ---------- list ----------
+/// ---------- list ----------
+/** The walkthroughs: search, a Job filter (sheet), then rows with the first photo; New walkthrough at the bottom. */
 function listView(root, ctx) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
   // Opens on the "Working on" job (lib/job-focus.js) unless a link names one.
   let jobId = ctx.query.jobId || jobFocus(store, auth);
-  const host = h('div', { class: 'stack' });
+  let q = '';
+  const host = h('div', { class: 'wt-list' });
+  const filterHost = h('div', { class: 'wt-filters' });
+  const subtitle = h('span');
   const setJob = (id) => { jobId = id; history.replaceState(null, '', `#/walkthroughs${id ? `?jobId=${id}` : ''}`); draw(); };
+  const newHref = () => `#/walkthroughs/new${jobId ? `?jobId=${jobId}` : ''}`;
 
   const draw = () => {
     ui.clear(host);
     const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
-    const all = store.list('walkthroughs')
-      .filter((w) => !jobId || w.jobId === jobId)
+    const ranked = rankJobs([...jobs.values()].sort((a, b) => String(b.number).localeCompare(String(a.number))));
+    ui.clear(filterHost).append(filterButton(ui, { label: 'Job', value: jobId ? (jobs.get(jobId)?.number || 'This job') : 'All jobs', dataset: { wtFilter: 'job' }, onClick: async () => {
+      const id = await pickSheet(ui, { title: 'Show walkthroughs for', items: jobItems(ranked, { none: null, label: jobLabel }), current: jobId || '', searchPlaceholder: 'Job number, name or street' });
+      if (id != null) setJob(id);
+    } }));
+    const scoped = store.list('walkthroughs').filter((w) => !jobId || w.jobId === jobId);
+    const needle = q.trim().toLowerCase();
+    const all = scoped
+      .filter((w) => !needle || `${w.title} ${jobLabel(jobs.get(w.jobId))} ${clientName(store, w.clientId) || ''} ${w.transcript || ''}`.toLowerCase().includes(needle))
       .sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
-    const jobPick = h('select', { class: 'input wt-jobpick', 'aria-label': 'Job', onChange: (e) => { jobId = e.target.value; history.replaceState(null, '', `#/walkthroughs${jobId ? `?jobId=${jobId}` : ''}`); draw(); } },
-      h('option', { value: '' }, 'All jobs'),
-      rankJobs([...jobs.values()].sort((a, b) => String(b.number).localeCompare(String(a.number)))).map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
-    h(host, null,
-      focusNote(ctx, jobId, () => setJob('')),
-      h('div', { class: 'row wt-toolbar' }, jobPick, h('span', { class: 'grow' }),
-        ui.button('New walkthrough', { variant: 'primary', icon: 'plus', href: `#/walkthroughs/new${jobId ? `?jobId=${jobId}` : ''}` })),
-      all.length ? ui.table({
-        columns: [
-          { key: 'date', label: 'Date', render: (w) => ui.fmtDate(w.date || w.createdAt), sort: (w) => w.date || w.createdAt },
-          { key: 'title', label: 'Walkthrough', render: (w) => w.title || 'Walkthrough' },
-          { key: 'job', label: 'Job', render: (w) => jobLabel(jobs.get(w.jobId)) },
-          { key: 'media', label: 'Captured', align: 'right', render: (w) => mediaSummary(w) },
-          { key: 'state', label: 'Status', render: (w) => (w.status === 'complete' ? ui.badge('complete', 'success') : ui.badge('in progress', 'warning')) },
-          { key: 'shared', label: 'Client', render: (w) => (w.sharedWithClient ? ui.badge('shared', 'info') : '') },
-        ],
-        rows: all, onRowClick: (w) => nav(`walkthroughs/${w.id}`),
-      }) : ui.empty({ icon: 'image', title: 'No walkthroughs yet', text: 'Walk a job site talking as you go — it records video and audio, you grab photos along the way, and afterwards you divide them into sections you name. Great for a before/after record, inspections and handing a visual report to the client.', action: ui.button('New walkthrough', { variant: 'primary', icon: 'plus', href: '#/walkthroughs/new' }) }));
+    subtitle.textContent = scoped.length ? `${scoped.length} walkthrough${scoped.length === 1 ? '' : 's'}` : 'Video and photo walks of the job site';
+    h(host, null, focusNote(ctx, jobId, () => setJob('')));
+    if (!all.length) {
+      host.append(needle ? ui.empty({ icon: 'search', title: 'No walkthroughs match', text: 'Try a job number, a title or a word from the transcript.' })
+        : ui.empty({ icon: 'image', title: 'No walkthroughs yet', text: 'Walk a job site talking as you go: it records video and audio, you grab photos along the way, and afterwards you divide them into sections you name. Great for a before/after record, inspections and handing a visual report to the client.' }));
+      return;
+    }
+    const open = all.filter((w) => w.status !== 'complete');
+    const done = all.filter((w) => w.status === 'complete');
+    const row = (w) => {
+      const first = (w.captures || []).find((c) => c.photo);
+      return ui.listRow({
+        leading: first ? h('img', { class: 'wt-row-thumb', src: first.photo, alt: '', loading: 'lazy' }) : h('span', { class: 'ios-tile tone-purple', 'aria-hidden': 'true' }, ui.icon(hasVideo(w) ? 'play' : 'image', 18)),
+        title: w.title || 'Walkthrough',
+        subtitle: [ui.fmtDate(w.date || w.createdAt), jobId ? null : jobs.get(w.jobId)?.number, mediaSummary(w)].filter(Boolean).join(' · '),
+        badge: w.sharedWithClient ? ui.badge('shared', 'info') : null,
+        href: `#/walkthroughs/${w.id}`, dataset: { wtRow: w.id },
+      });
+    };
+    if (open.length) host.append(ui.listGroup({ header: `In progress · ${open.length}` }, open.map(row)));
+    if (done.length) host.append(ui.listGroup({ header: `Complete · ${done.length}` }, done.map(row)));
   };
 
-  root.append(ui.page({ title: 'Site walkthroughs', subtitle: 'Video + photo walkthroughs of the job site' }, host));
+  root.append(ui.page({
+    title: 'Walkthroughs', subtitle, className: 'is-reading wt-page',
+    search: ui.searchField({ placeholder: 'Walkthroughs, jobs, transcript', label: 'Search walkthroughs', onInput: (v) => { q = v; draw(); } }),
+  }, filterHost, host,
+  ui.actionBar({ label: 'New walkthrough', icon: 'plus', onClick: () => nav(newHref()), dataset: { primary: 'new-walkthrough' } })));
   draw();
   const off = store.on('walkthroughs', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus((id) => setJob(id));
@@ -112,7 +132,7 @@ function startNew(ctx) {
       { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', required: true, value: preJob, options: jobs.map((j) => ({ value: j.id, label: jobLabel(j) })) },
       { label: 'Title', name: 'title', placeholder: 'Site walkthrough', span: true, hint: 'e.g. "Service call — 12 Main St" or "Rough-in walk".' },
     ],
-    submitLabel: 'Start',
+    submitLabel: 'Start walkthrough',
     onSubmit: (v) => {
       const job = store.get('jobs', v.jobId);
       if (!job) { ui.toast('Pick a job', 'error'); return false; }
@@ -125,6 +145,11 @@ function startNew(ctx) {
 }
 
 // ---------- the walkthrough ----------
+/**
+ * One walkthrough: a status card (what's captured), the video, the transcript, the photos by group,
+ * then sharing and finishing as rows. The action bar changes with the state: Record walk, or Snap
+ * photo + Stop while recording. Tap a photo for its sheet (label, group, delete).
+ */
 function detailView(root, ctx, id) {
   const { store, ui, auth, nav } = ctx;
   const { h } = ui;
@@ -145,10 +170,11 @@ function detailView(root, ctx, id) {
   const job = store.get('jobs', w.jobId);
   const cName = clientName(store, w.clientId);
 
+  const statusHost = h('div');
   const recHost = h('div', { class: 'wt-rec' });
   const capsHost = h('div', { class: 'wt-caps' });
   const transHost = h('div', { class: 'wt-trans' });
-  const actionsHost = h('div', { class: 'row wt-head-actions' });
+  const barHost = h('div', { class: 'wt-bar' });
 
   // ---- recording ----
   let rec = null; // active recorder controller
@@ -205,10 +231,40 @@ function detailView(root, ctx, id) {
     drawRec();
   }
 
+  /** What's captured so far, on top: one status card. */
+  function drawStatus() {
+    ui.clear(statusHost);
+    const n = captureCount(w);
+    const bits = [hasVideo(w) ? `Video ${fmtClock(w.recording?.durationMs || 0)}` : null, `${n} photo${n === 1 ? '' : 's'}`, hasTranscript(w) ? 'transcript' : null].filter(Boolean);
+    statusHost.append(ui.statusCard({
+      tone: rec ? 'live' : readOnly ? 'success' : n || hasVideo(w) ? 'accent' : 'neutral',
+      icon: rec ? 'play' : readOnly ? 'check' : 'image',
+      eyebrow: rec ? 'Recording' : readOnly ? `Complete${w.completedAt ? ` · ${ui.fmtDate(w.completedAt)}` : ''}` : 'In progress',
+      title: rec ? 'Walk and talk; snap photos as you go' : bits.join(' · '),
+      meta: rec ? 'Stop when you are done. The video saves on this device, then uploads.' : readOnly ? (w.sharedWithClient ? 'Shared with the client' : 'Internal: the client can’t see it') : !n && !hasVideo(w) ? 'Record the walk, or add photos from the camera.' : 'Group the photos below, then mark it complete.',
+      dataset: { wtState: rec ? 'recording' : readOnly ? 'complete' : 'active' },
+    }));
+  }
+
+  /** The one big action: Record walk (or Add photos), and while recording Snap photo + Stop. */
+  function drawBar() {
+    ui.clear(barHost);
+    if (readOnly) return;
+    if (rec) {
+      barHost.append(ui.actionBar({ label: 'Snap photo', icon: 'image', onClick: snap, dataset: { primary: 'snap' } }, { label: 'Stop', icon: 'stop', variant: 'danger solid', title: 'Stop recording', onClick: stopRec }));
+      return;
+    }
+    const canRec = recordingSupported();
+    barHost.append(canRec
+      ? ui.actionBar({ label: hasVideo(w) ? 'Record again' : 'Record walk', icon: 'play', onClick: startRec, dataset: { primary: 'record' } }, { label: 'Photos', icon: 'image', title: 'Add photos', onClick: addPhotos })
+      : ui.actionBar({ label: 'Add photos', icon: 'image', onClick: addPhotos, dataset: { primary: 'photos' } }));
+  }
+
   function drawRec() {
     ui.clear(recHost);
-    if (readOnly) { if (hasVideo(w)) recHost.append(videoCard()); return; }
-
+    clearInterval(tick); tick = null;
+    drawStatus();
+    drawBar();
     if (rec) {
       const clock = h('span', { class: 'wt-rec-clock', role: 'timer' }, '0:00');
       tick = setInterval(() => { clock.textContent = fmtClock(rec.elapsedMs()); }, 500);
@@ -216,44 +272,24 @@ function detailView(root, ctx, id) {
       recHost.append(
         h('div', { class: 'wt-rec-live' },
           rec.previewEl,
-          h('div', { class: 'wt-rec-badge' }, h('span', { class: 'wt-rec-dot' }), 'REC ', clock),
-        ),
-        h('div', { class: 'row wt-rec-controls' },
-          ui.button('Snap photo', { variant: 'primary', icon: 'image', onClick: snap }),
-          ui.button('Stop', { variant: 'ghost danger', icon: 'x', onClick: stopRec }),
-        ),
-        liveDictationSupported() ? interim : h('div', { class: 'hint' }, 'Audio is recorded with the video; transcript can be added after.'),
-      );
+          h('div', { class: 'wt-rec-badge' }, h('span', { class: 'wt-rec-dot' }), 'REC ', clock)),
+        liveDictationSupported() ? interim : h('p', { class: 'ios-group-footer' }, 'Audio is recorded with the video; the transcript can be added after.'));
       if (liveDictationSupported()) startDictation(interim);
-    } else {
-      if (hasVideo(w)) recHost.append(videoCard());
-      const canRec = recordingSupported();
-      recHost.append(h('div', { class: 'row wt-capture-actions' },
-        canRec ? ui.button(hasVideo(w) ? 'Record again' : 'Record walk', { variant: 'primary', icon: 'play', onClick: startRec }) : null,
-        ui.button('Add photos', { variant: canRec ? 'ghost' : 'primary', icon: 'image', onClick: addPhotos }),
-      ));
-      if (!canRec) recHost.append(h('div', { class: 'hint' }, 'Video recording needs camera access in the app; you can still add photos from the camera or library.'));
+      return;
     }
+    if (hasVideo(w)) recHost.append(videoCard());
+    else if (!readOnly && !recordingSupported()) recHost.append(h('p', { class: 'ios-group-footer wt-note' }, 'Video recording needs camera access in the app; you can still add photos from the camera or library.'));
   }
 
   function videoCard() {
     const r = w.recording || {};
     const status = videoStatus(w);
-    const card = h('div', { class: 'wt-video card' });
     const badge = status === 'ready' ? ui.badge('on server', 'success')
       : status === 'processing' ? ui.badge('optimising…', 'warning')
       : status === 'uploading' ? ui.badge('uploading…', 'warning')
       : status === 'failed' ? ui.badge('upload failed', 'danger')
       : ui.badge('on this device', 'info');
-    const meta = h('div', { class: 'wt-video-meta muted' }, `Video · ${fmtClock(r.durationMs || 0)}${r.startedAt ? ` · ${ui.fmtDate(r.startedAt)}` : ''}`);
-    const header = () => {
-      const row = h('div', { class: 'row wt-video-head' }, h('span', { class: 'wt-video-ico' }, ui.icon('play', 20)), meta, badge, h('span', { class: 'grow' }));
-      row.append(ui.button('Play video', { size: 'sm', icon: 'play', onClick: () => playInto() }));
-      if (!readOnly && r.localId && (status === 'failed' || status === 'local')) {
-        row.append(ui.button('Upload to server', { size: 'sm', variant: 'ghost', onClick: () => uploadVideo() }));
-      }
-      return row;
-    };
+    const player = h('div', { class: 'wt-player' });
     const playInto = async () => {
       let src = '';
       let poster;
@@ -261,20 +297,23 @@ function detailView(root, ctx, id) {
       const m = r.mediaId ? await refreshMedia() : null;
       if (m && m.url) { src = mediaUrl(m.url); if (m.posterUrl) poster = mediaUrl(m.posterUrl); }
       if (!src && r.localId) src = await blobUrl(r.localId);
-      ui.clear(card); card.append(header());
+      ui.clear(player);
       if (!src) {
-        card.append(h('div', { class: 'hint' }, status === 'processing'
+        player.append(h('p', { class: 'ios-group-footer' }, status === 'processing'
           ? 'The video is still being optimised on the server — try again in a moment.'
           : 'The video was recorded on another device and isn’t stored here. Photos and the transcript are still available.'));
         return;
       }
       const video = h('video', { class: 'wt-video-el', controls: true, src, playsInline: true, ...(poster ? { poster } : {}) });
       if (m && m.url && src === mediaUrl(m.url)) keepMediaFresh(video, refreshMedia); // a link that expires mid-watch is renewed
-      card.append(video);
+      player.append(video);
+      video.play?.().catch(() => {});
     };
-    card.append(header());
-    if (status === 'failed' && r.error) card.append(h('div', { class: 'hint' }, 'The server couldn’t process this video; it still plays from this device. You can try Upload again.'));
-    return card;
+    return h('div', { class: 'wt-video' },
+      ui.listGroup({ header: 'Video', footer: status === 'failed' && r.error ? 'The server couldn’t process this video; it still plays from this device. You can try Upload again.' : null },
+        ui.listRow({ icon: 'play', tone: 'red', title: 'Play video', subtitle: [fmtClock(r.durationMs || 0), r.startedAt ? ui.fmtDate(r.startedAt) : null].filter(Boolean).join(' · '), badge, chevron: false, onClick: playInto, dataset: { wtPlay: '1' } }),
+        !readOnly && r.localId && (status === 'failed' || status === 'local') ? ui.listRow({ icon: 'upload', tone: 'blue', title: 'Upload to server', subtitle: 'So it plays fast on every device', chevron: false, onClick: () => uploadVideo() }) : null),
+      player);
   }
 
   async function startRec() {
@@ -333,13 +372,12 @@ function detailView(root, ctx, id) {
       try { const p = await downscaleImage(f); save({ captures: withCapture(w, newCapture({ photo: p.dataUrl })) }); added++; }
       catch { ui.toast(`Couldn’t read ${f.name}`, 'error'); }
     }
-    if (added) { drawCaps(); ui.toast(`${added} photo${added === 1 ? '' : 's'} added`, 'success', 1500); }
+    if (added) { drawCaps(); drawStatus(); ui.toast(`${added} photo${added === 1 ? '' : 's'} added`, 'success', 1500); }
   }
 
   // ---- transcript ----
   function startDictation(interimEl) {
     stopDictation();
-    let t = null;
     dictation = startLiveDictation({
       onText: (phrase) => { save({ transcript: appendPhrase(w.transcript, phrase), transcriptSource: w.transcriptSource || 'ios-speech' }); if (interimEl) interimEl.textContent = ''; drawTrans(); },
       onInterim: (txt) => { if (interimEl) interimEl.textContent = txt; },
@@ -381,69 +419,91 @@ function detailView(root, ctx, id) {
   function drawTrans() {
     ui.clear(transHost);
     const canAi = !readOnly && aiTranscriptionAvailable() && w.recording?.mediaId && videoStatus(w) === 'ready';
-    const head = h('div', { class: 'row wt-trans-head' },
-      h('strong', null, 'Transcript'),
-      w.transcriptSource ? ui.badge(w.transcriptSource === 'gemini' ? 'AI' : w.transcriptSource === 'ios-speech' ? 'voice' : 'typed', 'info') : null,
-      h('span', { class: 'grow' }),
-      canAi ? ui.button(transcribing ? 'Transcribing…' : 'Transcribe with AI', { size: 'sm', variant: 'ghost', icon: 'star', disabled: transcribing, onClick: runAiTranscribe }) : null,
-    );
+    const source = w.transcriptSource ? ui.badge(w.transcriptSource === 'gemini' ? 'AI' : w.transcriptSource === 'ios-speech' ? 'voice' : 'typed', 'info') : null;
+    const header = h('span', { class: 'wt-trans-title' }, 'Transcript', source);
     if (readOnly) {
-      transHost.append(head, w.transcript ? h('p', { class: 'wt-trans-ro' }, w.transcript) : h('div', { class: 'hint' }, 'No transcript.'));
+      transHost.append(ui.listGroup({ header }, h('div', { class: 'wt-card' }, w.transcript ? h('p', { class: 'wt-trans-ro' }, w.transcript) : h('p', { class: 'muted wt-trans-ro' }, 'No transcript.'))));
       return;
     }
-    const ta = h('textarea', { class: 'input wt-trans-ta', rows: 4, placeholder: liveDictationSupported() ? 'Dictated as you record where the phone supports it — edit here, or type your own notes.' : 'Type what you walked through, or dictate on a device that supports it.', value: w.transcript || '' });
+    const ta = h('textarea', { class: 'wt-trans-ta', rows: 4, 'aria-label': 'Transcript', placeholder: liveDictationSupported() ? 'Dictated as you record where the phone supports it. Edit here, or type your own notes.' : 'Type what you walked through, or dictate on a device that supports it.', value: w.transcript || '' });
     let t = null;
     ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => save(setTranscript(ta.value, 'manual')), 600); });
     ta.addEventListener('blur', () => { clearTimeout(t); save(setTranscript(ta.value, w.transcriptSource === 'manual' || !w.transcriptSource ? 'manual' : w.transcriptSource)); });
-    transHost.append(head, ta);
+    transHost.append(ui.listGroup({ header },
+      h('div', { class: 'wt-card' }, ta),
+      canAi ? ui.listRow({ icon: 'star', tone: 'purple', title: transcribing ? 'Transcribing…' : 'Transcribe with AI', subtitle: 'From the video’s audio', chevron: false, onClick: transcribing ? null : runAiTranscribe, dataset: { wtAi: '1' } }) : null));
   }
 
   // ---- captures / organise ----
   function drawCaps() {
     ui.clear(capsHost);
     const total = captureCount(w);
+    const head = (extra) => h('div', { class: 'ios-group-header' }, h('h2', null, `Photos${total ? ` · ${total}` : ''}`), extra || null);
     if (!total) {
-      capsHost.append(h('div', { class: 'wt-caps-empty hint' }, readOnly ? 'No photos were captured.' : 'Snap photos while you record, or add them from the camera. You can group them after.'));
+      capsHost.append(h('section', { class: 'ios-group' }, head(), h('p', { class: 'ios-group-footer wt-note' }, readOnly ? 'No photos were captured.' : 'Snap photos while you record, or add them from the camera. You can group them after.')));
       return;
     }
     const sections = groupsWithCaptures(w);
-    capsHost.append(h('div', { class: 'row wt-caps-head' },
-      h('strong', null, `${total} photo${total === 1 ? '' : 's'}`),
-      h('span', { class: 'grow' }),
-      readOnly ? null : ui.button('New group', { size: 'sm', variant: 'ghost', icon: 'plus', onClick: addGroup })));
-    for (const sec of sections) capsHost.append(groupSection(sec));
+    capsHost.append(h('section', { class: 'ios-group wt-photos', 'aria-label': 'Photos' },
+      head(readOnly ? null : h('button', { type: 'button', class: 'wt-link', onClick: addGroup, dataset: { wtNewGroup: '1' } }, ui.icon('plus', 16), 'New group')),
+      sections.map(groupSection)));
   }
 
   function groupSection({ group, captures }) {
+    const many = groupsWithCaptures(w).length > 1;
     const title = group
-      ? h('div', { class: 'row wt-grp-head' },
-          h('strong', null, group.name || 'Group'),
-          h('span', { class: 'muted' }, `${captures.length}`),
-          h('span', { class: 'grow' }),
-          readOnly ? null : ui.button('', { size: 'sm', variant: 'ghost', icon: 'pen', title: 'Rename group', onClick: () => renameGrp(group) }),
-          readOnly ? null : ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'x', title: 'Remove group', onClick: () => removeGrp(group) }))
-      : (captures.length && groupsWithCaptures(w).length > 1 ? h('div', { class: 'row wt-grp-head' }, h('strong', { class: 'muted' }, 'Ungrouped')) : null);
+      ? h('div', { class: 'wt-grp-head' },
+        h('h3', null, group.name || 'Group', h('span', { class: 'muted' }, ` ${captures.length}`)),
+        readOnly ? null : h('button', { type: 'button', class: 'wt-icon-btn', title: `Options for ${group.name || 'group'}`, 'aria-label': `Options for ${group.name || 'group'}`, onClick: () => groupMenu(group) }, ui.icon('more', 20)))
+      : (captures.length && many ? h('div', { class: 'wt-grp-head' }, h('h3', { class: 'muted' }, 'Ungrouped')) : null);
     const grid = h('div', { class: 'wt-grid' }, captures.map((c) => captureTile(c)));
     return h('div', { class: 'wt-grp' }, title, grid);
   }
 
+  /** A photo: tap it for its sheet (label, group, delete). */
   function captureTile(c) {
-    const img = h('img', { class: 'wt-tile-img', src: c.photo, alt: c.label || 'Photo', loading: 'lazy' });
-    const tile = h('figure', { class: 'wt-tile' }, img);
-    if (c.atMs != null) tile.append(h('span', { class: 'wt-tile-ts' }, fmtClock(c.atMs)));
-    if (!readOnly) {
-      const label = h('input', { class: 'input wt-tile-label', placeholder: 'Label', value: c.label || '', 'aria-label': 'Photo label' });
-      let t = null;
-      label.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => save({ captures: relabelCapture(w, c.id, label.value) }), 500); });
-      label.addEventListener('blur', () => { clearTimeout(t); save({ captures: relabelCapture(w, c.id, label.value) }); });
-      tile.append(h('figcaption', { class: 'wt-tile-cap' }, label,
-        h('div', { class: 'row wt-tile-tools' },
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'layers', title: 'Move to a group', onClick: () => moveCapture(c) }),
-          ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Delete photo', onClick: () => delCapture(c) }))));
-    } else if (c.label) {
-      tile.append(h('figcaption', { class: 'wt-tile-cap' }, c.label));
+    return h('button', { type: 'button', class: 'wt-tile', dataset: { capture: c.id }, 'aria-label': c.label ? `Photo: ${c.label}` : 'Photo', onClick: () => photoSheet(c) },
+      h('img', { class: 'wt-tile-img', src: c.photo, alt: '', loading: 'lazy' }),
+      c.atMs != null ? h('span', { class: 'wt-tile-ts' }, fmtClock(c.atMs)) : null,
+      h('span', { class: ['wt-tile-cap', c.label ? null : 'empty'] }, c.label || (readOnly ? '' : 'Add a label')));
+  }
+
+  function photoSheet(c) {
+    const groups = w.groups || [];
+    const img = h('img', { class: 'wt-photo-big', src: c.photo, alt: c.label || 'Photo' });
+    if (readOnly) {
+      ui.openSheet({ title: c.label || 'Photo', subtitle: c.atMs != null ? `At ${fmtClock(c.atMs)} in the video` : null, wide: true, body: img });
+      return;
     }
-    return tile;
+    const label = h('input', { class: 'input', placeholder: 'What this shows', value: c.label || '', 'aria-label': 'Photo label', enterkeyhint: 'done' });
+    let saved = c.label || '';
+    const saveLabel = () => { if (label.value !== saved) { saved = label.value; save({ captures: relabelCapture(w, c.id, label.value) }); drawCaps(); } };
+    label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveLabel(); s.close(); } });
+    const cur = w.captures?.find((x) => x.id === c.id)?.groupId || '';
+    const move = (gid) => { saveLabel(); s.close(); save({ captures: assignCapture(w, c.id, gid || null) }); drawCaps(); };
+    const s = grouped(ui.openSheet({
+      title: c.label || 'Photo', subtitle: c.atMs != null ? `At ${fmtClock(c.atMs)} in the video` : null, detent: 'large',
+      body: h('div', { class: 'wt-photo-sheet' },
+        img,
+        ui.listGroup({ header: 'Label' }, h('div', { class: 'wt-card' }, label)),
+        ui.listGroup({ header: 'Group' },
+          ui.listRow({ title: 'Ungrouped', chevron: false, accessory: !cur ? ui.icon('check', 20) : null, onClick: () => move('') }),
+          groups.map((g) => ui.listRow({ title: g.name || 'Group', chevron: false, accessory: cur === g.id ? ui.icon('check', 20) : null, onClick: () => move(g.id) })),
+          ui.listRow({ icon: 'plus', tone: 'blue', title: 'New group…', chevron: false, onClick: () => { saveLabel(); s.close(); addThenAssign(c); } })),
+        ui.listGroup({}, ui.listRow({ title: 'Delete photo', danger: true, onClick: () => { s.close(); delCapture(c); } }))),
+      actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => { saveLabel(); s.close(); } })],
+      onClose: saveLabel,
+      initialFocus: '.sheet-grabber',
+    }));
+  }
+
+  function groupMenu(group) {
+    const s = grouped(ui.openSheet({
+      title: group.name || 'Group', subtitle: 'Photo group',
+      body: h('div', null,
+        ui.listGroup({}, ui.listRow({ icon: 'pencil', tone: 'blue', title: 'Rename group', chevron: false, onClick: () => { s.close(); renameGrp(group); } })),
+        ui.listGroup({ footer: 'Its photos move back to Ungrouped.' }, ui.listRow({ title: 'Remove group', danger: true, onClick: () => { s.close(); removeGrp(group); } }))),
+    }));
   }
 
   function addGroup() {
@@ -464,25 +524,6 @@ function detailView(root, ctx, id) {
     if (!(await ui.confirmDialog(`Remove the group "${group.name}"? Its photos move back to ungrouped.`, { okLabel: 'Remove' }))) return;
     save(withoutGroup(w, group.id)); drawCaps();
   }
-  function moveCapture(c) {
-    const groups = w.groups || [];
-    const opts = [
-      { label: '— Ungrouped —', value: '' },
-      ...groups.map((g) => ({ label: g.name || 'Group', value: g.id })),
-      { label: '＋ New group…', value: '__new' },
-    ];
-    ui.openSheet({
-      title: 'Move photo',
-      body: (close) => h('div', { class: 'stack wt-move' }, opts.map((o) => ui.button(o.label, {
-        variant: (c.groupId || '') === o.value ? 'primary' : 'ghost', full: true,
-        onClick: () => {
-          close();
-          if (o.value === '__new') { addThenAssign(c); return; }
-          save({ captures: assignCapture(w, c.id, o.value || null) }); drawCaps();
-        },
-      }))),
-    });
-  }
   function addThenAssign(c) {
     ui.promptDialog('Name the new group', { title: 'New group', okLabel: 'Add' }).then((name) => {
       if (name == null) return;
@@ -494,13 +535,13 @@ function detailView(root, ctx, id) {
   }
   async function delCapture(c) {
     if (!(await ui.confirmDialog('Delete this photo?', { okLabel: 'Delete' }))) return;
-    save({ captures: withoutCapture(w, c.id) }); drawCaps();
+    save({ captures: withoutCapture(w, c.id) }); drawCaps(); drawStatus();
   }
 
   // ---- share / complete / report ----
-  function shareRow() {
+  function shareGroup() {
     const can = canShare(w) || w.sharedWithClient;
-    const cb = h('input', { type: 'checkbox', checked: !!w.sharedWithClient, disabled: !office || !w.clientId, onChange: (e) => {
+    const cb = h('input', { type: 'checkbox', class: 'wt-switch', role: 'switch', checked: !!w.sharedWithClient, disabled: !office || !w.clientId, 'aria-label': 'Visible to client', onChange: (e) => {
       const on = e.target.checked;
       save(on ? { sharedWithClient: true, sharedAt: new Date().toISOString(), sharedBy: store.actorId } : { sharedWithClient: false });
       ui.toast(on ? 'This walkthrough is now visible to the client.' : 'No longer shared with the client.', on ? 'success' : 'info');
@@ -509,7 +550,8 @@ function detailView(root, ctx, id) {
       : !office ? 'The office decides what the client sees.'
       : !can ? 'Capture a photo or the video first, then you can share it.'
       : 'Shared walkthroughs appear in the client’s portal; you can also print or hand over the report.';
-    return h('label', { class: 'wt-share check' }, cb, h('span', null, h('strong', null, 'Visible to client'), h('span', { class: 'hint' }, note)));
+    return ui.listGroup({ header: 'Client', footer: note },
+      h('label', { class: 'wt-share' }, h('span', { class: 'ios-tile tone-blue', 'aria-hidden': 'true' }, ui.icon('users', 18)), h('span', { class: 'wt-share-text' }, 'Visible to client'), cb));
   }
 
   function complete() {
@@ -520,27 +562,22 @@ function detailView(root, ctx, id) {
     nav(`#/walkthroughs/${id}`);
   }
 
-  function drawActions() {
-    ui.clear(actionsHost).append(
-      ui.button('Report', { icon: 'printer', variant: 'ghost', onClick: () => printReport(w, ctx) }),
-      ui.button(w.status === 'complete' ? 'Reopen' : 'Mark complete', { variant: w.status === 'complete' ? 'ghost' : 'primary', onClick: complete }),
-      office ? ui.button('', { variant: 'ghost danger', icon: 'x', title: 'Delete walkthrough', onClick: async () => {
-        if (await ui.confirmDialog('Delete this walkthrough and its photos?', { okLabel: 'Delete' })) { if (w.recording?.localId) deleteBlob(w.recording.localId); if (w.recording?.mediaId) deleteWalkthroughMedia(w.recording.mediaId).catch(() => {}); store.remove('walkthroughs', id); nav('#/walkthroughs'); }
-      } }) : null);
-  }
+  const finishGroup = () => h('div', null,
+    ui.listGroup({},
+      ui.listRow({ icon: readOnly ? 'undo' : 'check', tone: readOnly ? 'gray' : 'green', title: readOnly ? 'Reopen' : 'Mark complete', subtitle: readOnly ? 'Add or change photos again' : 'Locks the photos and transcript', chevron: false, onClick: complete, dataset: { wtComplete: readOnly ? 'reopen' : 'complete' } }),
+      ui.listRow({ icon: 'printer', tone: 'gray', title: 'Report', subtitle: 'Print or save a PDF for the client', chevron: false, onClick: () => printReport(w, ctx) })),
+    office ? ui.listGroup({}, ui.listRow({ title: 'Delete walkthrough', danger: true, onClick: async () => {
+      if (await ui.confirmDialog('Delete this walkthrough and its photos?', { okLabel: 'Delete' })) { if (w.recording?.localId) deleteBlob(w.recording.localId); if (w.recording?.mediaId) deleteWalkthroughMedia(w.recording.mediaId).catch(() => {}); store.remove('walkthroughs', id); nav('#/walkthroughs'); }
+    } })) : null);
 
   root.append(ui.page({
-    title: walkthroughLabel(w),
-    subtitle: [jobLabel(job), cName].filter(Boolean).join(' · ') || 'Walkthrough',
+    title: w.title || walkthroughLabel(w),
+    subtitle: [jobLabel(job), cName, ui.fmtDate(w.date || w.createdAt)].filter(Boolean).join(' · ') || 'Walkthrough',
+    back: { href: '#/walkthroughs', label: 'Back' }, className: 'is-reading wt-detail',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Report', onClick: () => printReport(w, ctx) })],
   },
-    actionsHost,
-    h('section', { class: 'wt-section' }, h('h3', { class: 'wt-h' }, 'Record the walk'), recHost),
-    h('section', { class: 'wt-section' }, transHost),
-    h('section', { class: 'wt-section' }, h('h3', { class: 'wt-h' }, 'Photos'), capsHost),
-    h('div', { class: 'wt-section' }, shareRow()),
-    h('div', { class: 'row wt-foot' }, ui.button('Back to walkthroughs', { variant: 'ghost', href: '#/walkthroughs' }))));
+  statusHost, recHost, transHost, capsHost, shareGroup(), finishGroup(), barHost));
 
-  drawActions();
   drawRec();
   drawTrans();
   drawCaps();

@@ -81,11 +81,11 @@
 .fl-thumb.k-office { color: var(--success); }
 
 /* select: a round check, only while selecting */
-.fl-check {
+input.fl-check {
   -webkit-appearance: none; appearance: none; display: none; flex: none; width: 24px; height: 24px; margin: 0; border-radius: 50%;
   border: 1.5px solid var(--border-input); background: var(--surface); cursor: pointer;
 }
-.fl-check:checked {
+input.fl-check:checked {
   border-color: var(--accent-fill); background-color: var(--accent-fill);
   background-image: linear-gradient(45deg, transparent 52%, var(--on-accent) 52%, var(--on-accent) 64%, transparent 64%), linear-gradient(-45deg, transparent 44%, var(--on-accent) 44%, var(--on-accent) 56%, transparent 56%);
   background-size: 8px 8px, 12px 12px; background-position: 5px 10px, 9px 5px; background-repeat: no-repeat;
