@@ -1,4 +1,4 @@
-// Automatic day settings, under Time clock > Automatic day (#/time/location): the worker's own
+// Automatic day settings, under Time clock > My location (#/time/location): the worker's own
 // switch, set up like an iOS settings screen in four short steps: 1. home ("I'm at home now" or a
 // typed address; kept only on this device), 2. work days and hours, 3. notifications (iPhone app),
 // 4. a plain-language summary of what is tracked. Then one big "Turn on Automatic day". And, for the

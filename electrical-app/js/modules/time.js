@@ -10,7 +10,7 @@
 //   #/time            the clock, Your day, who's on the clock and flags to review (managers)
 //   #/time/week       timesheets: week segments, a person's week, or the crew's week with approval
 //                     and payroll export (?week=YYYY-MM-DD&who=<employee id>)
-//   #/time/location   Automatic day (the opt-in) and the worker's own location records
+//   #/time/location   My location: Automatic day (the opt-in) and the worker's own location records
 //   #/time/settings   owner: location policy, payroll rules and supplier stops
 //   #/time/map        the opt-in live crew map
 // Automatic day (lib/auto-day.js): the worker's opt-in (lib/auto-day-ui.js), "Your day"
@@ -207,7 +207,7 @@ export default {
 
     // ---------- the clock ----------
     let clockJob = null; // the job picked for the next clock-in ('' = no job), null = suggest one
-    let noteText = null; // the note for the next clock change, null = the open shift's note
+    let noteText = null; // the note for the next clock-in (a running part's note is saved on it at once)
     const supplierName = (id) => supplierSites(store).find((s) => s.id === id)?.name || store.get('vendors', id)?.name || 'a supplier';
     const jobShort = (id) => store.get('jobs', id)?.number || null;
 
@@ -237,8 +237,7 @@ export default {
 
     async function clockOut() {
       if (!(await ui.confirmDialog('Your shift ends now. Fix any part of it later in Your day.', { title: 'Clock out?', okLabel: 'Clock out', danger: false }))) return;
-      const e = await tracker.clockOutFlow(flow, { note: noteText ?? undefined });
-      noteText = null;
+      const e = await tracker.clockOutFlow(flow, {});
       if (e) ui.toast(`Clocked out · ${fmtH(entryMinutes(e))} h`, 'success');
     }
 
@@ -254,11 +253,12 @@ export default {
       }
     }
 
+    /** The note: saved on the running part at once, or kept for the next clock-in. */
     async function editNote(open) {
-      const v = await ui.promptDialog(open ? 'Saved on this part when you clock out.' : 'Saved on the shift when you clock in.', { title: 'Note', value: noteText ?? open?.note ?? '', okLabel: 'Done' });
+      const v = await ui.promptDialog(open ? 'Saved on the part you are on now.' : 'Saved on the shift when you clock in.', { title: 'Note', value: open ? open.note || '' : noteText ?? '', okLabel: 'Save' });
       if (v == null) return;
-      noteText = v.trim();
-      draw();
+      if (open) { store.update('timeEntries', open.id, { note: v.trim() }, { silent: true }); noteText = null; ui.toast('Note saved', 'success'); }
+      else { noteText = v.trim(); draw(); }
     }
 
     /** Signed-in owner/manager with no employee record yet: create one and link the membership to it. */
@@ -368,7 +368,7 @@ export default {
       card.classList.add('clk-clock');
 
       // The shift's details, one row each.
-      const note = noteText ?? open?.note ?? '';
+      const note = open ? open.note || '' : noteText || '';
       const pick = open ? null : clockInJob();
       const locText = !ls.enabled ? null : autoIsOn ? 'Off the clock, only your home circle is watched, on your work days.'
         : state === 'granted' ? 'Location is recorded only while you are clocked in.' : state === 'ask' ? 'You will be asked about location when you clock in.' : 'Location is off for you.';
@@ -432,7 +432,8 @@ export default {
         ui.listRow({ icon: 'calendar', tone: 'blue', title: mgr ? 'Timesheets' : 'Your timesheet', href: '#/time/week', dataset: { timeLink: 'week' },
           subtitle: [mgr ? 'Approvals and payroll' : null, mineWeek ? `this week ${fmtH(mineWeek.totals.total)} h${mineWeek.totals.distanceM ? ` · ${fmtKm(mineWeek.totals.distanceM)}` : ''}` : null].filter(Boolean).join(' · ').replace(/^t/, 'T') || null,
           badge: pending ? ui.badge(`${pending} to approve`, 'warning') : null }),
-        ls.enabled ? ui.listRow({ icon: 'zap', tone: 'amber', title: 'Automatic day', subtitle: autoOn ? windowText(ap) : ls.autoDay !== false ? 'No more tapping in and out' : 'My location records', value: autoOn ? 'On' : 'Off', href: '#/time/location', dataset: { timeLink: 'location' } }) : null,
+        ls.enabled ? ui.listRow({ icon: 'zap', tone: 'amber', title: 'My location', href: '#/time/location', dataset: { timeLink: 'location' },
+          subtitle: autoOn ? `Automatic day on · ${windowText(ap)}` : ls.autoDay !== false ? 'Turn on Automatic day: no more tapping in and out' : 'Your answer and location records' }) : null,
         mgr && ls.enabled && ls.liveCrewMap ? ui.listRow({ icon: 'map-pin', tone: 'teal', title: 'Crew map', subtitle: 'Where the crew on the clock is now', href: '#/time/map', dataset: { timeLink: 'map' } }) : null,
         auth.can('settings') ? ui.listRow({ icon: 'settings', tone: 'gray', title: 'Time clock settings', subtitle: 'Location, payroll rules, supplier stops', href: '#/time/settings', dataset: { timeLink: 'settings' } }) : null);
     }
@@ -806,7 +807,7 @@ export default {
         }, weekBar(), mgr ? whoRow() : null, who === 'all' ? crewSheet() : personSheet(who));
       }
       if (view === 'location') {
-        return ui.page({ title: 'Automatic day', subtitle: 'And your location records', back, className: 'is-reading clk-page clk-location-page' },
+        return ui.page({ title: 'My location', subtitle: 'Automatic day and your location records', back, className: 'is-reading clk-page clk-location-page' },
           autoDayCard(ctx, me.id, { tracker }), myLocation(ctx, me.id));
       }
       if (view === 'settings' && auth.can('settings')) {

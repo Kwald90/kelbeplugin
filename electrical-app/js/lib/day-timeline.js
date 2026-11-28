@@ -214,7 +214,7 @@ export function renderDayTimeline(ctx, host, { date, employeeId, onDate } = {}) 
     const j = job(e.jobId);
     if (e.supplierId) return what(e);
     if (kindOf(e) === 'travel') return j ? `Drive to ${j.number}` : e.autoPending ? 'Drive to your next job' : 'Drive';
-    return j ? `Work at ${j.number}` : 'Work · no job';
+    return j ? `Work at ${j.number}` : 'Work';
   };
   const tags = (e) => [
     Number.isFinite(e.distanceM) ? h('span', { class: 'day-km num' }, fmtKm(e.distanceM)) : null,

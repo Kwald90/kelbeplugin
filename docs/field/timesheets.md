@@ -55,9 +55,10 @@ stops). The rules (`js/lib/auto-day.js`, tested in `tests/auto-day.test.mjs`):
   next opened (a notification says each change); km per drive are summed on the phone (`distanceM`).
   In a browser it works only while the app is open on screen, without km.
 - Entries are `source: 'auto'` (shown as "auto" on timesheets; "auto · edited" after the worker
-  changes one). **Your day**, under the clock, lists the day's drives, supplier stops and work with
-  km and the unpaid gaps; the worker can change a part's job or times (the touching part moves too),
-  merge it into the part before, or delete it. A tap by hand always wins over the phone.
+  changes one). **Your day**, under the clock (and on Today), is a timeline of the day's drives,
+  supplier stops and work with km and the unpaid gaps; tapping a part opens a sheet where the worker
+  can change its job or times (the touching part moves too), merge it into the part before, or
+  delete it. A tap by hand always wins over the phone.
 
 Every part is a plain time entry (`timeEntries`) with `kind: 'work' | 'travel'`, `jobId`,
 `travelFromJobId` (travel), `clockInLoc`/`clockOutLoc` (lat, lng, accuracy), `siteCheck`, `flag`,
