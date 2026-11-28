@@ -46,7 +46,7 @@
 
 /* rows that hold controls: a switch row, a picker + button, a padded form inside an inset group */
 .ios-row.crm-switch-row { cursor: pointer; }
-.crm-switch-row .switch { margin-left: auto; }
+.crm-switch-row input.switch { margin-left: auto; width: 50px; height: 30px; } /* beats app.css input[type=checkbox] sizing */
 .crm-control-row { display: flex; align-items: flex-end; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: .5px solid var(--separator); background: var(--surface); }
 .ios-row-wrap:last-child > .crm-control-row { border-bottom: 0; }
 .crm-control-row > .input, .crm-control-row > select, .crm-control-row > .crm-grow { flex: 1; min-width: 0; }

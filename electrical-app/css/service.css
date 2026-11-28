@@ -1,8 +1,19 @@
-/* Service management (modules/service.js). Tokens only. Loaded by the module. */
-.sv-tabs { margin-bottom: var(--s2); }
-.sv-toolbar { align-items: center; margin-bottom: var(--s2); }
-.sv-makejob { display: flex; gap: var(--s2); align-items: center; }
-.sv-body .list { display: flex; flex-direction: column; gap: var(--s1); }
-.sv-body .list-row { display: flex; align-items: center; gap: var(--s2); padding: var(--s2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.sv-body .list-row .title { font-weight: 650; }
-.sv-body .list-row .meta { font-size: var(--fs-sm); color: var(--text-muted); }
+/* Service and service plans (modules/service.js, modules/memberships.js). Tokens only. Loaded by the
+   modules. The screens use the shared components (docs/ux/flow-guide.md); this is what is specific. */
+.sv-seg { margin: 0 0 var(--s5); }
+.sv-page .status-card { margin-bottom: var(--s5); }
+.sv-page .page-search:has(> .search-field[hidden]) { display: none; }
+.sv-body .ios-row-value { font-size: var(--fs-subhead); }
+
+/* a padded block inside an inset group: a form grid, a text area, the photo strip */
+.sv-inset { padding: var(--s3) var(--s4) var(--s4); background: var(--surface); }
+.sv-inset.form-grid { gap: var(--s3); }
+.sv-danger .ios-row { justify-content: center; }
+.sv-danger .ios-row-text { align-items: center; }
+
+/* lists inside a sheet sit one step darker than the sheet so the groups read */
+.sv-sheet :is(.ios-list, .ios-row, .sv-inset, .crm-control-row) { background: var(--surface-2); }
+.sv-sheet .ios-group:last-child { margin-bottom: 0; }
+.sv-sheet-rows { margin: var(--s2) 0 0; }
+.sv-sheet-rows .ios-list, .sv-sheet-rows .ios-row { background: var(--surface-2); }
+.sv-facts .ios-row-value { max-width: 62%; white-space: normal; overflow-wrap: anywhere; }
