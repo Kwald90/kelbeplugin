@@ -1,5 +1,6 @@
-// The shift tracker: everything location does while someone is clocked in, and nothing otherwise.
+// The shift tracker: everything location does for the time clock.
 //
+// Without Automatic day (the default), only while someone is clocked in:
 // - Clock in / out, start travel, arrive (the time clock's buttons and the suggestion bar both use
 //   these flows). Each flow opens or changes the shift first and only then takes a fix, so a fix is
 //   never taken off the clock.
@@ -11,14 +12,32 @@
 //   What it saw while the app was closed is turned into work and travel parts (lib/geo.js
 //   buildTravelSegments) and offered as one "Update my time" suggestion.
 // Suggestions are never applied without a tap.
+//
+// With Automatic day (the worker turned it on for this device: lib/auto-day-device.js), nothing is
+// suggested; changes are made with their true times (lib/auto-day.js has the rules):
+// - iOS: the plugin is "armed": off the clock it watches only the home circle, and acts on it only
+//   on work days; leaving it in the work window clocks in, and from then on it watches the nearest
+//   job sites and suppliers and adds up the km while driving, until the worker gets home. It keeps
+//   the crossings while the app is closed; they are applied the next time the app is open (and
+//   right away when it is).
+// - Browser: the same rules from foreground fixes while the app is open (no km, nothing in the
+//   background): every few minutes, and off the clock only inside the work window, against home only.
+// - A button tapped by hand always wins: crossings from before it are dropped.
+// - A fix near the worker's home is never kept, as a point or on a time entry.
 import { openEntry, clockIn, attachFix, closeEntry, switchTo, recordPoint, applySegments, setEntryJob } from './clock.js';
 import { sitesOf, suggestJob, travelSuggestion, buildTravelSegments, fmtDistance } from './geo.js';
-import { getFix, fixProblem, isNative, startGeofence, stopGeofence, drainGeofenceEvents, pickRegions } from './location.js';
+import { getFix, fixProblem, isNative, startGeofence, stopGeofence, drainGeofenceEvents, pickRegions, nativeGeofence } from './location.js';
 import { locationSettings, locationState, expiredPoints } from './location-policy.js';
 import { ensureConsent } from './location-ui.js';
 import { moduleOn } from './modules.js';
+import * as AD from './auto-day.js';
+import * as DEV from './auto-day-device.js';
 
 export const CHECK_EVERY_MS = 3 * 60_000;
+/** Automatic day re-checks this often while the app is open (settling arrivals, km so far). */
+export const AUTO_TICK_MS = 60_000;
+/** Off the clock, where the last look found them is trusted this long. */
+const WHERE_FRESH_MS = 15 * 60_000;
 
 let ctx = null;
 let timer = null;
@@ -33,6 +52,19 @@ const clockingOut = new Set();
 const CLOCK_OUT_FIX_MS = 60_000;
 const dismissed = new Set();
 const listeners = new Set();
+const autoListeners = new Set();
+
+// Automatic day
+let autoTimer = null;
+let autoTicks = 0;
+let armedKey = null; // what the plugin was last armed with (to re-arm only on a change)
+let nativeArmed = false;
+let autoChain = Promise.resolve();
+let autoFirstRun = false;
+let suppliersAt = 0;
+let geofenceListener = null;
+let lastAutoText = '';
+let mismatchRuns = 0; // runs in a row where the phone and the clock disagreed
 
 const me = () => ctx?.auth.current().id || null;
 const sites = () => sitesOf(ctx.store.list('jobs'), locationSettings(ctx.store.settings()).defaultRadiusM);
@@ -41,6 +73,11 @@ const jobLabel = (id) => { const j = job(id); return j ? `${j.number} · ${j.tit
 // Off when the company switched the time clock off (Settings > Modules), whatever the consent.
 const granted = () => moduleOn(ctx.store.settings(), 'time') && locationState(ctx.store.list('locationConsents'), me(), ctx.store.settings()) === 'granted';
 const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+const prefs = () => DEV.loadPrefs(me());
+/** Automatic day is on for the person using this device (their switch, a home, the company, consent). */
+const autoOn = () => !!ctx && !!me() && granted() && DEV.autoReady(prefs(), ctx.store.settings());
+/** The armed-mode plugin does the watching (iOS build with Automatic day). */
+const nativeAutoMode = () => isNative() && !!DEV.nativeAuto();
 
 /** A fix for the open shift, or null (consent, permission and the open shift are all checked). */
 async function shiftFix(entry) {
@@ -49,10 +86,27 @@ async function shiftFix(entry) {
   const r = await getFix({ maximumAgeMs: 0 });
   const still = ctx.store.get('timeEntries', entry.id);
   if (!still || still.clockOut) return { fix: null, reason: 'closed' }; // clocked out meanwhile: drop it
+  // Never kept anywhere near the worker's home (set for Automatic day on this device).
+  if (r.ok && AD.nearHome(r.fix, prefs().home)) return { fix: null, reason: 'home' };
   return r.ok ? { fix: r.fix } : { fix: null, reason: r.reason };
 }
 
 // ---- flows -------------------------------------------------------------------------------
+
+/** Before a button tapped by hand: apply what the phone saw first, so the tap comes after it. */
+async function beforeManual() {
+  if (autoOn()) { try { await autoNow(); } catch (e) { console.error(e); } }
+}
+/** After it: crossings from before the tap are dropped, and the phone is told. */
+function afterManual() {
+  if (!autoOn()) return;
+  const emp = me();
+  const local = DEV.loadLocal(emp);
+  const open = openEntry(ctx.store, emp);
+  const st = AD.stateFromStore(ctx.store, emp, local);
+  DEV.saveLocal(emp, { ...local, ...AD.localFromState(st, open?.id), rest: [], cutoff: new Date().toISOString() });
+  if (nativeArmed) DEV.setNativeClock(!!open, open?.kind || null);
+}
 
 /**
  * Clock in, then (with consent) take one fix, suggest the job and flag an off-site clock-in. The cost
@@ -63,15 +117,20 @@ export async function clockInFlow(c, { jobId = null, kind = 'work', note = '', c
   ctx = ctx || c;
   const { store, ui } = c;
   const emp = c.auth.current().id;
+  await beforeManual();
   if (!emp || openEntry(store, emp)) return null;
   const state = locationSettings(store.settings()).enabled ? await ensureConsent(c, emp) : 'off';
   let entry = clockIn(store, { employeeId: emp, jobId, kind, note, costCodeId, equipmentId, locStatus: state === 'granted' ? 'pending' : state === 'later' ? 'declined' : state });
   if (!entry) return null;
+  afterManual();
   ui.toast(kind === 'travel' ? `Clocked in · travelling${jobId ? ` to ${job(jobId)?.number || 'the job'}` : ''}` : 'Clocked in', 'success');
   refresh();
   if (state !== 'granted') return entry;
   const { fix, reason } = await shiftFix(entry);
-  if (!fix) { if (reason !== 'closed') { store.update('timeEntries', entry.id, { locStatus: reason }, { silent: true }); ui.toast(fixProblem(reason), 'info', 4000); } return store.get('timeEntries', entry.id); }
+  if (!fix) {
+    if (reason !== 'closed') { store.update('timeEntries', entry.id, { locStatus: reason }, { silent: true }); if (reason !== 'home') ui.toast(fixProblem(reason), 'info', 4000); }
+    return store.get('timeEntries', entry.id);
+  }
   const s = sites();
   if (kind !== 'travel') {
     const sug = suggestJob(fix, s);
@@ -96,26 +155,32 @@ export async function clockInFlow(c, { jobId = null, kind = 'work', note = '', c
 export async function clockOutFlow(c, { note } = {}) {
   ctx = ctx || c;
   const { store } = c;
-  const open = openEntry(store, c.auth.current().id);
-  if (!open || clockingOut.has(open.id)) return null; // a second tap while the fix is coming
   const at = new Date().toISOString();
-  clockingOut.add(open.id);
+  const first = openEntry(store, c.auth.current().id);
+  if (!first || clockingOut.has(first.id)) return null; // a second tap while the fix is coming
+  clockingOut.add(first.id);
   try {
+    await beforeManual();
+    const open = openEntry(store, c.auth.current().id);
+    if (!open) { hideBar(); refresh(); return null; } // the phone had already clocked them out (arrived home)
     const { fix } = await shiftFix(open);
     if (fix && Math.abs(Date.parse(fix.at) - Date.parse(at)) <= CLOCK_OUT_FIX_MS) attachFix(store, open.id, fix, 'out', open.kind === 'travel' ? [] : sites());
     const done = closeEntry(store, open.id, { note, at });
+    afterManual();
     hideBar();
     refresh();
     return done;
-  } finally { clockingOut.delete(open.id); }
+  } finally { clockingOut.delete(first.id); }
 }
 
 /** Start travel now (or at `at`, when a suggestion saw them leave). */
 export async function startTravelFlow(c, { toJobId = null, at, fix: given } = {}) {
   ctx = ctx || c;
+  await beforeManual();
   const open = openEntry(c.store, c.auth.current().id);
   if (!open) return null;
   const next = switchTo(c.store, open, { kind: 'travel', jobId: toJobId, at });
+  afterManual();
   hideBar();
   c.ui.toast(`Travelling${toJobId ? ` to ${job(toJobId)?.number}` : ''}. Tap Arrived when you get there.`, 'success', 3500);
   const fix = given || (await shiftFix(next)).fix;
@@ -127,9 +192,11 @@ export async function startTravelFlow(c, { toJobId = null, at, fix: given } = {}
 /** Arrived at a job: travel ends (and is billed to this job), work starts. */
 export async function arriveFlow(c, { jobId, at, fix: given } = {}) {
   ctx = ctx || c;
+  await beforeManual();
   const open = openEntry(c.store, c.auth.current().id);
   if (!open) return null;
   const next = switchTo(c.store, open, { kind: 'work', jobId, at });
+  afterManual();
   hideBar();
   c.ui.toast(`Working at ${jobLabel(jobId)}`, 'success');
   const fix = given || (await shiftFix(next)).fix;
@@ -149,11 +216,144 @@ export async function suggestArrival(c) {
   return fix ? { fix, suggestion: suggestJob(fix, sites()) } : { fix: null, suggestion: null };
 }
 
+// ---- Automatic day -----------------------------------------------------------------------------
+
+/** The places the browser compares fixes with: home (this device only), job sites, suppliers. */
+const places = () => AD.placesFor({ home: prefs().home, sites: DEV.jobSites(ctx.store), suppliers: DEV.supplierSites(ctx.store) });
+const supplierName = (id) => DEV.supplierSites(ctx.store).find((s) => s.id === id)?.name || ctx.store.get('vendors', id)?.name || 'a supplier';
+
+/**
+ * Apply crossings (new ones plus any still settling) to the store with the rules in lib/auto-day.js.
+ * Runs one at a time. Resolves the plan, or null when Automatic day is off.
+ */
+export function runAuto(events = [], { now = Date.now() } = {}) {
+  const run = autoChain.then(() => runAutoOnce(events, { now }));
+  autoChain = run.catch((e) => { console.error(e); });
+  return run;
+}
+
+async function runAutoOnce(events, { now }) {
+  if (!autoOn()) return null;
+  const { store } = ctx;
+  const emp = me();
+  const p = prefs();
+  const local = DEV.loadLocal(emp);
+  const cutoff = local.cutoff || null;
+  const list = [...(local.rest || []), ...events].filter((e) => e && e.at && (!cutoff || e.at > cutoff));
+  const status = nativeArmed ? await DEV.nativeStatus() : null;
+  const odoNow = status?.armed && status.onClock && Number.isFinite(status.odoM) ? status.odoM : null;
+  const state = AD.stateFromStore(store, emp, local, { now });
+  const plan = AD.planAutoDay(list, { state, now, rules: p, odoNow });
+  const res = AD.applyAutoPlan(store, emp, plan, { now });
+  // Parts still waiting for a job from an earlier day keep none.
+  const today = new Date(now).toDateString();
+  for (const t of store.list('timeEntries', (x) => x.employeeId === emp && x.autoPending && x.clockOut && new Date(x.clockIn).toDateString() !== today)) {
+    store.update('timeEntries', t.id, { autoPending: false }, { silent: true });
+  }
+  DEV.saveLocal(emp, { ...AD.localFromState(plan.state, res.open?.id), rest: plan.rest, cutoff, where: local.where, whereAt: local.whereAt });
+  announce(plan);
+  // The phone and the clock agree again once nothing is settling (a change by hand it missed, a
+  // crossing the rules did not take). Only when they disagree twice in a row: a crossing that came
+  // in between reading the events and the phone's state is not a disagreement.
+  const disagree = nativeArmed && status?.armed && !plan.rest.length && !!status.onClock !== !!res.open;
+  mismatchRuns = disagree ? mismatchRuns + 1 : 0;
+  if (mismatchRuns >= 2) { mismatchRuns = 0; DEV.setNativeClock(!!res.open, res.open?.kind || null); }
+  for (const fn of autoListeners) { try { fn(plan); } catch (e) { console.error(e); } }
+  return plan;
+}
+
+/** A toast for what just changed (the phone posts its own notification while the app is closed). */
+function announce(plan) {
+  const changes = plan.segments.filter((s) => !s.continues || s.endsShift);
+  if (!changes.length || !ctx.ui?.toast) return;
+  const words = (s) => AD.describeChange(s, { jobLabel, supplierName, fmtTime: ctx.ui.fmtTime });
+  const last = changes[changes.length - 1];
+  const text = changes.length > 2 ? `Your day was filled in from ${ctx.ui.fmtTime(changes[0].start)}. ${words(last)}` : words(last);
+  if (text && text !== lastAutoText) { lastAutoText = text; ctx.ui.toast(text, 'success', 4000); }
+}
+
+/** Read what the phone saw and apply it now (also called before a button tapped by hand). */
+export async function autoNow() {
+  if (!autoOn()) return null;
+  const events = isNative() ? await drainGeofenceEvents() : [];
+  return runAuto(events);
+}
+
+/** Browser (and an iOS build without armed mode): one fix, as crossings. Never stored off the clock. */
+async function autoFixCheck() {
+  if (!autoOn() || !visible() || nativeAutoMode()) return null;
+  const emp = me();
+  const open = openEntry(ctx.store, emp);
+  const p = prefs();
+  if (!open && !AD.inWindow(Date.now(), p)) return null; // off the clock outside the work window: nothing at all
+  const r = await getFix({ maximumAgeMs: 0 });
+  if (!r.ok) return null;
+  const local = DEV.loadLocal(emp);
+  // Off the clock, where the last look found them is forgotten after a while (the app was closed):
+  // the next look only says where they are, it is not a crossing at the time of that look.
+  const stale = !open && !(Date.now() - Date.parse(local.whereAt || 0) < WHERE_FRESH_MS);
+  const { events, where } = AD.eventsFromFix(r.fix, stale ? undefined : local.where, places(), { homeOnly: !open });
+  DEV.saveLocal(emp, { ...local, where, whereAt: new Date().toISOString() });
+  // While clocked in the fix is kept as it is today (My location), except near home.
+  const cur = openEntry(ctx.store, emp);
+  if (cur && !AD.nearHome(r.fix, p.home)) recordPoint(ctx.store, { entry: cur, fix: r.fix, source: 'check' });
+  return runAuto(events);
+}
+
+/** Hand the phone what to watch (only when it changed). */
+async function armNative() {
+  const emp = me();
+  const p = prefs();
+  const list = DEV.candidates(ctx.store);
+  const key = JSON.stringify([emp, p.home, p.days, p.start, p.end, p.dwellMin, p.rejoinMin, p.notify, list.map((c) => [c.id, c.lat, c.lng, c.radiusM, c.name])]);
+  if (key === armedKey) return;
+  armedKey = key;
+  // The shift-mode watcher is not needed with armed mode.
+  if (geofenceShift || !geofenceMatched) { geofenceShift = null; geofenceMatched = true; await stopGeofence(); }
+  const r = await DEV.armNative({ employeeId: emp, prefs: p, candidates: list });
+  nativeArmed = !!r?.armed;
+  if (!autoFirstRun) {
+    autoFirstRun = true;
+    await autoNow();
+  }
+}
+
+async function disarm() {
+  armedKey = null;
+  nativeArmed = false;
+  autoFirstRun = false;
+  await DEV.disarmNative();
+}
+
+function startAutoTimer() {
+  if (autoTimer) return;
+  autoTicks = 0;
+  autoTimer = setInterval(() => {
+    if (!visible() || !autoOn()) return;
+    autoTicks++;
+    if (nativeAutoMode()) { autoNow().catch(() => {}); return; }
+    // Browser: a fix every few minutes; in between, settle what is waiting (an arrival's dwell).
+    if (autoTicks % Math.round(CHECK_EVERY_MS / AUTO_TICK_MS) === 0) autoFixCheck().catch(() => {});
+    else if (DEV.loadLocal(me()).rest?.length) runAuto([]).catch(() => {});
+  }, AUTO_TICK_MS);
+}
+
+/** What the time clock shows about Automatic day. */
+export async function autoStatus() {
+  if (!ctx || !me()) return { on: false };
+  const status = nativeArmed ? await DEV.nativeStatus() : null;
+  return { on: autoOn(), prefs: prefs(), native: nativeAutoMode(), armed: !!status?.armed, moving: !!status?.moving, odoM: status?.odoM ?? null, authorization: status?.authorization || null, notifications: status?.notifications ?? null };
+}
+
 // ---- background checks --------------------------------------------------------------------
 
 /** Take a fix now and look for a departure or an arrival (browser, foreground). */
 export async function checkNow() {
   if (!ctx || busy) return null;
+  if (autoOn()) {
+    busy = true;
+    try { return await autoFixCheck(); } finally { busy = false; }
+  }
   const open = openEntry(ctx.store, me());
   if (!open || !granted() || !visible()) return null;
   busy = true;
@@ -178,9 +378,10 @@ function suggest(open, sug, fix) {
   }
 }
 
-/** iOS: turn what the geofence saw while the app was closed into one suggestion. */
+/** iOS: turn what the geofence saw while the app was closed into one suggestion (with Automatic day: apply it). */
 async function catchUp() {
   if (!ctx || !isNative()) return;
+  if (autoOn()) { await autoNow(); return; }
   const open = openEntry(ctx.store, me());
   const events = await drainGeofenceEvents();
   if (!open || !events.length) return;
@@ -216,9 +417,23 @@ function hideBar() { bar?.remove(); bar = null; }
 
 // ---- lifecycle -----------------------------------------------------------------------------
 
-/** Start or stop watching to match the clock: on only while this person has an open shift. */
+/** Start or stop watching to match the clock and Automatic day. */
 export function refresh() {
   if (!ctx) return;
+  if (autoOn()) {
+    hideBar();
+    if (timer) { clearInterval(timer); timer = null; }
+    if (nativeAutoMode()) armNative().catch((e) => console.error(e));
+    else if (isNative()) legacyNative(); // an older app build: shift-mode watching, applied by the rules
+    startAutoTimer();
+    if (Date.now() - suppliersAt > 6 * 3_600_000) {
+      suppliersAt = Date.now();
+      DEV.refreshSupplierSites(ctx).then(() => { if (nativeAutoMode()) armNative().catch(() => {}); }).catch(() => {});
+    }
+    return;
+  }
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  if (armedKey || nativeArmed) disarm().catch(() => {});
   const open = openEntry(ctx.store, me());
   const on = !!open && granted();
   if (!on) {
@@ -227,15 +442,21 @@ export function refresh() {
     if (!open) hideBar();
     return;
   }
-  if (isNative()) {
-    geofenceMatched = true;
-    if (geofenceShift !== open.id) {
-      geofenceShift = open.id;
-      const last = ctx.store.list('locationPoints', (p) => p.timeEntryId === open.id).sort((a, b) => b.at.localeCompare(a.at))[0];
-      startGeofence(open.id, pickRegions(sites(), last));
-    }
-  } else if (!timer) {
+  if (isNative()) legacyNative();
+  else if (!timer) {
     timer = setInterval(() => { checkNow().catch(() => {}); }, CHECK_EVERY_MS);
+  }
+}
+
+/** Shift-mode watching in the iOS app: the job sites while a shift is open. */
+function legacyNative() {
+  const open = openEntry(ctx.store, me());
+  geofenceMatched = true;
+  if (!open) { if (geofenceShift) { geofenceShift = null; stopGeofence(); } return; }
+  if (geofenceShift !== open.id) {
+    geofenceShift = open.id;
+    const last = ctx.store.list('locationPoints', (p) => p.timeEntryId === open.id).sort((a, b) => b.at.localeCompare(a.at))[0];
+    startGeofence(open.id, pickRegions(sites(), last));
   }
 }
 
@@ -251,14 +472,24 @@ export function startShiftTracker(c) {
   c.store.on('timeEntries', () => refresh());
   c.store.on('locationConsents', () => refresh());
   c.store.on('settings', () => refresh());
+  c.store.on('jobs', () => { if (autoOn()) refresh(); });
   document.addEventListener('visibilitychange', () => {
     if (!visible()) return;
     catchUp().catch(() => {});
     checkNow().catch(() => {});
   });
+  // iOS: crossings while the app is open arrive at once; apply them.
+  const g = nativeGeofence();
+  if (g?.addListener && !geofenceListener) {
+    try { geofenceListener = g.addListener('geofence', () => { if (autoOn()) setTimeout(() => autoNow().catch(() => {}), 500); }); } catch { /* older build */ }
+  }
   try { pruneLocal(); } catch (e) { console.error(e); }
   refresh();
   catchUp().catch(() => {});
+  if (autoOn() && !isNative()) autoFixCheck().catch(() => {});
+  // The phone may still be armed from before (Automatic day since turned off, consent withdrawn,
+  // the company turned it off, someone else signed in): it stops here.
+  if (!autoOn()) DEV.nativeStatus().then((st) => { if (st?.armed && !autoOn()) DEV.disarmNative(); }).catch(() => {});
   return api;
 }
 
@@ -268,13 +499,27 @@ export function startShiftTracker(c) {
  */
 export async function stopShiftTracker() {
   if (timer) { clearInterval(timer); timer = null; }
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
   hideBar();
   geofenceShift = null;
   await stopGeofence();
+  await disarm();
+}
+
+/** Automatic day was turned on or off, or its settings changed, on this device. */
+export function autoChanged() {
+  armedKey = armedKey ? 'changed' : null; // re-armed (or disarmed) on the refresh below
+  refresh();
+  if (autoOn()) {
+    if (!isNative()) autoFixCheck().catch(() => {});
+    else autoNow().catch(() => {});
+  }
 }
 
 export const api = {
   checkNow, refresh, clockInFlow, clockOutFlow, startTravelFlow, arriveFlow, suggestArrival, stop: stopShiftTracker,
+  runAuto, autoNow, autoStatus, autoChanged,
   onSuggestion(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-  get watching() { return !!timer || !!geofenceShift; },
+  onAuto(fn) { autoListeners.add(fn); return () => autoListeners.delete(fn); },
+  get watching() { return !!timer || !!geofenceShift || !!autoTimer || nativeArmed; },
 };

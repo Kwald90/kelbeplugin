@@ -63,10 +63,15 @@ entries and wages, leads, job records, estimates, invoices, drawings and photos,
 they send through their own Twilio or Resend accounts. We use it only to run the service for them.
 
 **Location while clocked in.** If a subscriber turns it on, Fishtape can record where a worker is
-**only while they are clocked in**, to put hours and travel time against the right job. Employee
+while they are clocked in, to put hours, travel time and kilometres against the right job. Employee
 location is sensitive, so it is off unless chosen, each worker is shown a notice and can decline and
 still clock in, and raw location points are deleted after a set period (90 days by default). Nothing
-is recorded before clock-in, on days off, or after clock-out. The subscriber is the business in
+is recorded before clock-in, on days off, or after clock-out, with one exception the worker chooses
+for themselves: **Automatic day**. A worker who turns it on in their own app sets their home and
+work days; on those days their phone watches one circle around their home, so it can clock them in
+when they leave and out when they get home. Their home location stays on their phone and is never
+sent to us or their employer, and for each drive only the total kilometres are kept, never the
+route. They can turn it off at any time. The subscriber is the business in
 control of its crew's location data; we are its service provider.
 
 **Signatures on field tickets and documents.** When a customer signs an extra-work ticket, estimate

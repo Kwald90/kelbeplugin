@@ -4,6 +4,8 @@
 // in) to suggest the job, flag off-site clock-ins and notice travel (lib/shift-tracker.js).
 // Routes: #/time (clock), #/time/week (timesheets), #/time/location (my location),
 // #/time/settings (owner: location policy and payroll), #/time/map (opt-in live crew map).
+// Automatic day (lib/auto-day.js): the worker's opt-in under My location, "Your day" under the
+// clock (lib/day-timeline.js), km on travel entries, and the office's supplier stops in Settings.
 //
 // Release 1 (docs/releases/r1-get-paid.md 2.6, 2.8, 8.2): the open shift shows its cost code (the
 // job's phase) and truck, set at clock-in without asking, with a "Change" link; managers recode a
@@ -23,6 +25,9 @@ import { fmtDistance } from '../lib/geo.js';
 import { myLocation, settingsForm, crewMap } from '../lib/location-ui.js';
 import { parseCSV, toCSV } from '../lib/csv.js';
 import * as tracker from '../lib/shift-tracker.js';
+import { renderDayTimeline, fmtKm } from '../lib/day-timeline.js';
+import { autoDayCard, supplierStopsCard } from '../lib/auto-day-ui.js';
+import { loadPrefs, autoReady, windowText } from '../lib/auto-day-device.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -58,7 +63,9 @@ function locBadge(ui, e) {
   return null;
 }
 
-const kindBadge = (ui, e) => (kindOf(e) === 'travel' ? ui.badge('travel', 'info') : ui.badge('work', 'neutral'));
+const kindBadge = (ui, e) => (kindOf(e) === 'travel' ? ui.badge(e.supplierId ? 'supplier stop' : 'travel', 'info') : ui.badge('work', 'neutral'));
+/** Made by the worker's phone (Automatic day), and whether they changed it since. */
+const autoBadge = (ui, e) => (e.source === 'auto' ? ui.badge(e.autoEdited ? 'auto · edited' : 'auto', 'neutral') : null);
 
 /** Dashboard tile: hours this week by person, work and travel. Managers see everyone, others themselves. */
 export function weekHoursTile(ctx) {
@@ -101,6 +108,7 @@ export default {
     if (!mgr) who = me.id;
     const host = h('div');
     const timers = [];
+    let dayDate = ui.today();
     const flow = { store, ui, auth, app: ctx.app };
     // "Working on" (lib/job-focus.js): the clock-in job defaults to it; pickers list most-used jobs first.
     const focus = () => jobFocus(store, auth);
@@ -275,10 +283,15 @@ export default {
       };
       const status = !open ? 'Off the clock' : open.breakStart ? 'On break' : travel ? 'Travelling' : 'On the clock';
       const where = !open ? `Hi ${me.name.split(' ')[0]}. Pick a job and clock in.`
-        : travel ? `${open.travelFromJobId ? `From ${store.get('jobs', open.travelFromJobId)?.number || 'a job'}` : 'Travel'} → ${open.jobId ? jobName(open.jobId) : 'destination not set'}`
+        : travel ? `${open.supplierId ? 'Supplier stop' : open.travelFromJobId ? `From ${store.get('jobs', open.travelFromJobId)?.number || 'a job'}` : 'Travel'} → ${open.jobId ? jobName(open.jobId) : open.autoPending ? 'the next job you reach' : 'destination not set'}${Number.isFinite(open.distanceM) ? ` · ${fmtKm(open.distanceM)}` : ''}`
           : jobName(open.jobId) || 'No job';
+      const ap = loadPrefs(me.id);
+      const autoIsOn = state === 'granted' && autoReady(ap, store.settings());
+      const autoLine = !ls.enabled ? null : autoIsOn
+        ? h('div', { class: 'muted loc-small auto-line' }, ui.icon('zap', 14), ` Automatic day is on (${windowText(ap)})${open ? '' : ': leaving home clocks you in'}. `, h('a', { href: '#/time/location' }, 'Change'))
+        : ls.autoDay !== false ? h('div', { class: 'muted loc-small auto-line' }, h('a', { href: '#/time/location' }, 'Turn on Automatic day'), ': no more tapping in and out.') : null;
       const locLine = !ls.enabled ? null
-        : !open ? h('div', { class: 'muted loc-small' }, ui.icon('map-pin', 14), state === 'granted' ? ' Location is recorded only while you are clocked in.' : state === 'ask' ? ' You will be asked about location when you clock in.' : ' Location is off for you.', ' ', h('a', { href: '#/time/location' }, 'My location'))
+        : !open ? h('div', { class: 'muted loc-small' }, ui.icon('map-pin', 14), autoIsOn ? ' Off the clock, only your home circle is watched, on your work days.' : state === 'granted' ? ' Location is recorded only while you are clocked in.' : state === 'ask' ? ' You will be asked about location when you clock in.' : ' Location is off for you.', ' ', h('a', { href: '#/time/location' }, 'My location'))
           : h('div', { class: 'row loc-line' }, locBadge(ui, open) || h('span', { class: 'muted loc-small' }, open.clockInLoc ? `Location recorded at ${ui.fmtTime(open.clockInLoc.at || open.clockIn)}` : state === 'granted' ? 'Getting your location…' : 'No location'));
       return h('div', { class: ['card', 'ops-clock', open ? (open.breakStart ? 'on-break' : travel ? 'travelling' : 'running') : null], dataset: { state: open ? kindOf(open) : 'off' } },
         h('div', { class: 'ops-clock-face' },
@@ -288,7 +301,8 @@ export default {
             readout,
             h('div', { class: 'muted' }, where, open?.breakMins ? ` · ${open.breakMins} min break` : ''),
             codingLine(open),
-            locLine)),
+            locLine,
+            autoLine)),
         h('div', { class: 'ops-clock-controls' },
           open ? null : jobSel,
           note,
@@ -324,7 +338,7 @@ export default {
             h('span', { class: 'avatar', style: { background: p?.color || '#5f5a51' } }, ui.initials(p?.name)),
             h('div', { class: 'grow' }, h('div', { class: 'title' }, p?.name || 'Unknown'),
               h('div', { class: 'meta' }, `${kindOf(t) === 'travel' ? 'Travelling to ' : ''}${jobName(t.jobId) || (kindOf(t) === 'travel' ? 'a job' : 'No job')} · in at ${ui.fmtTime(t.clockIn)}`)),
-            t.breakStart ? ui.badge('on break', 'warning') : null, locBadge(ui, t), reviewButton(t), span);
+            t.breakStart ? ui.badge('on break', 'warning') : null, autoBadge(ui, t), locBadge(ui, t), reviewButton(t), span);
         })) : h('p', { class: 'muted' }, 'Nobody is clocked in.')];
     }
 
@@ -381,12 +395,13 @@ export default {
       return ui.table({
         columns: [
           { key: 'day', label: 'Day', render: (t) => ui.fmtDate(isCorrection(t) ? t.workDay : t.clockIn, { weekday: 'short', month: 'short', day: 'numeric' }) },
-          { key: 'kind', label: 'Type', render: (t) => (isCorrection(t) ? ui.badge('correction', 'info') : kindBadge(ui, t)) },
+          { key: 'kind', label: 'Type', render: (t) => (isCorrection(t) ? ui.badge('correction', 'info') : h('span', { class: 'row-inline' }, kindBadge(ui, t), autoBadge(ui, t))) },
           { key: 'job', label: 'Job', render: (t) => { const j = store.get('jobs', t.jobId); return j ? h('a', { href: '#/jobs/' + j.id, onClick: (e) => e.stopPropagation() }, j.number) : h('span', { class: 'muted' }, '—'); } },
           { key: 'code', label: 'Code', render: (t) => { const c = t.costCodeId ? store.get('costCodes', t.costCodeId) : null; return c ? h('span', { title: costCodeLabel(c) }, c.code) : h('span', { class: 'muted' }, '—'); } },
           { key: 'in', label: 'In – out', render: (t) => (isCorrection(t) ? h('span', { class: 'time-correction', title: t.note || '' }, `${t.adjustMinutes > 0 ? '+' : ''}${fmtH(t.adjustMinutes)} h`) : `${ui.fmtTime(t.clockIn)} – ${t.clockOut ? ui.fmtTime(t.clockOut) : 'open'}`) },
           { key: 'break', label: 'Break', align: 'right', render: (t) => (isCorrection(t) ? '' : `${t.breakMins || 0}m`) },
           { key: 'hours', label: 'Hours', align: 'right', render: (t) => fmtH(entryMinutes(t)) },
+          { key: 'km', label: 'Km', align: 'right', render: (t) => (Number.isFinite(t.distanceM) ? fmtKm(t.distanceM) : '') },
           { key: 'loc', label: 'Location', render: (t) => h('span', { class: 'row loc-cell' }, locBadge(ui, t) || h('span', { class: 'muted' }, '—'), reviewButton(t)) },
           { key: 'ok', label: 'Approved', render: (t) => h('span', { class: 'row-inline' }, payrollLocked(t) ? h('span', { class: 'time-locked', title: 'Exported to payroll: add a correction to change it' }, ui.icon('lock', 14), 'locked') : (canApprove && (t.clockOut || isCorrection(t))
             ? h('input', { type: 'checkbox', checked: !!t.approved, 'aria-label': 'Approve entry', onClick: (e) => e.stopPropagation(),
@@ -420,7 +435,7 @@ export default {
       return [
         h('div', { class: 'grid ops-stats time-stats' },
           ui.stat({ label: 'Work', value: fmtH(t.work), hint: 'hours on jobs' }),
-          ui.stat({ label: 'Travel', value: fmtH(t.travel), hint: 'between jobs' }),
+          ui.stat({ label: 'Travel', value: fmtH(t.travel), hint: t.distanceM ? `${fmtKm(t.distanceM)} driven` : 'between jobs' }),
           ui.stat({ label: 'Total', value: fmtH(t.total), hint: `${fmtH(t.reg)} regular` }),
           ui.stat({ label: 'Overtime', value: fmtH(t.ot + t.dt), hint: t.dt ? `${fmtH(t.dt)} double time` : `${rule.rate}x`, tone: t.ot + t.dt ? 'accent' : null }),
           ui.stat({ label: 'Status', value: s.approvedAll ? 'Approved' : s.counts.entries ? `${s.counts.pending} pending` : '—', hint: s.counts.open ? `${s.counts.open} open` : s.counts.flagged ? `${s.counts.flagged} to review` : '', tone: s.approvedAll ? 'success' : null })),
@@ -600,6 +615,13 @@ export default {
       ];
     }
 
+    /** Your day (lib/day-timeline.js): the day's parts, km and gaps, each one fixable. */
+    function dayTimeline() {
+      const box = h('div', { class: 'time-day' });
+      renderDayTimeline({ store, ui, auth, app: ctx.app }, box, { date: dayDate, employeeId: me.id, onDate: (d) => { dayDate = d; draw(); } });
+      return box;
+    }
+
     // ---------- page ----------
     const tabs = () => {
       const ls = locationSettings(store.settings());
@@ -614,10 +636,10 @@ export default {
     const draw = () => {
       timers.splice(0).forEach(clearInterval);
       const body = view === 'week' ? timesheets()
-        : view === 'location' ? [myLocation(ctx, me.id)]
-          : view === 'settings' && auth.can('settings') ? [settingsForm(ctx)]
+        : view === 'location' ? [autoDayCard(ctx, me.id, { tracker }), myLocation(ctx, me.id)]
+          : view === 'settings' && auth.can('settings') ? [settingsForm(ctx), supplierStopsCard(ctx)]
             : view === 'map' && mgr ? [crewMap(ctx)]
-              : [clockPanel(), mgr ? whoIsOn() : null, needsReview(),
+              : [clockPanel(), me.id ? dayTimeline() : null, mgr ? whoIsOn() : null, needsReview(),
                 me.id ? h('p', { class: 'muted' }, h('a', { href: '#/time/week' }, 'Your timesheet for this week'), mgr ? ' · approvals and payroll export' : '') : null];
       ui.clear(host).append(ui.page({ title: 'Time clock', subtitle: ui.fmtDate(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }) },
         h('div', { class: 'ops-tabs-row' }, ui.tabs(tabs(), view, (id) => ctx.nav(id === 'clock' ? '#/time' : `#/time/${id}`))),

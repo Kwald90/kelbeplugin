@@ -8,7 +8,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // iOS relaunches the app in the background for job-site arrivals and departures during an open
-        // shift; the monitor must exist before then (and it stops a shift left open over 18 hours).
+        // shift, and for Automatic day (leaving or reaching home, sites and suppliers); the monitor must
+        // exist before then (it stops a shift left open over 18 hours and picks Automatic day up again).
         FishtapeLocationMonitor.shared.resume()
         return true
     }

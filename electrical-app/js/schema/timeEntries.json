@@ -112,7 +112,7 @@
         "null"
       ],
       "maxLength": 20,
-      "description": "clock (time clock), manual (typed in), auto-split (from location while clocked in)"
+      "description": "clock (time clock), manual (typed in), auto-split (from location while clocked in), auto (Automatic day: made by the worker's phone from where they went; foremen see it on timesheets)"
     },
     "locStatus": {
       "type": [
@@ -120,7 +120,7 @@
         "null"
       ],
       "maxLength": 20,
-      "description": "captured | denied | timeout | unavailable | unsupported | declined | off"
+      "description": "captured | denied | timeout | unavailable | unsupported | declined | off | auto (Automatic day: no fix kept, the entry comes from crossings) | home (a fix near the worker's home is never kept)"
     },
     "clockInLoc": {
       "type": [
@@ -575,6 +575,45 @@
       "minimum": -100000,
       "maximum": 100000,
       "description": "Correction: minutes added (negative for fewer hours), never 0."
+    },
+    "distanceM": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 5000000,
+      "description": "Travel: kilometres driven (in metres), summed on the worker's phone while travelling. Only the total is kept, never the route."
+    },
+    "supplierId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128,
+      "description": "Travel: a stop at this supplier (vendors); its time goes to the job driven to next."
+    },
+    "autoPending": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Automatic day: the job is decided later (the next job arrived at, else the last one of the day)."
+    },
+    "autoCheck": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 20,
+      "description": "Automatic day: 'no-end' when the day was closed after 18 hours without seeing the worker get home; they should check the end."
+    },
+    "autoEdited": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Automatic day: the worker changed this entry in Your day."
     }
   },
   "additionalProperties": true

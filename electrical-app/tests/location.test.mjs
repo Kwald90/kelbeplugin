@@ -267,18 +267,32 @@ describe('consent and retention policy', () => {
     assert.equal(P.locationSettings({ location: { retentionDays: 2 } }).retentionDays, 7);
     assert.equal(P.locationSettings({ location: { retentionDays: 5000 } }).retentionDays, 730);
   });
-  test('the default notice names the company and says "only while clocked in"', () => {
+  test('the default notice names the company, says "while clocked in" and explains Automatic day honestly', () => {
     const t = P.policyTextFor(settings);
     assert.match(t, /^TG Electrical uses Fishtape/);
-    assert.match(t, /only while you are clocked in/i);
+    assert.match(t, /When: while you are clocked in/);
+    assert.doesNotMatch(t, /only while you are clocked in/i, 'no longer true with Automatic day on');
+    assert.match(t, /Automatic day is your choice/);
+    assert.match(t, /watches one circle around your home while you are off the clock/);
+    assert.match(t, /home location stays on your phone and is never sent to the company/);
+    assert.match(t, /only the total for each drive is kept, never the route/);
     assert.match(P.policyFacts(settings).join(' '), /deleted after 90 days/);
+    assert.match(P.policyFacts(settings).join(' '), /Automatic day is available/);
+    assert.match(P.policyFacts({ location: { autoDay: false } }).join(' '), /Automatic day is turned off/);
     assert.match(P.policyFacts({ location: { liveCrewMap: true } }).join(' '), /Live crew map is ON/);
     assert.equal(P.policyTextFor({ location: { policyText: 'Our own words.' } }), 'Our own words.');
+    assert.equal(P.locationSettings({}).autoDay, true);
+    assert.equal(P.locationSettings({ location: { autoDay: false } }).autoDay, false);
+  });
+  test('an answer to the wording before Automatic day does not count: everyone is asked again once', () => {
+    const old = { id: 'lc-e1-v1', employeeId: 'e1', policyVersion: 1, choice: 'granted', at: T('07:00'), via: 'web' };
+    assert.equal(P.locationState([old], 'e1', settings), 'ask');
+    assert.equal(P.locationState([{ ...old, noticeRev: P.NOTICE_REVISION }], 'e1', settings), 'granted');
   });
   test('asked once per policy version; a new version asks again', () => {
     assert.equal(P.locationState([], 'e1', settings), 'ask');
     const yes = P.consentRecord('e1', settings, 'granted', { at: T('07:00') });
-    assert.deepEqual(yes, { id: 'lc-e1-v1', employeeId: 'e1', policyVersion: 1, choice: 'granted', at: T('07:00'), via: 'web' });
+    assert.deepEqual(yes, { id: 'lc-e1-v1', employeeId: 'e1', policyVersion: 1, noticeRev: P.NOTICE_REVISION, choice: 'granted', at: T('07:00'), via: 'web' });
     assert.equal(P.locationState([yes], 'e1', settings), 'granted');
     assert.equal(P.locationState([yes], 'e2', settings), 'ask', 'one person\'s answer is not another\'s');
     assert.equal(P.locationState([yes], 'e1', { location: { policyVersion: 2 } }), 'ask');

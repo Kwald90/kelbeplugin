@@ -221,9 +221,9 @@ export function weekSheet(entries, { employeeId, weekStart, province, now = Date
   const mine = (entries || []).filter((e) => { const d = e.employeeId === employeeId && entryDay(e, dayOf); return d && d >= weekStart && d <= end; })
     .sort((a, b) => entryTime(a) - entryTime(b));
   const split = allocateOvertime(mine, rule, { dayOf, now });
-  const byDay = new Map(days.map((d) => [d, { date: d, work: 0, travel: 0, total: 0, reg: 0, ot: 0, dt: 0, breakMin: 0, longestRun: 0, jobs: {} }]));
+  const byDay = new Map(days.map((d) => [d, { date: d, work: 0, travel: 0, total: 0, reg: 0, ot: 0, dt: 0, breakMin: 0, longestRun: 0, distanceM: 0, jobs: {} }]));
   const byJob = new Map();
-  const totals = { work: 0, travel: 0, total: 0, reg: 0, ot: 0, dt: 0, breakMin: 0 };
+  const totals = { work: 0, travel: 0, total: 0, reg: 0, ot: 0, dt: 0, breakMin: 0, distanceM: 0 };
   let open = 0, approved = 0, pending = 0, flagged = 0;
   for (const e of mine) {
     const day = byDay.get(entryDay(e, dayOf));
@@ -235,9 +235,12 @@ export function weekSheet(entries, { employeeId, weekStart, province, now = Date
     const jk = e.jobId || '';
     day.jobs[jk] = day.jobs[jk] || { work: 0, travel: 0 };
     day.jobs[jk][k] += m;
-    if (!byJob.has(jk)) byJob.set(jk, { jobId: e.jobId || null, work: 0, travel: 0, total: 0, days: {} });
+    if (!byJob.has(jk)) byJob.set(jk, { jobId: e.jobId || null, work: 0, travel: 0, total: 0, distanceM: 0, days: {} });
     const j = byJob.get(jk);
     j[k] += m; j.total += m;
+    // Km driven (Automatic day travel entries), in metres, per day, job and week.
+    const km = Number.isFinite(e.distanceM) ? e.distanceM : 0;
+    day.distanceM += km; j.distanceM += km; totals.distanceM += km;
     j.days[day.date] = j.days[day.date] || { work: 0, travel: 0 };
     j.days[day.date][k] += m;
     totals[k] += m; totals.total += m; totals.reg += a.reg; totals.ot += a.ot; totals.dt += a.dt; totals.breakMin += Number(e.breakMins) || 0;

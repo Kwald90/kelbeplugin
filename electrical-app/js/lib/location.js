@@ -1,6 +1,9 @@
-// Location fixes for the time clock, in the browser and in the iOS app. Every call here is made
-// for a shift that is already open: the time clock and the shift tracker check that first
-// (docs/compliance/privacy.md: location only while clocked in).
+// Location fixes for the time clock, in the browser and in the iOS app. Every fix here is taken
+// for a shift that is already open (the time clock and the shift tracker check that first), except
+// with Automatic day, a worker's own opt-in: then a fix may be taken off the clock inside their work
+// hours, compared with their home on the device and thrown away, and "I'm at home now" takes one to
+// set the home (kept only on the device). See docs/compliance/privacy.md ("Location while clocked in").
+// The plugin's armed mode (Automatic day) is in lib/auto-day-device.js.
 //
 //   browser   navigator.geolocation, foreground only (a web page gets nothing in the background)
 //   iOS app   Capacitor's Geolocation plugin for one fix, plus our FishtapeGeofence plugin, which
