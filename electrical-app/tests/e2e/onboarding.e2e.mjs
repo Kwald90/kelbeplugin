@@ -415,7 +415,7 @@ try {
   await step('developer settings: create a scoped key (shown once), then revoke it', async () => {
     await evaluate('location.hash = "#/developer"');
     await waitFor('document.body.innerText.includes("Connect an AI agent over MCP")', 'developer page');
-    await click('New API key', 'main .page-head');
+    await click('New API key', 'main');
     await waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'create sheet');
     await fill('[role=dialog] input[name=name]', 'E2E agent');
     await click('Create key', '[role=dialog]');
@@ -423,20 +423,21 @@ try {
     const key = await evaluate('document.querySelector("[role=dialog] input.mono").value');
     const scoped = (await superDb.query("SELECT scopes FROM api_keys WHERE name = 'E2E agent'")).rows[0].scopes;
     await click('I have copied it', '[role=dialog]');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("E2E agent") && r.textContent.includes("active"))', 'key listed');
+    await waitFor('[...document.querySelectorAll("main [data-key]")].some((r) => r.textContent.includes("E2E agent") && r.dataset.keyStatus === "active")', 'key listed');
     const shown = await evaluate('document.body.innerText.includes(' + J(key) + ')');
     if (shown) throw new Error('the full key is still on the page');
     const res = await fetch(`http://127.0.0.1:${apiPort}/api/v1/jobs?limit=1`, { headers: { authorization: `Bearer ${key}` } });
-    await click('Revoke', 'main tbody');
+    await evaluate('[...document.querySelectorAll("main [data-key]")].find((r) => r.textContent.includes("E2E agent")).click()');
+    await click('Revoke key', '[role=dialog]');
     await click('Revoke', '[role=dialog]');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("E2E agent") && r.textContent.includes("revoked"))', 'revoked');
+    await waitFor('[...document.querySelectorAll("main [data-key]")].some((r) => r.textContent.includes("E2E agent") && r.dataset.keyStatus === "revoked")', 'revoked');
     const after = await fetch(`http://127.0.0.1:${apiPort}/api/v1/jobs?limit=1`, { headers: { authorization: `Bearer ${key}` } });
     return `scopes ${scoped.join(' ')}; key works (${res.status}) then refused after revoke (${after.status})`;
   });
 
   await step('security log shows the company audit log from the server', async () => {
     await evaluate('location.hash = "#/security?tab=log"');
-    await waitFor('[...document.querySelectorAll("main tbody tr")].some((r) => r.textContent.includes("api_key.revoke"))', 'server audit rows');
+    await waitFor(`!!document.querySelector('main [data-audit="api_key.revoke"]')`, 'server audit rows');
     return 'api_key.revoke visible';
   });
 

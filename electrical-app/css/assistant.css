@@ -1,9 +1,14 @@
 /* Assistant, CEC helper, drafts, suggestions and the "Ask Fishtape" button. Tokens only (see tokens.css). */
 
-.ai-status { min-height: 24px; }
-.ai-status-row { font-size: var(--fs-sm); }
+.ai-tabs { margin: calc(-1 * var(--s2)) 0 var(--s3); overflow-x: auto; scrollbar-width: none; }
+.ai-tabs::-webkit-scrollbar { display: none; }
+.ai-tabs .tabs { display: inline-flex; min-width: 100%; }
+.ai-status { min-height: 24px; margin: 0 0 var(--s4); }
+.ai-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
 .ai-p { margin: 0; }
-.ai-problem p { margin: var(--s2) 0; }
+.ai-problem { margin-bottom: var(--s5); }
+.ai-agents .ai-steps { margin-top: var(--s3); }
+.ai-agents code { font-family: var(--font-mono); font-size: .92em; }
 
 /* ---------- chat ---------- */
 .ai-chat [hidden] { display: none !important; }
@@ -12,13 +17,13 @@
 .ai-mode { max-width: 60ch; }
 .ai-log {
   display: flex; flex-direction: column; gap: var(--s3); min-height: 240px; max-height: min(62vh, 760px); overflow-y: auto;
-  padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2);
+  padding: var(--s3); border-radius: var(--r-group); background: var(--surface);
 }
 .sheet .ai-log { max-height: calc(92vh - 240px); }
 .ai-empty { padding: var(--s4); text-align: center; max-width: 52ch; margin: auto; }
 .ai-msg { max-width: min(760px, 92%); padding: var(--s3) var(--s4); border-radius: var(--r-lg); line-height: var(--lh-base); overflow-wrap: anywhere; }
 .ai-msg.user { align-self: flex-end; background: var(--accent-fill); color: var(--on-accent); border-bottom-right-radius: var(--r-sm); white-space: pre-wrap; }
-.ai-msg.assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: var(--r-sm); display: flex; flex-direction: column; gap: var(--s2); }
+.ai-msg.assistant { align-self: flex-start; background: var(--fill); border: 0; border-bottom-left-radius: var(--r-sm); display: flex; flex-direction: column; gap: var(--s2); }
 .ai-msg.assistant.pending::after { content: '…'; color: var(--text-muted); font-weight: 700; letter-spacing: 2px; animation: ai-pulse 1.2s infinite var(--ease); }
 @keyframes ai-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .ai-msg.assistant.pending::after { animation: none; } }
@@ -38,7 +43,7 @@
 /* keep Send clear of the quick-actions button in the corner */
 .main .ai-composer { padding-right: 76px; }
 .ai-compose-row { flex-wrap: nowrap; align-items: flex-end; }
-.ai-input { flex: 1; min-width: 0; resize: vertical; min-height: 48px; max-height: 40vh; padding: var(--s2) var(--s3); font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-input); border-radius: var(--r-md); }
+.ai-input { flex: 1; min-width: 0; resize: vertical; min-height: 48px; max-height: 40vh; padding: var(--s2) var(--s4); font: inherit; font-size: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--border-input); border-radius: 22px; }
 .ai-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ai-thumbs { display: flex; gap: var(--s2); flex-wrap: wrap; }
 .ai-thumbs:empty { display: none; }
@@ -47,7 +52,7 @@
 .ai-thumb-x { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--scrim); color: var(--surface); cursor: pointer; font-weight: 700; }
 
 /* ---------- drafts ---------- */
-.ai-draft { display: flex; flex-direction: column; gap: var(--s3); border-left: 4px solid var(--accent); }
+.ai-draft { display: flex; flex-direction: column; gap: var(--s3); border: 0; border-radius: var(--r-group); box-shadow: inset 4px 0 0 var(--accent-fill); }
 .ai-msg .ai-draft { box-shadow: none; }
 .ai-summary { margin: 0; font-weight: 600; }
 .ai-tax { font-size: var(--fs-sm); }
@@ -59,7 +64,7 @@
 .ai-draft-actions { border-top: 1px solid var(--border); padding-top: var(--s3); }
 
 /* ---------- suggestions and agents ---------- */
-.ai-suggestion { display: flex; flex-direction: column; gap: var(--s2); }
+.ai-suggestion { display: flex; flex-direction: column; gap: var(--s2); border: 0; border-radius: var(--r-group); }
 .ai-message textarea { resize: vertical; font: inherit; }
 .ai-steps { margin: 0; padding-left: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
 .ai-copy .row { flex-wrap: nowrap; align-items: flex-start; }

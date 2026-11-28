@@ -140,3 +140,13 @@
 .acct-signout .ios-row-text { align-items: center; }
 .acct-offline { margin: 0 var(--s4) var(--s4); }
 .acct-shared .ios-row .btn.sm { flex: none; }
+/* Sheets that hold inset groups get the grouped background, like iOS (cells stay --surface). */
+.sheet:has(.adm-sheet), .dialog:has(.adm-sheet) { background: var(--bg); }
+.adm-sheet > .ios-group:last-child { margin-bottom: 0; }
+.adm-sheet .ios-group { margin-bottom: var(--s4); }
+/* Security audit (#/security) */
+.sec-page .status-card, .sec-seg { margin-bottom: var(--s5); }
+.sec-source { margin: 0 0 var(--s4); }
+.sec-avatar { flex: none; width: 32px; height: 32px; font-size: var(--fs-footnote); color: var(--on-tile); }
+.sec-log .badge { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-page .ios-row-value { max-width: 55%; font-size: var(--fs-subhead); }

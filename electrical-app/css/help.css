@@ -1,29 +1,20 @@
 /* Help center (#/help), "What's new" banners and the terms dialog (js/lib/announcements.js).
    Tokens only. HQ's article preview uses .help-article too. */
 
-.help-search { max-width: 520px; }
-.help-search .field.search { width: 100%; }
-.help-chips { display: flex; gap: var(--s2); flex-wrap: wrap; }
-.help-chip { min-height: 36px; padding: 0 var(--s3); border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.help-chip:hover { background: var(--surface-2); }
-.help-chip[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-fill); font-weight: 650; }
-.help-grid { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.help-card { display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; transition: border-color var(--t-fast) var(--ease); }
-.help-card:hover, .help-card:focus-visible { border-color: var(--accent-fill); }
-.help-card p { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: var(--lh-base); }
-.help-card-cat { font-size: var(--fs-xs); font-weight: 650; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
-.help-contact-card { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
-.help-article-card { max-width: 76ch; }
-.help-title { margin: 0 0 var(--s2); font-size: var(--fs-xl); line-height: 1.2; }
-.help-summary { margin: 0 0 var(--s4); color: var(--text-muted); font-size: var(--fs-base); }
-.help-updated { margin: var(--s4) 0 0; font-size: var(--fs-xs); }
-.help-form { max-width: 640px; }
+.help-chips { margin: 0 0 var(--s5); overflow-x: auto; scrollbar-width: none; }
+.help-chips::-webkit-scrollbar { display: none; }
+.help-chips .tabs { display: inline-flex; min-width: 100%; }
+.help-card-cat { font-size: var(--fs-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+.help-article-card { margin: 0 0 var(--s5); padding: var(--s5); border-radius: var(--r-group); background: var(--surface); }
+.help-title { margin: var(--s1) 0 var(--s2); font-size: var(--fs-title2); line-height: var(--lh-title2); }
+.help-summary { margin: 0 0 var(--s4); color: var(--text-muted); font-size: var(--fs-callout); line-height: var(--lh-callout); }
+.help-updated { margin: var(--s4) 0 0; font-size: var(--fs-footnote); }
 .help-form textarea { min-height: 160px; }
-.help-shot { gap: var(--s3); flex-wrap: wrap; }
-.help-note { margin: 0; font-size: var(--fs-xs); }
-.help-error { display: flex; gap: var(--s2); align-items: flex-start; padding: var(--s3); border-radius: var(--r-md); background: var(--danger-soft); color: var(--text); }
+.help-error { display: flex; gap: var(--s2); align-items: flex-start; margin: 0 0 var(--s5); padding: var(--s3); border-radius: var(--r-md); background: var(--danger-soft); color: var(--text); }
 .help-error svg { color: var(--danger); flex: none; margin-top: 2px; }
 .help-error a { color: var(--accent); font-weight: 650; }
+.help-page .ios-row-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 760px) { .help-article-card { padding: var(--s4); } }
 
 /* article body (rendered by js/lib/markdown.js) */
 .help-article { line-height: var(--lh-base); overflow-wrap: anywhere; }
@@ -59,6 +50,5 @@
 
 @media (max-width: 760px) {
   .ann-host { padding: 0 var(--s4); margin-top: var(--s4); }
-  .help-grid { grid-template-columns: 1fr; }
 }
 @media print { .ann-host { display: none; } }

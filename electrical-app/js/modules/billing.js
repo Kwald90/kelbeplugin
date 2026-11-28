@@ -54,11 +54,12 @@ export default {
   render(root, ctx) {
     const { ui, query, nav } = ctx;
     const { h } = ui;
-    const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading your plan…'));
-    root.append(ui.page({ title: 'Billing', subtitle: 'Your Fishtape plan, users and payments' }, body));
+    const body = h('div', { class: 'billing' }, ui.listGroup({}, ui.listRow({ title: 'Loading your plan…' })));
+    root.append(ui.page({ title: 'Billing', subtitle: 'Your Fishtape plan, users and payments', className: 'is-reading billing-page' }, body));
     let info = null;
     let polls = 0;
     let timer = null;
+    let shownPlan = false;
 
     const fmt = (cents) => ui.fmtMoney(cents, { whole: cents % 100 === 0 });
     const per = (plan) => (periodOf(plan) === 'year' ? '/year' : '/month');
@@ -67,6 +68,8 @@ export default {
       try {
         info = await call('/api/v1/billing');
         draw();
+        // #/billing?plan=<id> (the upgrade card's link) opens that plan.
+        if (!shownPlan && query.plan && PLANS[query.plan]) { shownPlan = true; planSheet(query.plan); }
       } catch (e) {
         ui.clear(body);
         if (e.status === 401 || e.code === 'mfa_required' || e.code === 'mfa_enrolment_required') {
@@ -79,65 +82,84 @@ export default {
       }
     }
 
+    /** The plan on top: trial, payment problem or the subscription, with the one action it needs. */
+    function statusCardFor(i) {
+      if (i.graceEndsAt) {
+        return ui.statusCard({ tone: 'danger', icon: 'alert', eyebrow: i.planName, title: 'Your last payment failed',
+          meta: `Update your card before ${ui.fmtDate(i.graceEndsAt)} to keep ${i.planName}. After that the account drops to ${PLANS.starter.name} (your data stays).`,
+          action: i.hasCustomer ? ui.button('Update payment method', { variant: 'danger solid', size: 'lg', onClick: portal }) : null });
+      }
+      if (i.onTrial && i.trialEndsAt) {
+        // Same count as the app-wide trial banner (lib/trial.js); -1 once the trial has ended.
+        const left = new Date(i.trialEndsAt) > new Date() ? trialDaysLeft(i) : -1;
+        return ui.statusCard({ tone: left < 0 || left <= 7 ? 'warning' : 'info', icon: 'clock', eyebrow: `${i.planName} · Trial`,
+          title: left >= 0 ? `Free trial: ${left} day${left === 1 ? '' : 's'} left` : 'Your trial has ended',
+          meta: left < 0 ? `You are on ${PLANS.starter.name} features. Pick a plan to unlock the rest.`
+            // Self-serve sign-up: a trialing subscription that bills when the trial ends.
+            : i.hasSubscription ? `You have ${i.planName} features. On ${ui.fmtDate(i.trialEndsAt)} your card is charged ${i.priceCents == null ? 'for your plan' : `${fmt(i.priceCents)} ${i.period === 'year' ? '/year' : '/month'} plus tax`}${i.deposit?.cents ? `, less your ${fmt(i.deposit.cents)} deposit` : ''}. Change plan or cancel before then.`
+              : `You have ${i.planName} features until ${ui.fmtDate(i.trialEndsAt)}. Pick a plan to keep going.` });
+      }
+      return ui.statusCard({ tone: i.status === 'none' ? 'neutral' : 'success', icon: 'star', eyebrow: 'Your plan', title: i.planName,
+        meta: i.status === 'none' ? 'Not subscribed' : `Subscription ${i.status.replace(/_/g, ' ')}${i.cancelAtPeriodEnd ? ', cancels at period end' : ''}` });
+    }
+
     function draw() {
       ui.clear(body);
       const i = info;
-      if (i.graceEndsAt) {
-        body.append(h('div', { class: 'billing-banner danger' }, ui.icon('alert', 20), h('div', null,
-          h('strong', null, 'Your last payment failed'),
-          h('span', null, ` Update your card before ${ui.fmtDate(i.graceEndsAt)} to keep ${i.planName}. After that the account drops to ${PLANS.starter.name} (your data stays).`),
-          i.hasCustomer ? h('div', null, ui.button('Update payment method', { size: 'sm', variant: 'danger solid', onClick: portal })) : null)));
-      } else if (i.onTrial && i.trialEndsAt) {
-        // Same count as the app-wide trial banner (lib/trial.js); -1 once the trial has ended.
-        const left = new Date(i.trialEndsAt) > new Date() ? trialDaysLeft(i) : -1;
-        body.append(h('div', { class: ['billing-banner', left <= 7 ? 'warning' : 'info'] }, ui.icon('clock', 20), h('div', null,
-          h('strong', null, left >= 0 ? `Free trial: ${left} day${left === 1 ? '' : 's'} left` : 'Your trial has ended'),
-          h('span', null, left < 0 ? ` You are on ${PLANS.starter.name} features. Pick a plan to unlock the rest.`
-            // Self-serve sign-up: a trialing subscription that bills when the trial ends.
-            : i.hasSubscription ? ` You have ${i.planName} features. On ${ui.fmtDate(i.trialEndsAt)} your card is charged ${i.priceCents == null ? 'for your plan' : `${fmt(i.priceCents)} ${i.period === 'year' ? '/year' : '/month'} plus tax`}${i.deposit?.cents ? `, less your ${fmt(i.deposit.cents)} deposit` : ''}. Change plan or cancel before then.`
-              : ` You have ${i.planName} features until ${ui.fmtDate(i.trialEndsAt)}. Pick a plan to keep going.`))));
-      }
-
-      body.append(h('div', { class: 'grid' },
-        ui.stat({ label: 'Plan', value: i.planName, hint: i.onTrial ? 'Trial' : i.status === 'none' ? 'Not subscribed' : `Subscription ${i.status.replace(/_/g, ' ')}${i.cancelAtPeriodEnd ? ', cancels at period end' : ''}` }),
-        ui.stat({ label: 'Users', value: `${i.seats.used}${i.seats.included != null ? ` / ${i.seats.included}` : ''}`, hint: i.seats.extra ? `${i.seats.extra} extra user${i.seats.extra === 1 ? '' : 's'} at ${fmt(extraUserCents(i.plan))}/month each` : 'Included in your plan' }),
-        ui.stat({ label: i.period === 'year' ? 'Yearly' : 'Monthly', value: i.priceCents == null ? 'Custom' : fmt(i.priceCents), hint: `${i.currency}, before tax` }),
-        ui.stat({ label: i.currentPeriodEnd ? 'Renews' : 'Billing', value: i.currentPeriodEnd ? ui.fmtDate(i.currentPeriodEnd) : '—', hint: i.hasCustomer ? 'Invoices in the billing portal' : 'No payment method yet' })));
-
-      const actions = [];
-      if (i.hasCustomer) actions.push(ui.button('Payment method and invoices', { icon: 'receipt', onClick: portal }));
-      if (i.hasSubscription && i.seats.billed != null && (i.seats.included ?? 0) + i.seats.extra !== i.seats.billed) {
-        actions.push(ui.button(`Bill for ${i.seats.used} users now`, { icon: 'users', onClick: syncSeats }));
-      }
-      if (actions.length) body.append(h('div', { class: 'row' }, ...actions));
-
-      if (!i.stripeConfigured) body.append(h('p', { class: 'muted' }, 'Online payment is not switched on for this server yet. Contact Fishtape to change plans.'));
-
-      body.append(...ui.section('Plans', h('div', { class: 'billing-plans' }, PLAN_IDS.map((id) => planCard(id)))));
-      body.append(h('p', { class: 'muted billing-fine' }, `Prices in ${i.currency}, before GST/HST/PST. ${PLANS.business.name} includes ${PLANS.business.includedUsers} users; more are ${fmt(extraUserCents('business'))}/month each. Downgrading never deletes data: you keep reading everything.`));
+      const seatsOff = i.hasSubscription && i.seats.billed != null && (i.seats.included ?? 0) + i.seats.extra !== i.seats.billed;
+      body.append(
+        statusCardFor(i),
+        ui.listGroup({ header: 'Your account', footer: i.stripeConfigured ? null : 'Online payment is not switched on for this server yet. Contact Fishtape to change plans.' },
+          ui.listRow({ icon: 'star', tone: 'amber', title: 'Plan', value: i.planName, subtitle: i.onTrial ? 'Trial' : i.status === 'none' ? 'Not subscribed' : `Subscription ${i.status.replace(/_/g, ' ')}${i.cancelAtPeriodEnd ? ', cancels at period end' : ''}` }),
+          ui.listRow({ icon: 'users', tone: 'blue', title: 'Users', value: `${i.seats.used}${i.seats.included != null ? ` of ${i.seats.included}` : ''}`,
+            subtitle: i.seats.extra ? `${i.seats.extra} extra user${i.seats.extra === 1 ? '' : 's'} at ${fmt(extraUserCents(i.plan))}/month each` : 'Included in your plan' }),
+          ui.listRow({ icon: 'dollar', tone: 'green', title: i.period === 'year' ? 'Yearly' : 'Monthly', value: i.priceCents == null ? 'Custom' : fmt(i.priceCents), subtitle: `${i.currency}, before tax` }),
+          ui.listRow({ icon: 'calendar', tone: 'red', title: i.currentPeriodEnd ? 'Renews' : 'Billing', value: i.currentPeriodEnd ? ui.fmtDate(i.currentPeriodEnd) : '—' }),
+          i.hasCustomer ? ui.listRow({ icon: 'receipt', tone: 'gray', title: 'Payment method and invoices', subtitle: 'In the Stripe billing portal', onClick: portal }) : null,
+          seatsOff ? ui.listRow({ icon: 'users', tone: 'orange', title: `Bill for ${i.seats.used} users now`, onClick: syncSeats, chevron: false }) : null),
+        ui.listGroup({ header: 'Plans', className: 'billing-plans',
+          footer: `Prices in ${i.currency}, before GST/HST/PST. ${PLANS.business.name} includes ${PLANS.business.includedUsers} users; more are ${fmt(extraUserCents('business'))}/month each. Downgrading never deletes data: you keep reading everything.` },
+        PLAN_IDS.map((id) => planRow(id))));
     }
 
-    function planCard(id) {
+    const isCurrent = (id) => (info.hasSubscription ? info.subscribedPlan === id : !info.onTrial && info.plan === id && info.status !== 'none');
+
+    function planRow(id) {
+      const p = PLANS[id];
+      const contact = p.contactSales || p.priceCents == null;
+      const row = ui.listRow({ title: p.name, subtitle: p.blurb, multiline: true, value: contact ? 'Custom' : `${fmt(p.priceCents)}${per(id)}`,
+        badge: isCurrent(id) ? ui.badge('Your plan', 'success') : null, onClick: () => planSheet(id), dataset: { plan: id } });
+      if (isCurrent(id)) row.classList.add('current');
+      return row;
+    }
+
+    /** One plan: price, users, what it adds, and the button to choose it. */
+    function planSheet(id) {
       const p = PLANS[id];
       const i = info;
-      const current = i.hasSubscription ? i.subscribedPlan === id : !i.onTrial && i.plan === id && i.status !== 'none';
+      const current = isCurrent(id);
       const contact = p.contactSales || p.priceCents == null;
       const lower = planRank(id) < planRank(i.subscribedPlan || i.plan);
-      const added = featuresAddedBy(id).slice(0, 6);
+      // Features with a plain name (internal keys such as ai.assistant ride along with a named one).
+      const added = featuresAddedBy(id).filter((f) => FEATURE_LABELS[f]);
       let action;
-      if (contact) action = ui.button("Let's talk", { variant: 'secondary', onClick: talk });
-      else if (current) action = h('span', { class: 'badge success' }, 'Your plan');
+      if (contact) action = ui.button("Let's talk", { variant: 'primary', icon: 'mail', onClick: () => { s.close(); talk(); } });
+      else if (current) action = ui.button('Your plan', { variant: 'secondary', disabled: true });
       else action = ui.button(i.hasSubscription ? (lower ? `Switch to ${p.name}` : `Upgrade to ${p.name}`) : `Choose ${p.name}`, {
-        variant: lower ? 'secondary' : 'primary', disabled: !i.stripeConfigured, onClick: () => choose(id),
+        variant: lower ? 'secondary' : 'primary', disabled: !i.stripeConfigured, onClick: () => { s.close(); choose(id); },
       });
-      return h('article', { class: ['card', 'billing-plan', current ? 'current' : null] },
-        h('h3', null, p.name),
-        h('div', { class: 'billing-price' }, contact ? 'Custom' : h('span', null, fmt(p.priceCents), h('small', null, ` ${per(id)}`))),
-        h('p', { class: 'muted' }, p.blurb),
-        h('p', { class: 'billing-users' }, p.includedUsers == null ? 'Users to suit you' : `${p.includedUsers} user${p.includedUsers === 1 ? '' : 's'} included${extraUserCents(id) ? `, then ${fmt(extraUserCents(id))}/user` : ''}`),
-        !contact && extraUserCents(id) && i.seats.used > (p.includedUsers ?? Infinity) ? h('p', { class: 'muted billing-users' }, `With your ${i.seats.used} users: ${fmt(priceCents(id, i.seats.used))}${per(id)}`) : null,
-        added.length ? h('ul', { class: 'billing-feats' }, id !== 'starter' ? h('li', { class: 'muted' }, `Everything in ${PLANS[PLAN_IDS[planRank(id) - 1]].name}, plus:`) : null, added.map((f) => h('li', null, ui.icon('check', 14), FEATURE_LABELS[f] || f))) : null,
-        h('div', { class: 'billing-action' }, action));
+      const s = ui.openSheet({
+        title: p.name, subtitle: p.blurb,
+        body: h('div', { class: 'adm-sheet billing-plan', dataset: { plan: id } },
+          h('div', { class: 'billing-price' }, contact ? 'Custom' : h('span', null, fmt(p.priceCents), h('small', null, ` ${per(id)}`))),
+          ui.listGroup({},
+            ui.listRow({ icon: 'users', tone: 'blue', title: p.includedUsers == null ? 'Users to suit you' : `${p.includedUsers} user${p.includedUsers === 1 ? '' : 's'} included`,
+              subtitle: extraUserCents(id) ? `Then ${fmt(extraUserCents(id))}/user` : null }),
+            !contact && extraUserCents(id) && i.seats.used > (p.includedUsers ?? Infinity) ? ui.listRow({ icon: 'dollar', tone: 'green', title: `With your ${i.seats.used} users`, value: `${fmt(priceCents(id, i.seats.used))}${per(id)}` }) : null),
+          added.length ? ui.listGroup({ header: id !== 'starter' ? `Everything in ${PLANS[PLAN_IDS[planRank(id) - 1]].name}, plus` : 'Includes' },
+            added.map((f) => ui.listRow({ leading: h('span', { class: 'billing-check', 'aria-hidden': 'true' }, ui.icon('check', 16)), title: FEATURE_LABELS[f], multiline: true }))) : null),
+        actions: [ui.button('Close', { variant: 'ghost', onClick: () => s.close() }), h('span', { class: 'grow' }), action],
+      });
     }
 
     async function choose(plan) {

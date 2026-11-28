@@ -282,7 +282,7 @@ export default {
         };
         const sheet = ui.openSheet({
           title: st.kind === 'open' ? 'Edit stage' : `${st.kind === 'won' ? 'Won' : 'Lost'} stage`, subtitle: st.label,
-          body: h('div', { class: 'stack' },
+          body: h('div', { class: 'stack adm-sheet' },
             h('label', { class: 'field' }, h('span', null, 'Name'), name),
             seq ? h('label', { class: 'field' }, h('span', null, 'When a lead enters this stage'), seq) : h('p', { class: 'muted adm-p' }, st.kind === 'won'
               ? 'Always the final stage. Marking a lead Won offers to create the job. Follow-up sequences stop.'
