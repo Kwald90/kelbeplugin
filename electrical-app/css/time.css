@@ -83,3 +83,32 @@
 .time-bar { display: flex; gap: 2px; height: 10px; min-width: 40px; }
 .time-bar-val { font-size: var(--fs-sm); white-space: nowrap; }
 .time-ot { color: var(--accent); }
+
+/* Automatic day: Your day (lib/day-timeline.js) and its settings (lib/auto-day-ui.js). Plain on purpose. */
+.time-day { margin-top: var(--s4); }
+.day-timeline { display: flex; flex-direction: column; gap: var(--s3); }
+.day-top { gap: var(--s2); align-items: center; }
+.day-date { font-weight: 600; white-space: nowrap; }
+.day-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.day-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--s2); padding: var(--s3) 0; border-top: 1px solid var(--border); }
+.day-row:first-child { border-top: 0; }
+.day-row.travel .day-icon { color: var(--info); }
+.day-row.work .day-icon { color: var(--success); }
+.day-row.gap .day-icon, .day-row.gap { color: var(--text-muted); }
+.day-row.open { background: var(--surface-2); border-radius: var(--r-sm); padding-left: var(--s2); padding-right: var(--s2); }
+.day-row.check { box-shadow: inset 3px 0 0 var(--warning); padding-left: var(--s2); }
+.day-icon { display: grid; place-items: start center; padding-top: 2px; }
+.day-main { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.day-head { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: baseline; }
+.day-km { color: var(--info); font-weight: 600; }
+.day-job { max-width: 100%; }
+.day-actions { gap: var(--s1); flex-wrap: wrap; }
+.day-warn { margin: 0; color: var(--warning); font-size: var(--fs-sm); display: flex; align-items: center; gap: var(--s1); }
+.auto-line { margin-top: var(--s1); }
+.auto-day .auto-actions, .auto-day .auto-times { gap: var(--s2); flex-wrap: wrap; align-items: center; }
+.auto-days { gap: var(--s1); flex-wrap: wrap; }
+.auto-day-box { display: inline-flex; align-items: center; gap: 4px; padding: var(--s1) var(--s2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.auto-radius { gap: var(--s1); }
+.auto-home { display: flex; gap: var(--s1); align-items: flex-start; }
+.auto-times input[type=time] { width: auto; }
+.supplier-stops .list-row { gap: var(--s2); flex-wrap: wrap; }
