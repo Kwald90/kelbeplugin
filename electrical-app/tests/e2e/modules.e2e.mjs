@@ -400,8 +400,10 @@ try {
       const at = (h) => { const x = new Date(); x.setDate(x.getDate() - 1); x.setHours(h, 0, 0, 0); return x.toISOString(); };
       s.add("timeEntries", { employeeId: "emp-sam", jobId: job, clockIn: at(8), clockOut: at(17), breakMins: 0, approved: true, note: "" });
       return true; })()`);
-    await own.waitFor('!!document.querySelector("[data-eva] [data-margin]") && /14\\.0 h/.test(document.querySelector("[data-eva]").innerText)', 'estimate vs actual');
-    const eva = await own.evaluate('document.querySelector("[data-eva]").innerText');
+    // The card sits in a section that starts collapsed, so read its text content, not innerText
+    // (innerText is empty for content that is not rendered).
+    await own.waitFor('!!document.querySelector("[data-eva] [data-margin]") && /14\\.0 h/.test(document.querySelector("[data-eva]").textContent)', 'estimate vs actual');
+    const eva = await own.evaluate('document.querySelector("[data-eva]").textContent');
     if (/Build invoice/.test(await own.evaluate('document.querySelector("main").innerText'))) throw new Error('a fixed job offers T&M billing');
     await own.shot('m08-fixed-eva');
     return eva.replace(/\s+/g, ' ');
@@ -471,7 +473,8 @@ try {
     await own.waitFor('document.querySelector("main .mr-seg .segment[data-id=sent]")?.textContent === "To order3"', 'To order 3');
     await own.waitFor('document.querySelectorAll("main .mr-job .mr-row").length === 3', 'the list on the office page');
     const page = await own.evaluate('document.querySelector("main .mr-job").innerText');
-    if (!/E2E service call/.test(page) || !/You have 30 in Van 2/.test(page)) throw new Error(page);
+    // The job is a list-group header, which CSS shows in capitals (innerText returns them that way).
+    if (!/E2E service call/i.test(page) || !/You have 30 in Van 2/.test(page)) throw new Error(page);
     await own.shot('m11-office-list');
     return `bell: "${bell[0]}"; ${mail.length ? `email "${mail[0].subject}"` : 'no email address set, bell and page only'}; page shows stock hint`;
   });
