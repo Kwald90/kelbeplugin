@@ -110,6 +110,12 @@ input.mx-inline[type=number] { width: 96px; text-align: right; }
 .inv-pay-tools > * + * { margin-top: var(--s2); }
 .inv-statement .doc-preview { margin: 0 0 var(--s5); }
 
+/* Job costing and month-end sit in a flex column (css/reports.css): never let a page outgrow it. */
+.reports:has(> .mx-page) { display: block; }
+.reports > .mx-page { min-width: 0; }
+.rep-body { min-width: 0; }
+.rep-tools { margin: 0 0 var(--s4); }
+
 /* Sibling sections (Books, Job costing): the scrollable tab row under the title */
 .mx-tabs-row { margin: calc(-1 * var(--s2)) 0 var(--s5); overflow-x: auto; scrollbar-width: none; }
 .mx-tabs-row::-webkit-scrollbar { display: none; }

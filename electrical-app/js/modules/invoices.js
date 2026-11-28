@@ -124,7 +124,7 @@ function renderList(root, ctx) {
 
   const ageingSheet = (d) => factSheet(ui, {
     title: 'Ageing', subtitle: 'What is collectible, by days past due',
-    rows: [['Current', m(d.buckets.current)], ['1–30 days', m(d.buckets.d30)], ['31–60 days', m(d.buckets.d60)], ['61–90 days', m(d.buckets.d90)], ['Over 90 days', m(d.buckets.d90p), { className: d.buckets.d90p ? 'mx-neg' : null }]],
+    rows: [['Current', m(d.buckets.current)], ['1–30 days', m(d.buckets.d30)], ['31–60 days', m(d.buckets.d60)], ['61–90 days', m(d.buckets.d90)], ['Over 90 days', m(d.buckets.d90p)]],
     groups: d.disputed || d.kept ? [{ header: 'Not in ageing', rows: [d.disputed ? ['In dispute', m(d.disputed)] : null, d.kept ? ['Holdback kept by customers', m(d.kept)] : null] }] : [],
     actions: (close) => [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: close })],
   });
