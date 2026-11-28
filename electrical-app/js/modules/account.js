@@ -12,6 +12,7 @@ import { renderSVG } from '../vendor/qr.js';
 import { PLANS, planFor } from '../plans.js';
 import { BRAND } from '../brand.js';
 import { getUnits } from '../lib/units.js';
+import { formGroup, infoNote } from '../lib/admin-ui.js';
 
 const { h } = ui;
 /** Replace an element's children; null/false/arrays handled like h() (replaceChildren would print "null"). */
@@ -535,24 +536,22 @@ async function setPin(membershipId, name) {
   } catch (e) { ui.toast(e.message, 'error', 4000); return false; }
 }
 
-function sharedDeviceCard(app, auth) {
-  const host = h('div', { class: 'stack' });
+/** The shared-iPad groups: this device as crew sign-in, and each person's crew PIN (managers). */
+function sharedDeviceSection(app, auth) {
+  const host = h('div', { class: 'acct-shared' });
   const draw = async () => {
     const device = session.device();
-    const kids = [];
-    if (device) {
-      kids.push(h('div', { class: 'row' }, ui.icon(ICON.tablet, 18), h('strong', { class: 'grow' }, device.name), ui.badge('Shared iPad', 'success')),
-        h('p', { class: 'muted' }, 'Crew sign in here with their name and PIN. Signing out keeps this company’s data on the iPad.'),
-        h('div', { class: 'row' },
-          ui.button('Hand over to crew', { variant: 'primary', icon: 'users', onClick: () => app.signOut({ keepData: true }) }),
-          ui.button('Stop crew sign-in here', { variant: 'ghost danger', onClick: async () => {
-            if (!(await ui.confirmDialog('Crew will no longer be able to sign in on this iPad with a PIN.', { title: 'Stop crew sign-in?', okLabel: 'Stop' }))) return;
-            try { await api.del(`/api/v1/devices/${encodeURIComponent(device.id)}`); } catch (e) { if (e.status !== 404) return ui.toast(e.message, 'error'); }
-            session.setDevice(null); ui.toast('This iPad is a personal device again', 'success'); draw();
-          } })));
-    } else {
-      kids.push(h('p', { class: 'muted' }, 'Leave an iPad on site or in the van: crew tap their name and enter a PIN instead of a password. Crew sessions can do at most what a foreman can.'),
-        ui.button('Use this iPad for crew sign-in', { icon: ICON.tablet, onClick: async () => {
+    const deviceGroup = device
+      ? ui.listGroup({ header: 'Shared iPad', footer: 'Crew sign in here with their name and PIN. Signing out keeps this company’s data on the iPad. Crew sessions can do at most what a foreman can.' },
+        ui.listRow({ leading: h('span', { class: 'ios-tile tone-green', 'aria-hidden': 'true' }, ui.icon(ICON.tablet, 18)), title: device.name, badge: ui.badge('Shared iPad', 'success') }),
+        ui.listRow({ icon: 'users', tone: 'amber', title: 'Hand over to crew', onClick: () => app.signOut({ keepData: true }) }),
+        ui.listRow({ title: 'Stop crew sign-in here', danger: true, onClick: async () => {
+          if (!(await ui.confirmDialog('Crew will no longer be able to sign in on this iPad with a PIN.', { title: 'Stop crew sign-in?', okLabel: 'Stop' }))) return;
+          try { await api.del(`/api/v1/devices/${encodeURIComponent(device.id)}`); } catch (e) { if (e.status !== 404) return ui.toast(e.message, 'error'); }
+          session.setDevice(null); ui.toast('This iPad is a personal device again', 'success'); draw();
+        } }))
+      : ui.listGroup({ header: 'Shared iPad', footer: 'Leave an iPad on site or in the van: crew tap their name and enter a PIN instead of a password. Crew sessions can do at most what a foreman can.' },
+        ui.listRow({ leading: h('span', { class: 'ios-tile tone-gray', 'aria-hidden': 'true' }, ui.icon(ICON.tablet, 18)), title: 'Use this iPad for crew sign-in', onClick: async () => {
           const name = await ui.promptDialog('Name for this iPad', { title: 'Register shared iPad', value: 'Site iPad', okLabel: 'Register' });
           if (!name?.trim()) return;
           try {
@@ -562,20 +561,21 @@ function sharedDeviceCard(app, auth) {
             draw();
           } catch (e) { ui.toast(e.message, 'error', 4000); }
         } }));
-    }
     // Crew PINs (managers): who can sign in on a shared iPad.
-    const list = h('div', { class: 'list' }, h('div', { class: 'list-row muted' }, 'Loading crew…'));
-    kids.push(h('strong', null, 'Crew PINs'), list);
-    put(host, ...kids);
+    const pins = ui.listGroup({ header: 'Crew PINs', footer: 'Who can sign in on a shared iPad with a PIN.' }, ui.listRow({ title: 'Loading crew…' }));
+    put(host, deviceGroup, pins);
+    const list = pins.querySelector('.ios-list');
     try {
       const { data } = await api.get('/api/v1/members');
-      put(list, ...data.filter((m) => m.status === 'active').map((m) => h('div', { class: 'list-row' },
-        h('span', { class: 'avatar', style: { background: '#5f5a51' } }, ui.initials(m.displayName || '?')),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, m.displayName), h('div', { class: 'meta' }, ROLE_LABEL[m.role] || m.role)),
-        m.hasPin ? ui.badge('PIN set', 'success') : ui.badge('No PIN', 'neutral'),
-        ui.button(m.hasPin ? 'Change' : 'Set PIN', { size: 'sm', onClick: async () => { if (await setPin(m.id, m.displayName)) draw(); } }))));
+      const active = data.filter((m) => m.status === 'active');
+      put(list, ...(active.length ? active.map((m) => ui.listRow({
+        leading: h('span', { class: 'avatar acct-avatar-sm', 'aria-hidden': 'true' }, ui.initials(m.displayName || '?')),
+        title: m.displayName, subtitle: ROLE_LABEL[m.role] || m.role,
+        badge: m.hasPin ? ui.badge('PIN set', 'success') : ui.badge('No PIN', 'neutral'),
+        accessory: ui.button(m.hasPin ? 'Change' : 'Set PIN', { size: 'sm', onClick: async () => { if (await setPin(m.id, m.displayName)) draw(); } }),
+      })) : [ui.listRow({ title: 'Nobody in the company yet' })]));
     } catch (e) {
-      put(list, h('div', { class: 'list-row muted' }, isUnreachable(e) ? 'Needs a connection.' : e.message));
+      put(list, ui.listRow({ title: isUnreachable(e) ? 'Needs a connection.' : e.message, multiline: true }));
     }
   };
   draw();
@@ -584,14 +584,12 @@ function sharedDeviceCard(app, auth) {
 
 function demoPage(root, ctx) {
   const { app } = ctx;
-  root.append(ui.page({ title: 'Account', subtitle: 'Demo on this device' },
-    h('div', { class: 'grid-2 account-grid' },
-      h('section', { class: 'card stack' }, h('h3', null, 'You are using the demo'),
-        h('p', { class: 'muted' }, 'Sample data that stays on this device and never syncs. Your company account keeps jobs, drawings and money in sync on every device.'),
-        h('div', { class: 'row' }, ui.button('Sign in to your company', { variant: 'primary', icon: 'key', onClick: () => app.leaveDemo() }))),
-      h('section', { class: 'card stack' }, h('h3', null, 'Who is using this device'),
-        h('p', { class: 'muted' }, 'In the demo, pick a person from Employees to try different roles.'),
-        h('div', { class: 'row' }, ui.button('Switch person', { icon: 'users', onClick: () => app.switchDemoUser() }))))));
+  root.append(ui.page({ title: 'Account', subtitle: 'Demo on this device', className: 'is-reading acct-page' },
+    ui.statusCard({ tone: 'accent', icon: 'play', eyebrow: 'Demo', title: 'You are using the demo',
+      meta: 'Sample data that stays on this device and never syncs. Your company account keeps jobs, drawings and money in sync on every device.' }),
+    ui.listGroup({ header: 'Who is using this device', footer: 'In the demo, pick a person from Employees to try different roles.' },
+      ui.listRow({ icon: 'users', tone: 'blue', title: 'Switch person', onClick: () => app.switchDemoUser() })),
+    ui.actionBar({ label: 'Sign in to your company', icon: 'key', onClick: () => app.leaveDemo() })));
 }
 
 export default {
@@ -605,97 +603,130 @@ export default {
     if (!auth.synced) return demoPage(root, ctx);
     const me = session.me || {};
     const acct = auth.account;
-    const card = (title, sub, ...kids) => h('section', { class: 'card stack' }, h('div', null, h('h3', null, title), sub ? h('div', { class: 'muted' }, sub) : null), ...kids);
     const offline = !session.online;
 
-    // company switcher
+    // the person, on top (like the Apple ID row)
+    const hero = ui.listGroup({ label: 'You' }, ui.listRow({
+      leading: h('span', { class: 'avatar adm-avatar', 'aria-hidden': 'true' }, ui.initials(acct.name || me.user?.email || '?')),
+      title: acct.name || 'You', subtitle: me.user?.email || (acct.crew ? 'Crew PIN sign-in' : null),
+    }));
+    hero.classList.add('acct-hero');
+
+    // company and the switcher
     const others = (me.memberships || []).filter((m) => m.status === 'active' && m.tenantStatus === 'active' && m.tenantId !== acct.tenantId);
-    const companyCard = card('Company', null,
-      h('div', { class: 'row' }, h('strong', { class: 'grow' }, acct.tenantName), ui.badge(ROLE_LABEL[acct.role] || acct.role, 'accent'), acct.crew ? ui.badge('Crew PIN', 'neutral') : null),
-      me.entitlements ? h('div', { class: 'muted' }, `${PLANS[me.entitlements.plan]?.name || me.entitlements.plan} plan${me.entitlements.onTrial ? ` · trial${me.entitlements.trialEndsAt ? ` until ${ui.fmtDate(me.entitlements.trialEndsAt)}` : ''}` : ''}`) : null,
-      others.length && !acct.crew ? h('div', { class: 'stack' }, h('div', { class: 'muted' }, 'Your other companies. Each keeps its own data on this device.'),
-        h('div', { class: 'list' }, others.map((m) => h('div', { class: 'list-row' },
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, m.tenantName), h('div', { class: 'meta' }, ROLE_LABEL[m.role] || m.role)),
-          ui.button('Switch', { size: 'sm', disabled: offline, onClick: () => app.switchCompany(m.tenantId) }))))) : null);
+    const plan = me.entitlements ? `${PLANS[me.entitlements.plan]?.name || me.entitlements.plan} plan${me.entitlements.onTrial ? ` · trial${me.entitlements.trialEndsAt ? ` until ${ui.fmtDate(me.entitlements.trialEndsAt)}` : ''}` : ''}` : null;
+    const companyGroup = ui.listGroup({ header: 'Company', footer: others.length && !acct.crew ? 'Your other companies. Each keeps its own data on this device.' : null },
+      ui.listRow({ icon: 'briefcase', tone: 'amber', title: acct.tenantName, subtitle: plan, multiline: true,
+        badge: h('span', { class: 'acct-badges' }, ui.badge(ROLE_LABEL[acct.role] || acct.role, 'accent'), acct.crew ? ui.badge('Crew PIN', 'neutral') : null) }),
+      others.length && !acct.crew ? others.map((m) => ui.listRow({
+        icon: 'briefcase', tone: 'gray', title: m.tenantName, subtitle: ROLE_LABEL[m.role] || m.role, dataset: { tenant: m.tenantId },
+        accessory: ui.button('Switch', { size: 'sm', disabled: offline, onClick: () => app.switchCompany(m.tenantId) }),
+      })) : null);
+
+    // sync: one row with the state; the sheet has Sync now and anything the server refused
+    const syncHost = h('div');
+    const drawSync = () => {
+      const st = app.sync?.status();
+      const l = syncLabel(st);
+      put(syncHost, ui.listGroup({ header: 'Sync', footer: 'Every change is saved on this device first, then sent to the server.' },
+        ui.listRow({ leading: h('span', { class: 'acct-sync-tile', 'aria-hidden': 'true' }, h('span', { class: ['sync-dot', l.tone] })), title: l.text,
+          subtitle: st?.lastSyncAt ? `Last synced ${ui.fmtDateTime(st.lastSyncAt)}` : 'Not synced yet on this device', onClick: () => openSyncSheet(app), dataset: { accountSync: st?.state || 'none' } })));
+    };
+    drawSync();
+    const offSync = app.onSyncStatus?.(drawSync);
 
     // preferences: units and theme follow the person (PATCH /api/v1/me/prefs)
-    const prefsHost = h('div', { class: 'stack' });
+    const prefsHost = h('div');
     const drawPrefs = () => {
       let theme = 'system';
       try { theme = localStorage.getItem('kc.theme') || 'system'; } catch { /* ignore */ }
       const set = async (k, v) => { await savePref(session.me, k, v); drawPrefs(); app.refreshShell(); };
-      put(prefsHost, 
-        h('div', { class: 'stack', style: { gap: 'var(--s2)' } }, h('strong', null, 'Lengths'),
-          ui.tabs([{ id: 'metric', label: 'Metric (m, mm)' }, { id: 'imperial', label: 'Imperial (ft, in)' }], getUnits(app.store.settings().units), (u) => set('units', u))),
-        h('div', { class: 'stack', style: { gap: 'var(--s2)' } }, h('strong', null, 'Theme'),
-          ui.tabs([{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'Match device' }], theme, (t) => set('theme', t))),
-        h('div', { class: 'muted' }, 'Saved to your profile, so they follow you to other devices.'));
+      put(prefsHost,
+        formGroup(ui, { header: 'Lengths' }, ui.segmented([{ id: 'metric', label: 'Metric (m, mm)' }, { id: 'imperial', label: 'Imperial (ft, in)' }], getUnits(app.store.settings().units), (u) => set('units', u), { label: 'Lengths' })),
+        formGroup(ui, { header: 'Theme', footer: 'Saved to your profile, so they follow you to other devices.' },
+          ui.segmented([{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'Match device' }], theme, (t) => set('theme', t), { label: 'Theme' })));
     };
     drawPrefs();
 
-    // two-step sign-in
-    const mfaHost = h('div', { class: 'stack' });
-    const drawMfa = () => {
-      const on = me.session?.mfaEnrolled;
-      put(mfaHost, 
-        h('div', { class: 'row' }, h('span', { class: 'grow' }, on ? 'On: a code from your phone is needed at each new sign-in.' : 'Off.'), ui.badge(on ? 'On' : 'Off', on ? 'success' : 'neutral')),
-        on ? ui.button('Make new recovery codes', { icon: 'key', disabled: offline, onClick: async () => {
-          if (!(await ui.confirmDialog('Your old recovery codes stop working.', { title: 'Make new recovery codes?', okLabel: 'Make new codes', danger: false }))) return;
-          try {
-            const { recoveryCodes } = await api.post('/api/v1/auth/mfa/recovery-codes');
-            const s = ui.openSheet({ title: 'New recovery codes', dialog: true, body: recoveryCodesView(recoveryCodes, () => s.close()) });
-          } catch (e) { ui.toast(e.message, 'error'); }
-        } }) : ui.button('Turn on two-step sign-in', { variant: 'primary', icon: 'shield-check', disabled: offline, onClick: () => {
-          const s = ui.openSheet({ title: 'Two-step sign-in', wide: true, body: enrolFlow({ onDone: () => { s.close(); me.session.mfaEnrolled = true; drawMfa(); }, onCancel: () => s.close() }) });
-        } }));
-    };
-    drawMfa();
-
     // password: POST /api/v1/auth/password/change (signs out your other sessions)
-    const pwField = (label, autocomplete) => h('input', { class: 'input', type: 'password', autocomplete, required: true, 'aria-label': label, placeholder: label });
-    const curPw = pwField('Current password', 'current-password');
-    const newPw = pwField('New password', 'new-password');
-    const newPw2 = pwField('New password again', 'new-password');
-    const pwMsg = h('div', { role: 'status' });
-    const pwBtn = ui.button('Change password', { icon: 'key', disabled: offline });
-    pwBtn.addEventListener('click', busyButton(pwBtn, async () => {
-      put(pwMsg);
-      if (!curPw.value || !newPw.value) { put(pwMsg, note('Fill in your current and new password.', 'warning')); return; }
-      if (newPw.value !== newPw2.value) { put(pwMsg, note('The two new passwords are different.', 'warning')); return; }
-      try {
-        await api.post('/api/v1/auth/password/change', { currentPassword: curPw.value, newPassword: newPw.value });
-        curPw.value = newPw.value = newPw2.value = '';
-        put(pwMsg, note('Password changed. Your other devices are signed out.', 'success'));
-      } catch (e) { put(pwMsg, note(e.message, 'danger')); }
-    }));
-    // No password yet (Google/Microsoft only, or HQ cleared it): there is no current password to
-    // type, so offer the emailed link (POST /api/v1/auth/password/forgot) that sets one.
-    const setPwBtn = ui.button('Email me a link to set one', { icon: 'key', disabled: offline || !me.user?.email });
-    setPwBtn.addEventListener('click', busyButton(setPwBtn, async () => {
-      put(pwMsg);
-      try {
-        await api.post('/api/v1/auth/password/forgot', { email: me.user.email });
-        put(pwMsg, note(`A link is on its way to ${me.user.email}. It works for one hour.`, 'success'));
-      } catch (e) { put(pwMsg, note(e.message, 'danger')); }
-    }));
-    const pwCard = me.user?.hasPassword === false
-      ? card('Password', 'You sign in with Google or Microsoft. Set a password to sign in with your email too.', pwMsg, h('div', { class: 'row' }, setPwBtn))
-      : card('Password', 'At least 12 characters. Changing it signs out your other devices.',
-        h('form', { class: 'stack', onSubmit: (e) => { e.preventDefault(); pwBtn.click(); } }, curPw, newPw, newPw2, pwMsg, h('div', { class: 'row' }, pwBtn)));
+    const passwordSheet = () => {
+      const pwField = (label, autocomplete) => h('input', { class: 'input', type: 'password', autocomplete, required: true, 'aria-label': label, placeholder: label });
+      const msg = h('div', { role: 'status' });
+      if (me.user?.hasPassword === false) {
+        // No password yet (Google/Microsoft only, or HQ cleared it): there is no current password to
+        // type, so offer the emailed link (POST /api/v1/auth/password/forgot) that sets one.
+        const btn = ui.button('Email me a link', { variant: 'primary', icon: 'key', disabled: offline || !me.user?.email });
+        btn.addEventListener('click', busyButton(btn, async () => {
+          put(msg);
+          try {
+            await api.post('/api/v1/auth/password/forgot', { email: me.user.email });
+            put(msg, note(`A link is on its way to ${me.user.email}. It works for one hour.`, 'success'));
+          } catch (e) { put(msg, note(e.message, 'danger')); }
+        }));
+        const s = ui.openSheet({ title: 'Set a password', subtitle: 'You sign in with Google or Microsoft', body: h('div', { class: 'stack' }, h('p', { class: 'muted adm-p' }, 'Set a password to sign in with your email too. We email you a link that sets one.'), msg),
+          actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }), h('span', { class: 'grow' }), btn] });
+        return;
+      }
+      const curPw = pwField('Current password', 'current-password');
+      const newPw = pwField('New password', 'new-password');
+      const newPw2 = pwField('New password again', 'new-password');
+      const btn = ui.button('Change password', { variant: 'primary', icon: 'key', disabled: offline });
+      const go = busyButton(btn, async () => {
+        put(msg);
+        if (!curPw.value || !newPw.value) { put(msg, note('Fill in your current and new password.', 'warning')); return; }
+        if (newPw.value !== newPw2.value) { put(msg, note('The two new passwords are different.', 'warning')); return; }
+        try {
+          await api.post('/api/v1/auth/password/change', { currentPassword: curPw.value, newPassword: newPw.value });
+          curPw.value = newPw.value = newPw2.value = '';
+          s.close();
+          ui.toast('Password changed. Your other devices are signed out.', 'success', 4000);
+        } catch (e) { put(msg, note(e.message, 'danger')); }
+      });
+      btn.addEventListener('click', go);
+      const s = ui.openSheet({ title: 'Change password', subtitle: 'At least 12 characters. Changing it signs out your other devices.',
+        body: h('form', { class: 'stack', onSubmit: (e) => { e.preventDefault(); go(); } }, field('Current password', curPw), field('New password', newPw), field('New password again', newPw2), msg, h('button', { type: 'submit', hidden: true })),
+        actions: [ui.button('Cancel', { variant: 'ghost', onClick: () => s.close() }), h('span', { class: 'grow' }), btn] });
+    };
 
-    const sync = syncPanel(app);
-    root.append(ui.page({ title: 'Account', subtitle: `${acct.name}${me.user?.email ? ` · ${me.user.email}` : ''}`, actions: [
-      ui.button(acct.crew ? 'Done: hand back the iPad' : 'Sign out', { variant: acct.crew ? 'primary' : 'secondary', icon: 'log-out', onClick: () => app.signOut() })] },
-      offline ? note('Offline: showing what is on this device. Account changes need a connection.', 'warning') : null,
-      h('div', { class: 'grid-2 account-grid' },
-        companyCard,
-        card('Sync', 'Every change is saved on this device first, then sent to the server.', sync),
-        card('Your preferences', null, prefsHost),
-        acct.crew ? null : pwCard,
-        acct.crew ? null : card('Two-step sign-in', 'Required for owners and admins.', mfaHost),
-        acct.crew || !acct.membershipId ? null : card('Your crew PIN', 'For signing in on a shared iPad.',
-          ui.button('Set my PIN', { icon: 'key', disabled: offline, onClick: () => setPin(acct.membershipId) })),
-        auth.isManager() && !acct.crew ? card('Shared iPad', 'Crew PIN sign-in on a company iPad', offline ? h('p', { class: 'muted' }, 'Needs a connection.') : sharedDeviceCard(app, auth)) : null)));
-    return () => sync.cleanup?.();
+    // two-step sign-in
+    const securityHost = h('div');
+    const mfaSheet = () => {
+      if (me.session?.mfaEnrolled) {
+        const s = ui.openSheet({ title: 'Two-step sign-in', dialog: true,
+          body: h('p', { class: 'adm-p' }, 'On: a code from your phone is needed at each new sign-in. Required for owners and admins.'),
+          actions: [ui.button('Close', { variant: 'ghost', onClick: () => s.close() }), ui.button('Make new recovery codes', { variant: 'primary', icon: 'key', disabled: offline, onClick: async () => {
+            s.close();
+            if (!(await ui.confirmDialog('Your old recovery codes stop working.', { title: 'Make new recovery codes?', okLabel: 'Make new codes', danger: false }))) return;
+            try {
+              const { recoveryCodes } = await api.post('/api/v1/auth/mfa/recovery-codes');
+              const c = ui.openSheet({ title: 'New recovery codes', dialog: true, body: recoveryCodesView(recoveryCodes, () => c.close()) });
+            } catch (e) { ui.toast(e.message, 'error'); }
+          } })] });
+        return;
+      }
+      const s = ui.openSheet({ title: 'Two-step sign-in', wide: true, body: enrolFlow({ onDone: () => { s.close(); me.session.mfaEnrolled = true; drawSecurity(); }, onCancel: () => s.close() }) });
+    };
+    const drawSecurity = () => {
+      if (acct.crew) { put(securityHost); return; }
+      const on = me.session?.mfaEnrolled;
+      put(securityHost, ui.listGroup({ header: 'Sign-in and security', footer: offline ? 'Account changes need a connection.' : 'Two-step sign-in is required for owners and admins.' },
+        ui.listRow({ icon: 'key', tone: 'gray', title: me.user?.hasPassword === false ? 'Set a password' : 'Change password', onClick: offline ? null : passwordSheet }),
+        ui.listRow({ icon: 'shield-check', tone: on ? 'green' : 'orange', title: 'Two-step sign-in', value: on ? 'On' : 'Off', onClick: offline ? null : mfaSheet, dataset: { mfa: on ? 'on' : 'off' } }),
+        acct.membershipId ? ui.listRow({ icon: 'lock', tone: 'blue', title: 'Your crew PIN', subtitle: 'For signing in on a shared iPad', onClick: offline ? null : () => setPin(acct.membershipId) }) : null));
+    };
+    drawSecurity();
+
+    root.append(ui.page({ title: 'Account', className: 'is-reading acct-page' },
+      offline ? h('div', { class: 'acct-offline' }, infoNote(ui, 'Offline: showing what is on this device. Account changes need a connection.', { icon: 'alert', tone: 'warning' })) : null,
+      hero,
+      companyGroup,
+      syncHost,
+      prefsHost,
+      securityHost,
+      auth.isManager() && !acct.crew ? (offline ? ui.listGroup({ header: 'Shared iPad' }, ui.listRow({ title: 'Needs a connection.' })) : sharedDeviceSection(app, auth)) : null,
+      acct.crew
+        ? ui.actionBar({ label: 'Done: hand back the iPad', icon: 'log-out', onClick: () => app.signOut() })
+        : ui.listGroup({ className: 'acct-signout' }, ui.listRow({ title: 'Sign out', danger: true, onClick: () => app.signOut() }))));
+    return () => { offSync?.(); };
   },
 };

@@ -344,7 +344,7 @@ try {
       if (planted !== true) await sleep(500);
     }
     const before = await evaluate('caches.keys().then((k) => k.join(","), (e) => String(e))');
-    await click('Sign out', 'main .page-head');
+    await click('Sign out', 'main');
     await waitFor('!!document.querySelector(".gate input[name=email]")', 'sign-in form');
     const sentinel = await evaluate('caches.has("e2e-sentinel").then((x) => x, (e) => String(e))');
     if (planted === true && sentinel !== false) throw new Error('Cache Storage not cleared');
@@ -367,7 +367,7 @@ try {
     if (api403 !== 404) throw new Error('cross-tenant GET returned ' + api403);
     await evaluate('location.hash = "#/account"');
     await waitFor('!!document.querySelector("main .page-head")', 'account page');
-    await click('Sign out', 'main .page-head');
+    await click('Sign out', 'main');
     await waitFor('!!document.querySelector(".gate input[name=email]")', 'sign-in form');
     return `${t}: not in the list, GET by id answers ${api403}`;
   });
@@ -377,8 +377,8 @@ try {
     await waitFor(`kelbe.store.list("clients").some((c) => c.name === ${J(CLIENT)})`, 'client re-downloaded');
     // Units chosen on the Account page go to the profile (PATCH /api/v1/me/prefs).
     await evaluate('location.hash = "#/account"');
-    await waitFor('[...document.querySelectorAll("main [role=tab]")].some((b) => b.textContent === "Imperial (ft, in)")', 'units tabs');
-    await evaluate('[...document.querySelectorAll("main [role=tab]")].find((b) => b.textContent === "Imperial (ft, in)").click()');
+    await waitFor('[...document.querySelectorAll("main [role=radio]")].some((b) => b.textContent === "Imperial (ft, in)")', 'units control');
+    await evaluate('[...document.querySelectorAll("main [role=radio]")].find((b) => b.textContent === "Imperial (ft, in)").click()');
     const end = Date.now() + 10000;
     let prefs = null;
     while (Date.now() < end) { prefs = (await superDb.query("SELECT prefs FROM users WHERE email = 'owner@tgelectrical.test'")).rows[0].prefs; if (prefs.units === 'imperial') break; await sleep(200); }
@@ -414,7 +414,7 @@ try {
     if (role !== 'foreman' || settingsVisible) throw new Error(`role ${role}, settings in rail ${settingsVisible}`);
     await evaluate('location.hash = "#/account"');
     await waitFor('!!document.querySelector("main .page-head")', 'account page');
-    await click('Done: hand back the iPad', 'main .page-head');
+    await click('Done: hand back the iPad', 'main');
     await waitFor('!!document.querySelector(".crew-tile")', 'back to crew picker', 30000);
     const after = await evaluate(`indexedDB.databases().then((d) => d.map((x) => x.name).filter((n) => n.startsWith("fishtape:${tgOwner}:")).length)`);
     return `crew role ${role}; device kept data (${dbs.length} db before, ${after} after); client already on device: ${has}`;
