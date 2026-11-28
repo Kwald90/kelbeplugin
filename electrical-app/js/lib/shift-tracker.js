@@ -36,6 +36,8 @@ import * as DEV from './auto-day-device.js';
 export const CHECK_EVERY_MS = 3 * 60_000;
 /** Automatic day re-checks this often while the app is open (settling arrivals, km so far). */
 export const AUTO_TICK_MS = 60_000;
+/** Off the clock, where the last look found them is trusted this long. */
+const WHERE_FRESH_MS = 15 * 60_000;
 
 let ctx = null;
 let timer = null;
@@ -247,7 +249,7 @@ async function runAutoOnce(events, { now }) {
   for (const t of store.list('timeEntries', (x) => x.employeeId === emp && x.autoPending && x.clockOut && new Date(x.clockIn).toDateString() !== today)) {
     store.update('timeEntries', t.id, { autoPending: false }, { silent: true });
   }
-  DEV.saveLocal(emp, { ...AD.localFromState(plan.state, res.open?.id), rest: plan.rest, cutoff, where: local.where || null });
+  DEV.saveLocal(emp, { ...AD.localFromState(plan.state, res.open?.id), rest: plan.rest, cutoff, where: local.where, whereAt: local.whereAt });
   announce(plan);
   // The phone and the clock agree again once nothing is settling (a change by hand it missed, a
   // crossing the rules did not take).
@@ -283,8 +285,11 @@ async function autoFixCheck() {
   const r = await getFix({ maximumAgeMs: 0 });
   if (!r.ok) return null;
   const local = DEV.loadLocal(emp);
-  const { events, where } = AD.eventsFromFix(r.fix, local.where || null, places(), { homeOnly: !open });
-  DEV.saveLocal(emp, { ...local, where });
+  // Off the clock, where the last look found them is forgotten after a while (the app was closed):
+  // the next look only says where they are, it is not a crossing at the time of that look.
+  const stale = !open && !(Date.now() - Date.parse(local.whereAt || 0) < WHERE_FRESH_MS);
+  const { events, where } = AD.eventsFromFix(r.fix, stale ? undefined : local.where, places(), { homeOnly: !open });
+  DEV.saveLocal(emp, { ...local, where, whereAt: new Date().toISOString() });
   // While clocked in the fix is kept as it is today (My location), except near home.
   const cur = openEntry(ctx.store, emp);
   if (cur && !AD.nearHome(r.fix, p.home)) recordPoint(ctx.store, { entry: cur, fix: r.fix, source: 'check' });

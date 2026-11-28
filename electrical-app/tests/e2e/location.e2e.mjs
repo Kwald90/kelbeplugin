@@ -9,7 +9,12 @@
 //     the second job. Clocks in again 4.2 km from the job: no notice this time, flagged. Sees his
 //     own location records.
 //   foreman: reviews the flag, opens the week, approves everyone, exports the payroll CSVs, and
-//     the dashboard shows hours this week by person (work / travel). Console stays clean.
+//     the dashboard shows hours this week by person (work / travel).
+//   Automatic day: Jackson sets his home ("I'm at home now") and turns it on. Leaving home clocks
+//     him in as travel; a stop at EECOL and the drives around it go to J-1001 when he gets there;
+//     leaving J-1001 is travel and getting home clocks him out, all with no taps. The server never
+//     sees his home. In Your day he moves the drive home to J-1002 and merges two parts. Console
+//     stays clean.
 //
 //   cd server && npm ci
 //   node electrical-app/tests/e2e/location.e2e.mjs [scratch dir]
@@ -266,7 +271,14 @@ try {
 
   await step('foreman drops a pin for J-1002 about 4 km away', async () => {
     await fore.evaluate(`location.hash = "#/jobs/${jobIds['J-1002']}"`);
-    await fore.waitFor('!!document.querySelector(".loc-site .mm") && /No site location yet/.test(document.querySelector(".loc-site").innerText)', 'empty site card');
+    try {
+      // The job overview may keep the site card in a closed "details" section: open it.
+      await fore.waitFor('(() => { const c = document.querySelector(".loc-site .mm"); const d = c?.closest("details"); if (d && !d.open) d.open = true; return !!c; })()', 'site card');
+      await fore.waitFor('!!document.querySelector(".loc-site .mm") && [...document.querySelectorAll(".loc-site")].some((el) => /No site location yet/.test(el.innerText))', 'empty site card');
+    } catch (e) {
+      const seen = await fore.evaluate(`JSON.stringify({ hash: location.hash, cards: [...document.querySelectorAll(".loc-site")].map((el) => el.innerText.slice(0, 200)), site: kelbe.store.get("jobs", ${J(jobIds['J-1002'])})?.site || null })`);
+      throw new Error(`${e.message}: ${seen}`);
+    }
     const box = await fore.evaluate('(() => { const m = document.querySelector(".loc-site .mm"); m.scrollIntoView({ block: "center" }); const r = m.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()');
     await sleep(200);
     await fore.mouse('mouseMoved', box.x, box.y - 88);
@@ -291,7 +303,7 @@ try {
     await jack.click('Clock in', '.ops-clock');
     await jack.waitFor(dialogOpen(CONSENT), 'the notice');
     const notice = await jack.evaluate(`document.querySelector('[role=dialog][aria-label=${J(CONSENT)}]').innerText`);
-    if (!/only while you are clocked in/i.test(notice) || !/deleted after 90 days/.test(notice) || !/Live crew map is off/.test(notice)) throw new Error(notice.slice(0, 400));
+    if (!/When: while you are clocked in/.test(notice) || !/Automatic day is your choice/.test(notice) || /only while you are clocked in/i.test(notice) || !/deleted after 90 days/.test(notice) || !/Live crew map is off/.test(notice)) throw new Error(notice.slice(0, 400));
     await jack.shot('03-notice');
     await jack.click('Allow while clocked in', '[role=dialog]');
     await jack.waitFor(`(() => { const e = kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut)[0]; return e && e.siteCheck?.inside && e.jobId === ${J(jobIds['J-1001'])}; })()`, 'clocked in to J-1001 from location');
@@ -412,6 +424,10 @@ try {
       const before = new Set(csvIn(fore.downloads));
       await fore.fill('select[name=payrollFormat]', f);
       await fore.click('Export CSV', 'main');
+      // The export sheet (Release 1): leave the timesheets unlocked (later steps still edit today), then Export.
+      await fore.waitFor('!!document.querySelector("[role=dialog] input[name=lock]")', 'the export sheet');
+      await fore.evaluate('(() => { const b = document.querySelector("[role=dialog] input[name=lock]"); b.checked = false; return true; })()');
+      await fore.click('Export', '[role=dialog]');
       await sleep(300);
       if (await fore.evaluate('!!document.querySelector("[role=dialog]")')) await fore.click('OK', '[role=dialog]');
       const end = Date.now() + 10000;
@@ -434,11 +450,137 @@ try {
 
   await step('dashboard tile: hours this week by person (work / travel)', async () => {
     await fore.evaluate('location.hash = "#/dashboard"');
-    await fore.waitFor('/Hours this week by person/.test(document.querySelector(".time-tile")?.innerText || "")', 'the tile');
+    // The dashboard keeps it in a closed "Crew progress & hours" section: open it.
+    await fore.waitFor('(() => { const t = document.querySelector(".time-tile"); const d = t?.closest("details"); if (d && !d.open) d.open = true; return /Hours this week by person/.test(t?.innerText || ""); })()', 'the tile');
     const tile = await fore.evaluate('document.querySelector(".time-tile").innerText.replace(/\\s+/g, " ")');
     if (!/Jackson/.test(tile)) throw new Error(tile);
     await fore.shot('12-dashboard');
     return tile;
+  });
+
+  // ---------- Automatic day ----------
+  const HOME = offset(A, -6000, 2500); // Jackson's home, about 6.5 km from J-1001
+  const EECOL = offset(A, -3000, 1500);
+  const autoToday = async () => (await entriesOf('emp-jack')).filter((e) => e.source === 'auto');
+  /** A new position, one look (as the 3-minute timer would), then one more after the dwell. */
+  const goTo = async (p, accuracy = 10) => {
+    await jack.at(p, accuracy);
+    await jack.evaluate('kelbe.tracker.checkNow().then(() => true)');
+    await sleep(3600);
+    await jack.evaluate('kelbe.tracker.checkNow().then(() => true)');
+  };
+  const openAuto = () => 'kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut && t.source === "auto")[0] || null';
+  /** Wait, and on a timeout say what the phone had: its Automatic day memory, settings and open entry. */
+  const waitAuto = async (expr, what) => {
+    try { return await jack.waitFor(expr, what); } catch (e) {
+      const seen = await jack.evaluate('JSON.stringify({ state: JSON.parse(localStorage.getItem("ft.autoday.state.v1.emp-jack") || "null"), prefs: { ...JSON.parse(localStorage.getItem("ft.autoday.v1.emp-jack") || "{}"), home: "(hidden)" }, open: kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut)[0] || null, now: new Date().toISOString() })');
+      throw new Error(`${e.message}: ${seen}`);
+    }
+  };
+
+  await step('Jackson sets his home on the phone and turns on Automatic day', async () => {
+    // EECOL's address was found on the map by the office (Time clock > Settings > Supplier stops).
+    await superDb.query("INSERT INTO vendors (tenant_id, id, data, created_by, updated_by) VALUES ($1, 'v-eecol', $2, 'system:e2e', 'system:e2e')",
+      [tg, { name: 'EECOL', address: '777 Supply Ave, Winnipeg', accountNumber: 'TG-4411', site: { lat: EECOL.lat, lng: EECOL.lng, radiusM: 120, source: 'geocode', label: '777 Supply Ave' } }]);
+    await jack.at(HOME, 9);
+    await jack.evaluate('location.hash = "#/time/location"');
+    await jack.waitFor('/Automatic day/.test(document.querySelector(".auto-day")?.innerText || "")', 'the Automatic day card');
+    await jack.click("I'm at home now", '.auto-day');
+    await jack.waitFor('/Home is set/.test(document.querySelector(".auto-day").innerText)', 'home set');
+    await jack.click('Turn on Automatic day', '.auto-day');
+    await jack.waitFor('/Turn off Automatic day/.test(document.querySelector(".auto-day").innerText)', 'on');
+    // Every day, all day, and a few seconds of dwell instead of minutes, so the test runs quickly.
+    await jack.evaluate(`(() => { const k = "ft.autoday.v1.emp-jack"; const p = JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify({ ...p, days: [0, 1, 2, 3, 4, 5, 6], start: "00:00", end: "23:59", dwellMin: 0.05, rejoinMin: 0.05 })); kelbe.tracker.autoChanged(); return true; })()`);
+    await jack.waitFor('(kelbe.store.meta("autoday.suppliers")?.suppliers || []).length === 1', 'supplier stops from the server');
+    const stops = await jack.evaluate('JSON.stringify(kelbe.store.meta("autoday.suppliers").suppliers)');
+    if (/TG-4411/.test(stops)) throw new Error('the account number reached the crew');
+    const home = await jack.evaluate('JSON.parse(localStorage.getItem("ft.autoday.v1.emp-jack")).home');
+    if (Math.abs(home.lat - HOME.lat) > 1e-4) throw new Error(J(home));
+    await jack.shot('13-auto-day-on');
+    return `home kept on the phone only (${home.radiusM} m circle); supplier stops on the phone: ${stops}`;
+  });
+
+  await step('leaving home clocks Jackson in as travel, with no taps', async () => {
+    await sleep(1000);
+    await goTo(offset(HOME, 1500));
+    await waitAuto(`(() => { const e = ${openAuto()}; return e && e.kind === "travel" && e.autoPending; })()`, 'travelling, clocked in by itself');
+    if (await jack.evaluate('!!document.querySelector(".loc-suggest")')) throw new Error('a suggestion bar appeared');
+    return 'travel entry open, source auto, job to be decided';
+  });
+
+  await step('a stop at EECOL, then J-1001: the drives and the stop go to J-1001', async () => {
+    await goTo(offset(EECOL, 20));
+    await waitAuto(`(${openAuto()})?.supplierId === "v-eecol"`, 'at EECOL');
+    await goTo(offset(EECOL, -1500));
+    await waitAuto(`(() => { const e = ${openAuto()}; return e && e.kind === "travel" && !e.supplierId; })()`, 'driving on');
+    await goTo(offset(A, 25, -10));
+    await waitAuto(`(() => { const e = ${openAuto()}; return e && e.kind === "work" && e.jobId === ${J(jobIds['J-1001'])}; })()`, 'working at J-1001');
+    const waiting = await jack.evaluate('kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && t.autoPending).length');
+    if (waiting) throw new Error(`${waiting} parts still wait for a job`);
+    return 'EECOL stop and both drives billed to J-1001';
+  });
+
+  await step('leaving J-1001 is travel; getting home clocks him out', async () => {
+    await goTo(offset(A, 900));
+    await waitAuto(`(() => { const e = ${openAuto()}; return e && e.kind === "travel" && e.travelFromJobId === ${J(jobIds['J-1001'])}; })()`, 'travelling from J-1001');
+    await goTo(offset(HOME, 30));
+    await waitAuto('!kelbe.store.list("timeEntries", (t) => t.employeeId === "emp-jack" && !t.clockOut).length', 'clocked out at home');
+    await synced(jack);
+    const rows = await autoToday();
+    const shape = rows.map((r) => `${r.kind}${r.supplierId ? '@EECOL' : ''}:${r.jobId === jobIds['J-1001'] ? 'J-1001' : r.jobId}`);
+    if (J(shape) !== J(['travel:J-1001', 'travel@EECOL:J-1001', 'travel:J-1001', 'work:J-1001', 'travel:J-1001'])) throw new Error(J(shape));
+    for (let i = 1; i < rows.length; i++) if (rows[i].clockIn !== rows[i - 1].clockOut) throw new Error('gap or overlap between parts');
+    if (!rows.at(-1).clockOut) throw new Error('not clocked out');
+    // The server never sees his home: no point, no entry coordinates, nothing within 300 m of it.
+    const near = (lat, lng) => Math.hypot((lat - HOME.lat) * 111_195, (lng - HOME.lng) * 111_195 * Math.cos(HOME.lat * Math.PI / 180)) < 300;
+    const pts = (await superDb.query('SELECT data FROM location_points WHERE tenant_id = $1', [tg])).rows.map((r) => r.data);
+    const all = await entriesOf('emp-jack');
+    const locs = all.flatMap((e) => [e.clockInLoc, e.clockOutLoc]).filter(Boolean);
+    if (pts.some((p) => near(p.lat, p.lng)) || locs.some((l) => near(l.lat, l.lng))) throw new Error('a location near home reached the server');
+    const blob = J((await superDb.query('SELECT data FROM time_entries WHERE tenant_id = $1', [tg])).rows) + J(pts);
+    if (blob.includes(HOME.lat.toFixed(4))) throw new Error('home coordinates in server data');
+    return `server: ${shape.join(' → ')}, back to back, all source auto; nothing within 300 m of home on the server (${pts.length} points checked)`;
+  });
+
+  await step('Your day: Jackson moves the drive home to J-1002 and merges two parts', async () => {
+    await jack.evaluate('location.hash = "#/time"');
+    await jack.waitFor('document.querySelectorAll(".day-timeline .day-row:not(.gap)").length >= 5', 'Your day');
+    const txt = await jack.evaluate('document.querySelector(".day-timeline").innerText');
+    if (!/At EECOL/.test(txt) || !/\bauto\b/.test(txt)) throw new Error(txt.slice(0, 400));
+    if (!/Automatic day is on/.test(await jack.evaluate('document.querySelector(".ops-clock").innerText'))) throw new Error('the clock does not say Automatic day is on');
+    await jack.shot('14-your-day');
+    const rows = await autoToday();
+    const last = rows.at(-1);
+    await jack.fill(`.day-row[data-entry="${last.id}"] select`, jobIds['J-1002']);
+    await jack.waitFor(`kelbe.store.get("timeEntries", ${J(last.id)}).jobId === ${J(jobIds['J-1002'])}`, 'job changed');
+    // Merge the drive on from EECOL into the stop before it.
+    await jack.click('Merge with the part before', `.day-row[data-entry="${rows[2].id}"]`);
+    await jack.waitFor(`!kelbe.store.get("timeEntries", ${J(rows[2].id)})`, 'merged');
+    for (const hash of ['#/time', '#/time/location', '#/time/week']) {
+      await jack.evaluate(`location.hash = ${J(hash)}`);
+      await sleep(400);
+      const over = await jack.evaluate('document.documentElement.scrollWidth - window.innerWidth');
+      if (over > 1) throw new Error(`${hash} scrolls sideways by ${over}px at 390 px`);
+    }
+    await synced(jack);
+    const after = await autoToday();
+    const moved = after.find((e) => e.id === last.id);
+    const merged = after.find((e) => e.id === rows[1].id);
+    if (moved.jobId !== jobIds['J-1002'] || !moved.autoEdited) throw new Error(J(moved));
+    if (after.length !== 4 || merged.clockOut !== rows[2].clockOut || merged.supplierId !== 'v-eecol' || !merged.autoEdited) throw new Error(J(after.map((e) => [e.kind, e.clockIn, e.clockOut])));
+    await jack.shot('15-your-day-fixed');
+    return `on the server: drive home now on J-1002 (auto · edited); ${after.length} parts after merging; no sideways scroll at 390 px`;
+  });
+
+  await step('the foreman sees the automatic entries on the timesheet', async () => {
+    await synced(fore);
+    await fore.evaluate('location.hash = "#/time/week?who=emp-jack"');
+    await fore.evaluate('(() => { const s = document.querySelector("select[name=who]"); if (s) { s.value = "emp-jack"; s.dispatchEvent(new Event("change", { bubbles: true })); } return true; })()');
+    await fore.waitFor('/\\bauto\\b/.test(document.querySelector("main").innerText)', 'auto marks on the timesheet');
+    const txt = await fore.evaluate('document.querySelector("main").innerText');
+    if (!/auto · edited/.test(txt) || !/supplier stop/.test(txt)) throw new Error(txt.slice(0, 600));
+    await fore.shot('16-foreman-auto');
+    return 'timesheet shows auto, auto · edited and the supplier stop';
   });
 
   await step('the server keeps raw points to their owner and the live map off', async () => {

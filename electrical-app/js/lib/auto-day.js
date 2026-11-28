@@ -433,13 +433,19 @@ export function placesFor({ home, sites = [], suppliers = [] } = {}) {
 const EVENT_TYPE = { home: ['homeEnter', 'homeExit'], job: ['siteEnter', 'siteExit'], supplier: ['supplierEnter', 'supplierExit'] };
 
 /**
- * A browser fix as crossing events, given where the last fix was (`where`, a place key or null).
- * Returns { events, where }. The fix itself is not returned or kept: only that a circle was
- * crossed, and never the coordinates of home.
+ * A browser fix as crossing events, given where the last fix was (`where`: a place key, null for
+ * "outside every place", or undefined when not known yet). Returns { events, where }. The first
+ * look (where undefined) only says where they are: being inside home when the app opens is not an
+ * arrival home (it would cancel the departure a minute later as a drive-by). The fix itself is not
+ * returned or kept: only that a circle was crossed, and never the coordinates of home.
  */
 export function eventsFromFix(fix, where, places, { homeOnly = false } = {}) {
   if (!validLatLng(fix) || Number(fix.accuracyM) > 500) return { events: [], where };
   const list = homeOnly ? places.filter((p) => p.place === 'home') : places;
+  if (where === undefined) {
+    const inside = list.filter((p) => insideSite(fix, p)).sort((a, b) => distanceM(fix, a) - distanceM(fix, b))[0];
+    return { events: [], where: inside ? inside.key : null };
+  }
   const at = fix.at || new Date().toISOString();
   const events = [];
   const prev = where ? list.find((p) => p.key === where) : null;

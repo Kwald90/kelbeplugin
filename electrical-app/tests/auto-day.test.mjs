@@ -287,6 +287,14 @@ describe('the browser: crossings from foreground fixes', () => {
     for (const e of w.events) assert.equal(e.lat, undefined);
   });
 
+  test('the first look is where they are, not a crossing (opening the app at home is no arrival)', () => {
+    assert.deepEqual(A.eventsFromFix(fix(H), undefined, places), { events: [], where: 'home' });
+    assert.deepEqual(A.eventsFromFix(fix(J), undefined, places), { events: [], where: 'job:J1' });
+    assert.deepEqual(A.eventsFromFix(fix(H, 5000), undefined, places), { events: [], where: null });
+    // Then leaving home a minute later is a real departure.
+    assert.deepEqual(A.eventsFromFix(fix(H, 1500, 7, 1), 'home', places, { homeOnly: true }).events, [{ at: T(7, 1), type: 'homeExit' }]);
+  });
+
   test('off the clock only the home circle is looked at', () => {
     const w = A.eventsFromFix(fix(J), 'home', places, { homeOnly: true });
     assert.deepEqual(w.events.map((e) => e.type), ['homeExit']);
