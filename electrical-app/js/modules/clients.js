@@ -236,8 +236,8 @@ function detailView(root, ctx, id) {
         const sorted = [...jobs].sort((a, b) => (CLOSED_JOB.has(a.status) - CLOSED_JOB.has(b.status)) || String(b.startDate || '').localeCompare(String(a.startDate || '')));
         return [ui.listGroup({ header: `${plural(jobs.length, 'job')} · ${openJobs} open` }, sorted.map((j) => ui.listRow({
           leading: h('span', { class: ['ios-dot', `status-${j.status}`], 'aria-hidden': 'true' }),
-          title: j.title || j.number, subtitle: [j.number, j.startDate ? `Starts ${short(j.startDate)}` : null].filter(Boolean).join(' · '),
-          badge: ui.statusBadge(j.status), href: '#/jobs/' + j.id,
+          title: j.title || j.number, subtitle: [j.number, String(j.status || '').replace(/-/g, ' '), j.startDate ? `Starts ${short(j.startDate)}` : null].filter(Boolean).join(' · '),
+          href: '#/jobs/' + j.id,
         }))), newJob];
       }
       if (t === 'estimates') {

@@ -108,6 +108,8 @@ export function openLeadSheet(ctx, lead = null, { prefill = {} } = {}) {
     });
     extra = h('div', { class: 'crm-lead-extra span-2' },
       ui.listGroup({ header: 'Next steps' },
+        lead.phone ? ui.listRow({ icon: 'phone', tone: 'green', title: `Call ${lead.phone}`, href: 'tel:' + String(lead.phone).replace(/[^0-9+]/g, ''), chevron: false }) : null,
+        lead.email ? ui.listRow({ icon: 'mail', tone: 'blue', title: `Email ${lead.email}`, href: 'mailto:' + lead.email, chevron: false }) : null,
         ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Create estimate', onClick: () => { sheet.close(); nav(`#/estimates/new?leadId=${lead.id}${lead.clientId ? `&clientId=${lead.clientId}` : ''}`); } }),
         !lead.clientId ? ui.listRow({ icon: 'user', tone: 'green', title: 'Create client from lead', onClick: () => {
           sheet.close();
