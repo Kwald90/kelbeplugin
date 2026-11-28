@@ -189,6 +189,7 @@
   "./js/lib/quickfind.js",
   "./js/lib/receivables.js",
   "./js/lib/reorder.js",
+  "./js/lib/result-peek.js",
   "./js/lib/rfis.js",
   "./js/lib/rst.js",
   "./js/lib/rules.js",

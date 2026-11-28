@@ -21,6 +21,7 @@ import { sizeEss, CHEMISTRIES as ESS_CHEMISTRIES } from '../lib/ess.js';
 import { sizeGenerator, PHASES as GEN_PHASES } from '../lib/generator.js';
 import { art } from '../lib/calc-art.js';
 import { noteUse, rankByUse, topUsed } from '../lib/usage-rank.js';
+import { resultPeek } from '../lib/result-peek.js';
 
 const FT2 = M_PER_FT * M_PER_FT; // m² per ft²
 const ML_PER_IN3 = 16.387064;
@@ -114,44 +115,95 @@ export function orderGroups(groups, ranked) {
 
 /** One calculator's card: the picture is the button, the short name sits under it. */
 function calcCard(id) {
-  return h('a', { class: 'calc-card', href: '#/calcs/' + id, title: CALC_DESC[id], 'aria-label': `${TAB_LABEL[id]}: ${CALC_DESC[id]}` },
+  return h('a', { class: 'calc-card', href: '#/calcs/' + id, title: CALC_DESC[id], 'aria-label': `${TAB_LABEL[id]}: ${CALC_DESC[id]}`, dataset: { calc: id } },
     art(id, { size: 64 }),
     h('span', { class: 'calc-card-title' }, TAB_LABEL[id]));
 }
 
-/** The hub: a "Most used" strip, then the calculators grouped into sections of picture cards. */
+/** A calculator as a list row (search results, the switcher sheet): its picture, name and what it does. */
+function calcRow(id, { current, onPick } = {}) {
+  return ui.listRow({
+    leading: h('span', { class: 'calc-row-art', 'aria-hidden': 'true' }, art(id, { size: 30 })),
+    title: TAB_LABEL[id], subtitle: CALC_DESC[id],
+    href: onPick ? null : '#/calcs/' + id, onClick: onPick ? () => onPick(id) : null,
+    accessory: current ? h('span', { class: 'calc-row-check' }, ui.icon('check', 20)) : null,
+    chevron: !current, dataset: { calc: id },
+  });
+}
+
+/** Calculators whose name or description has every word of the search. */
+function matchCalcs(q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return CALC_IDS.filter((id) => { const t = `${TAB_LABEL[id]} ${CALC_DESC[id]}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+}
+
+/**
+ * The hub: a "Most used" strip, then the calculators grouped into sections of picture cards. A search
+ * (the page's search field) swaps the sections for matching rows.
+ */
 function calcIndex(ctx) {
   const uid = userId(ctx);
   const ranked = rankByUse(USAGE_LIST, CALC_IDS, (id) => id, { uid });
   const recent = topUsed(USAGE_LIST, RECENT_MAX + 4, { uid }).filter((id) => TAB_LABEL[id]).slice(0, RECENT_MAX);
-  const wrap = h('div', { class: 'calc-index' });
+  const cards = h('div', { class: 'calc-index' });
   // Two or more: with one, it is already the first card of the first section.
   if (recent.length >= 2) {
-    wrap.append(h('section', { class: 'calc-recent', 'aria-labelledby': 'calc-recent-h' },
-      h('h3', { class: 'calc-cat', id: 'calc-recent-h' }, 'Most used'),
-      h('div', { class: 'calc-recent-row' }, recent.map((id) =>
+    cards.append(h('section', { class: 'calc-recent', 'aria-labelledby': 'calc-recent-h' },
+      h('h2', { class: 'calc-cat', id: 'calc-recent-h' }, 'Most used'),
+      h('div', { class: 'calc-recent-row', dataset: { hscroll: '1' } }, recent.map((id) =>
         h('a', { class: 'calc-chip', href: '#/calcs/' + id, title: CALC_DESC[id] },
           art(id, { size: 36 }),
           h('span', null, TAB_LABEL[id]))))));
   }
   for (const g of orderGroups(CALC_GROUPS, ranked)) {
-    wrap.append(h('section', { class: 'calc-group' },
-      h('h3', { class: 'calc-cat' }, g.title),
+    cards.append(h('section', { class: 'calc-group' },
+      h('h2', { class: 'calc-cat' }, g.title),
       h('div', { class: 'calc-cards' }, g.items.map(([id]) => calcCard(id)))));
   }
+  const results = h('div', { class: 'calc-results', hidden: true });
+  const wrap = h('div', { class: 'calc-hub' }, results, cards);
+  wrap.search = (q) => {
+    const has = String(q || '').trim();
+    cards.hidden = !!has;
+    results.hidden = !has;
+    ui.clear(results);
+    if (!has) return;
+    const ids = matchCalcs(q);
+    results.append(ids.length
+      ? ui.listGroup({ header: `${ids.length} calculator${ids.length === 1 ? '' : 's'}` }, ids.map((id) => calcRow(id)))
+      : ui.empty({ icon: 'calculator', compact: true, title: 'No calculator matches', text: 'Try a word like drop, fill, motor, fault or solar.' }));
+  };
   return wrap;
 }
 
-/** Open-calculator header: back to the hub + a grouped picker to jump straight to another one. */
-function calcSwitcher(ctx, tab) {
-  const sel = h('select', { class: 'input calc-switch', 'aria-label': 'Switch calculator' },
-    CALC_GROUPS.map((g) => h('optgroup', { label: g.title },
-      g.items.map(([id]) => h('option', { value: id, ...(id === tab ? { selected: true } : {}) }, TAB_LABEL[id])))));
-  sel.addEventListener('change', () => ctx.nav('#/calcs/' + sel.value));
-  return h('div', { class: 'row calc-head' },
-    ui.button('All calculators', { size: 'sm', variant: 'ghost', icon: 'chevron-left', href: '#/calcs' }),
-    h('span', { class: 'grow' }),
-    h('label', { class: 'calc-jump' }, h('span', { class: 'muted' }, 'Jump to'), sel));
+/** Jump straight to another calculator: a sheet with a search field and every calculator by section. */
+function calcPicker(ctx, tab) {
+  const list = h('div', { class: 'calc-pick-list' });
+  const pick = (id) => { s.close(); if (id !== tab) ctx.nav('#/calcs/' + id); };
+  const draw = (q) => {
+    ui.clear(list);
+    if (String(q || '').trim()) {
+      const ids = matchCalcs(q);
+      list.append(ids.length ? ui.listGroup({}, ids.map((id) => calcRow(id, { current: id === tab, onPick: pick })))
+        : ui.empty({ icon: 'calculator', compact: true, title: 'No calculator matches' }));
+      return;
+    }
+    for (const g of CALC_GROUPS) list.append(ui.listGroup({ header: g.title }, g.items.map(([id]) => calcRow(id, { current: id === tab, onPick: pick }))));
+  };
+  const search = ui.searchField({ placeholder: 'Search calculators', label: 'Search calculators', onInput: draw });
+  draw('');
+  const s = ui.openSheet({ title: 'Calculators', body: h('div', { class: 'calc-pick' }, search, list), detent: 'large' });
+  return s;
+}
+
+/** Code book, units and the "estimating aid" note: a row to change them and the note as its footer. */
+function codeFooter(cec, amend) {
+  return ui.listGroup({
+    className: 'calc-code',
+    footer: cec
+      ? `Estimating aid citing CEC 2024 rules and tables${province ? ` for ${province}${amend.length ? `, with ${amend.length} provincial amendment${amend.length > 1 ? 's' : ''} noted` : ''}` : ''}. Values marked for checking are listed in the docs. Confirm with the inspection authority before you install.`
+      : 'Estimating aid based on NEC 2023. Check local amendments and confirm with the AHJ before you install.',
+  }, ui.listRow({ icon: 'book', tone: 'gray', title: 'Code book and units', subtitle: `${cec ? 'CEC 2024' : 'NEC 2023'} · ${imperial() ? 'feet and inches' : 'metres'}`, href: '#/settings' }));
 }
 
 const MATERIALS = [{ value: 'cu', label: 'Copper' }, { value: 'al', label: 'Aluminum' }];
@@ -193,13 +245,19 @@ const len = (m) => fmtLength(m, { units, denom: 8 });
 const areaTxt = (mm2) => (imperial() ? `${num(mm2 / MM2_PER_IN2, 3)} in² (${num(mm2, 0)} mm²)` : `${num(mm2, 0)} mm²`);
 const volTxt = (ml) => (imperial() ? `${num(ml, 1)} mL (${num(ml / ML_PER_IN3, 2)} in³)` : `${num(ml, 1)} mL`);
 
-/** Result card: a big number, an optional pass/fail badge, and the reasons. */
+/**
+ * Result card: a big number, an optional pass/fail badge, and the reasons. The working ("lines") folds
+ * away under "How it's worked out" when there is a number to show (open on a fail or a warning, so a caution
+ * is never hidden); an input problem shows its lines.
+ */
 function result({ label, value, unit, tone, badge, sub, lines = [], children }) {
+  const why = lines.filter(Boolean);
+  const whyList = why.length ? h('ul', { class: 'calc-why' }, why.map((l) => h('li', null, l))) : null;
   return h('div', { class: ['card', 'calc-result', tone] },
     h('div', { class: 'calc-result-head' }, h('span', { class: 'calc-label' }, label), badge ? ui.badge(badge, tone === 'fail' ? 'danger' : tone === 'warn' ? 'warning' : 'success') : null),
     value != null ? h('div', { class: 'calc-value num' }, value, unit ? h('span', { class: 'calc-unit' }, ' ' + unit) : null) : null,
     sub ? h('div', { class: 'calc-sub' }, sub) : null,
-    lines.length ? h('ul', { class: 'calc-why' }, lines.filter(Boolean).map((l) => h('li', null, l))) : null,
+    whyList && value != null ? h('details', { class: 'calc-how', open: tone === 'fail' || tone === 'warn' }, h('summary', null, 'How it’s worked out'), whyList) : whyList,
     children || null);
 }
 
@@ -212,8 +270,18 @@ function refs(...items) {
   return h('p', { class: 'calc-refs muted' }, ui.icon('book', 14), ' ', items.filter(Boolean).join(' · '));
 }
 
+/** Copy the first result card's number into the pinned peek. */
+function peekFrom(peek, out) {
+  const r = out.querySelector('.calc-result');
+  const v = r?.querySelector('.calc-value');
+  peek.set(v ? {
+    label: r.querySelector('.calc-label')?.textContent || '', value: v.textContent.trim(),
+    note: r.querySelector('.calc-result-head .badge')?.textContent || '', tone: ['pass', 'fail', 'warn'].find((t) => r.classList.contains(t)) || '',
+  } : null);
+}
+
 /**
- * A live calculator: fields on the left, results on the right. `compute(values)`
+ * A live calculator: the answer on top (beside the inputs on wide screens), then the fields. `compute(values)`
  * returns result nodes. Inputs are remembered per tab and code book on this device.
  */
 function liveCalc(tab, defaults, fieldsFor, compute, { onChange } = {}) {
@@ -225,6 +293,7 @@ function liveCalc(tab, defaults, fieldsFor, compute, { onChange } = {}) {
     value: QTY[f.qty].toInput(f.value), placeholder: f.qty === 'length' ? (imperial() ? `e.g. 98' 6"` : 'e.g. 30') : null,
   } : f));
   const out = h('div', { class: 'calc-out', 'aria-live': 'polite' });
+  const peek = resultPeek(ui, out);
   const form = h('form', { class: 'card calc-form', onSubmit: (e) => e.preventDefault() }, ui.formGrid(shown));
   const read = () => {
     const x = ui.readForm(form);
@@ -237,18 +306,20 @@ function liveCalc(tab, defaults, fieldsFor, compute, { onChange } = {}) {
     if (onChange && e && onChange(x, e) === 'rerender') return;
     ui.clear(out);
     const bad = qtyFields.filter((f) => x[f.name] == null && form.querySelector(`[name="${f.name}"]`).value.trim() !== '');
-    if (bad.length) { out.append(result({ label: 'Check the inputs', tone: 'warn', lines: bad.map((f) => `Can't read the ${f.label.toLowerCase()}. Try ${imperial() ? `98' 6" or 98.5` : '30 or 30 m'}.`) })); return; }
+    if (bad.length) { out.append(result({ label: 'Check the inputs', tone: 'warn', lines: bad.map((f) => `Can't read the ${f.label.toLowerCase()}. Try ${imperial() ? `98' 6" or 98.5` : '30 or 30 m'}.`) })); peekFrom(peek, out); return; }
     try {
       const r = compute(x);
       out.append(...[r].flat().filter(Boolean));
     } catch (err) {
       out.append(result({ label: 'Check the inputs', tone: 'warn', lines: [err.message] }));
     }
+    peekFrom(peek, out);
   };
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   update();
-  return h('div', { class: 'calc-layout' }, form, out);
+  // The answer first (phones: on top of the inputs; wide: beside them), then the inputs.
+  return h('div', { class: 'calc-layout' }, out, h('div', { class: 'calc-inputs' }, h('h2', { class: 'calc-cat' }, 'Inputs'), form), peek.el);
 }
 
 // ===========================================================================
@@ -1453,15 +1524,21 @@ export default {
     const body = h('div', { class: 'calc-body' });
     const cec = book === 'CEC-2024';
     const amend = cec && province ? CEC.amendmentsFor(province) : [];
+    const short = `${cec ? 'CEC 2024' : 'NEC 2023'} · ${imperial() ? 'feet and inches' : 'metres'}`;
+    const hub = tab ? null : calcIndex(ctx);
     root.append(ui.page(
-      { title: tab ? TAB_LABEL[tab] : 'Calculators', subtitle: `${cec ? 'Canadian Electrical Code 2024 (CSA C22.1:24)' : 'NEC 2023'} · lengths in ${imperial() ? 'feet and inches' : 'metres'}.${tab ? ' Results update as you type.' : ''}` },
-      tab ? calcSwitcher(ctx, tab) : null,
-      h('p', { class: 'calc-disclaimer' }, ui.icon('info', 16),
-        cec
-          ? `Estimating aid citing CEC 2024 rules and tables${province ? ` for ${province}${amend.length ? `, with ${amend.length} provincial amendment${amend.length > 1 ? 's' : ''} noted` : ''}` : ''}. Values marked for checking are listed in the docs. Confirm with the inspection authority before you install.`
-          : 'Estimating aid based on NEC 2023. Check local amendments and confirm with the AHJ before you install.',
-        ' ', h('a', { href: '#/settings' }, 'Change code book or units')),
+      tab
+        ? {
+          title: TAB_LABEL[tab], subtitle: `${short} · updates as you type`, className: 'calc-page',
+          back: { href: '#/calcs', label: 'Calculators' },
+          trailing: [ui.navButton({ icon: 'grid', label: 'Switch calculator', onClick: () => calcPicker(ctx, tab) })],
+        }
+        : {
+          title: 'Calculators', subtitle: cec ? 'Canadian Electrical Code 2024 (CSA C22.1:24)' : 'NEC 2023', className: 'calc-page calc-hub-page',
+          search: ui.searchField({ placeholder: `Search ${CALC_IDS.length} calculators`, label: 'Search calculators', onInput: (v) => hub.search(v) }),
+        },
       body,
+      codeFooter(cec, amend),
     ));
     const hash = globalThis.location?.hash || '';
     if (tab) {
@@ -1472,7 +1549,7 @@ export default {
       draw();
     } else {
       opened = { tab: null, hash: '' };
-      body.append(calcIndex(ctx));
+      body.append(hub);
     }
     // Leaving for another route (the hash has changed by now) means the next open counts again.
     return () => { if ((globalThis.location?.hash || '') !== hash) opened = { tab: null, hash: '' }; };

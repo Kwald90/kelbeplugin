@@ -1,5 +1,7 @@
-/* Calculators and panel schedules. Tokens only. */
-.calc-disclaimer { display: flex; gap: var(--s2); align-items: center; color: var(--text-muted); font-size: var(--fs-xs); margin: 0 0 var(--s4); }
+/* Calculators (modules/calcs.js) and, below, panel-schedule print rules. Tokens only.
+   Apple-style flow (docs/ux/flow-guide.md): a hub of picture cards with search, then one calculator
+   per screen with its answer on top (the hero), the inputs as an inset group and the working folded. */
+.calc-disclaimer { display: flex; gap: var(--s2); align-items: center; color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); margin: 0 0 var(--s4); }
 .calc-disclaimer svg { flex: none; }
 
 /* Line-art pictures (js/lib/calc-art.js). Shared: any screen that uses art() gets these. The drawing
@@ -8,76 +10,120 @@
 .ft-art .a { stroke: var(--accent); }
 .ft-art .af { fill: var(--accent-fill); }
 
-/* Hub: the calculators as picture cards in labelled sections, most-used first (replaces the long
-   tab strip). The picture is the button; the short name sits under it; the description is the
-   card's tooltip and accessible name. */
+/* ---------- hub ---------- */
 .calc-index { display: flex; flex-direction: column; gap: var(--s5); }
-.calc-group, .calc-recent { display: flex; flex-direction: column; gap: var(--s2); }
-.calc-cat { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; }
-.calc-cards { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.calc-index[hidden], .calc-results[hidden] { display: none; }
+.calc-group, .calc-recent { display: flex; flex-direction: column; gap: 6px; }
+.calc-cat { margin: 0 var(--s4); font-size: var(--fs-footnote); line-height: var(--lh-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
+.calc-cards { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
 .calc-card {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2);
-  padding: var(--s3) var(--s2); min-height: 132px; text-align: center;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: var(--s3) var(--s2); min-height: 124px; text-align: center;
+  background: var(--surface); border: 0; border-radius: var(--r-group);
   color: var(--text); text-decoration: none; -webkit-tap-highlight-color: transparent;
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
-.calc-card .ft-art { width: 64px; height: 64px; }
-.calc-card-title { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 600; overflow-wrap: anywhere; }
-.calc-card:hover, .calc-chip:hover { border-color: var(--accent-fill); background: var(--surface-2); }
-.calc-card:active, .calc-chip:active { transform: scale(.97); background: var(--accent-soft); }
+.calc-card .ft-art { width: 60px; height: 60px; }
+.calc-card-title { font-size: var(--fs-subhead); line-height: var(--lh-subhead); font-weight: 600; overflow-wrap: anywhere; }
+@media (hover: hover) { .calc-card:hover, .calc-chip:hover { background: var(--surface-2); } }
+.calc-card:active, .calc-chip:active { transform: scale(.97); background: var(--fill-strong); }
 .calc-card:focus-visible, .calc-chip:focus-visible { outline: 3px solid var(--accent-fill); outline-offset: 2px; }
 @media (max-width: 520px) {
-  .calc-cards { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
-  .calc-card { min-height: 116px; padding: var(--s2); }
-  .calc-card .ft-art { width: 56px; height: 56px; }
+  .calc-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .calc-card { min-height: 112px; padding: var(--s3) 6px; }
+  .calc-card .ft-art { width: 52px; height: 52px; }
+  .calc-card-title { font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
 }
-/* "Most used": up to four chips above the sections once a person has a few favourites. */
-.calc-recent-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* "Most used": up to four chips above the sections, one swipeable row on a phone. */
+.calc-recent-row { display: flex; gap: var(--s2); overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s4)); padding: 2px var(--s4) 4px; }
+.calc-recent-row::-webkit-scrollbar { display: none; }
 .calc-chip {
-  display: inline-flex; align-items: center; gap: var(--s2); min-height: 52px; padding: 6px var(--s4) 6px 8px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-pill);
-  color: var(--text); text-decoration: none; font-weight: 600; font-size: var(--fs-sm);
-  -webkit-tap-highlight-color: transparent; transition: border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  flex: none; display: inline-flex; align-items: center; gap: var(--s2); min-height: 52px; padding: 6px var(--s4) 6px 8px;
+  background: var(--surface); border: 0; border-radius: var(--r-pill);
+  color: var(--text); text-decoration: none; font-weight: 600; font-size: var(--fs-subhead);
+  -webkit-tap-highlight-color: transparent; transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .calc-chip .ft-art { width: 36px; height: 36px; }
 @media (prefers-reduced-motion: reduce) { .calc-card, .calc-chip { transition: none; } .calc-card:active, .calc-chip:active { transform: none; } }
+.calc-row-art { flex: none; width: 34px; height: 34px; display: grid; place-items: center; color: var(--text); }
+.calc-row-art .ft-art { width: 30px; height: 30px; }
+.calc-row-check { flex: none; display: grid; color: var(--accent); }
+.calc-pick { display: flex; flex-direction: column; gap: var(--s4); }
+.calc-pick-list .ios-group:last-child { margin-bottom: 0; }
+.calc-code { margin-top: var(--s6); }
 
-/* Open-calculator header: back to the hub + a grouped "Jump to" picker. */
-.calc-head { align-items: center; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; }
-.calc-jump { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-xs); }
-.calc-jump > span { white-space: nowrap; }
-.calc-jump .calc-switch { min-height: 40px; min-width: 150px; max-width: 220px; }
-
-.calc-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
-@media (max-width: 900px) { .calc-layout { grid-template-columns: 1fr; } }
+/* ---------- one calculator: answer, inputs ---------- */
+.calc-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.calc-inputs { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+@media (min-width: 901px) {
+  /* wide: inputs on the left, the answer beside them and sticky */
+  .calc-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .calc-layout > .calc-inputs { grid-column: 1; grid-row: 1; }
+  .calc-layout > .calc-out { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--navbar, 44px) + var(--s3)); }
+}
+.calc-form { padding: var(--s4); border: 0; border-radius: var(--r-group); box-shadow: none; background: var(--surface); }
 .calc-form .form-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
-@media (max-width: 760px) { .calc-form .form-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s3); } .calc-value { font-size: 34px; line-height: 40px; } }
-.calc-form input:not([type=checkbox]), .calc-form select { min-height: 48px; font-size: var(--fs-base); }
+@media (max-width: 760px) { .calc-form .form-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s3); } }
+.calc-form input:not([type=checkbox]), .calc-form select { min-height: 48px; font-size: var(--fs-body); }
 .calc-form .field.check { min-height: 48px; align-self: end; }
 .calc-form .field.check input { width: 22px; height: 22px; accent-color: var(--accent-fill); }
-.calc-out { display: flex; flex-direction: column; gap: var(--s3); position: sticky; top: var(--s4); }
-@media (max-width: 900px) { .calc-out { position: static; } }
+.calc-out { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; scroll-margin-top: calc(var(--navbar, 44px) + var(--s3)); }
 
-.calc-result { border-left: 6px solid var(--border-input); }
-.calc-result.pass { border-left-color: var(--success); }
-.calc-result.fail { border-left-color: var(--danger); }
-.calc-result.warn { border-left-color: var(--accent-fill); }
+/* The result card. The first one is the hero: the big answer, like the fare in a ride app. */
+.calc-result { border: 0; border-radius: 20px; padding: var(--s4) var(--s5); box-shadow: var(--shadow-card); background: var(--surface); }
 .calc-result-head { display: flex; align-items: center; gap: var(--s2); justify-content: space-between; flex-wrap: wrap; }
-.calc-label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
-.calc-value { font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 700; letter-spacing: -0.03em; margin: var(--s2) 0 2px; }
-.calc-unit { font-size: var(--fs-lg); font-weight: 600; color: var(--text-muted); letter-spacing: 0; }
+.calc-label { font-size: var(--fs-footnote); line-height: var(--lh-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
+.calc-value { font-family: var(--font-display); font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.02em; margin: var(--s2) 0 2px; overflow-wrap: anywhere; }
+.calc-out > .calc-result:first-child .calc-value { font-size: var(--fs-display); line-height: var(--lh-display); }
+.calc-unit { font-size: var(--fs-title3); font-weight: 600; color: var(--text-muted); letter-spacing: 0; }
+.calc-result.pass .calc-value { color: var(--success); }
 .calc-result.fail .calc-value { color: var(--danger); }
-.calc-sub { color: var(--text-muted); font-weight: 500; }
-.calc-why { margin: var(--s3) 0 0; padding-left: 18px; color: var(--text); display: flex; flex-direction: column; gap: 4px; }
+.calc-result.fail { box-shadow: var(--shadow-card), inset 0 0 0 2px var(--danger); }
+.calc-sub { color: var(--text-muted); font-size: var(--fs-subhead); line-height: var(--lh-subhead); font-weight: 500; }
+.calc-why { margin: var(--s3) 0 0; padding-left: 18px; color: var(--text); display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-subhead); line-height: var(--lh-subhead); }
 .calc-why li::marker { color: var(--text-muted); }
+.calc-how { margin-top: var(--s3); border-top: .5px solid var(--separator); }
+.calc-how > summary { cursor: pointer; list-style: none; display: flex; align-items: center; min-height: var(--tap); color: var(--accent); font-weight: 600; font-size: var(--fs-subhead); }
+.calc-how > summary::-webkit-details-marker { display: none; }
+.calc-how > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform var(--t-base); }
+.calc-how[open] > summary::after { transform: rotate(-135deg); }
+.calc-how > summary:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; border-radius: var(--r-sm); }
+.calc-how .calc-why { margin-top: 0; padding-bottom: var(--s2); }
 .calc-bar { margin-top: var(--s3); height: 10px; }
-.calc-minis { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.calc-mini { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s3); display: flex; flex-direction: column; gap: 2px; }
-.calc-mini span { font-size: var(--fs-xs); color: var(--text-muted); font-weight: 600; }
-.calc-mini strong { font-size: var(--fs-lg); line-height: var(--lh-lg); }
-.calc-note { font-size: var(--fs-xs); margin: 0; }
+/* Supporting figures: an inset group of label / value rows. */
+.calc-minis { display: flex; flex-direction: column; background: var(--surface); border-radius: var(--r-group); overflow: hidden; }
+.calc-mini { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--s3); min-height: var(--row); padding: 10px var(--s4); background: transparent; border: 0; border-radius: 0; box-shadow: inset 0 -.5px 0 var(--separator); }
+.calc-mini:last-child { box-shadow: none; }
+.calc-mini span { font-size: var(--fs-subhead); line-height: var(--lh-subhead); color: var(--text-muted); font-weight: 400; min-width: 0; }
+.calc-mini strong { font-size: var(--fs-headline); line-height: var(--lh-headline); text-align: right; overflow-wrap: anywhere; }
+.calc-mini strong + span { flex-basis: 100%; font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+.calc-note { font-size: var(--fs-footnote); margin: 0; }
+.calc-refs { display: flex; gap: 6px; align-items: flex-start; margin: 0 var(--s4); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+.calc-refs svg { flex: none; margin-top: 2px; }
 .calc-rejected .calc-why { color: var(--text-muted); }
+.calc-out .table-wrap { border: 0; border-radius: var(--r-group); }
+
+/* The answer, pinned above the tab bar while the result card is scrolled away (js/lib/result-peek.js). */
+.result-peek {
+  /* beside the + button (54px, bottom right) when it shows; full width over an action bar */
+  position: fixed; z-index: 27; left: calc(var(--s4) + env(safe-area-inset-left)); right: calc(var(--s4) + 54px + var(--s3) + env(safe-area-inset-right)); bottom: calc(var(--tabbar) + var(--s4) + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: var(--s3); min-height: 54px; padding: 6px var(--s4); border: 0; border-radius: 16px;
+  background: var(--status-bg); color: var(--status-text); box-shadow: var(--shadow-float); font: inherit; text-align: left; cursor: pointer;
+  animation: peek-in var(--t-base) var(--ease-ios);
+}
+.result-peek[hidden] { display: none; }
+.result-peek-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.result-peek-label { font-size: 12px; line-height: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--status-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-peek-value { font-size: var(--fs-title3); line-height: var(--lh-title3); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-peek-note { flex: none; max-width: 40%; padding: 2px 10px; border-radius: var(--r-pill); font-size: var(--fs-footnote); font-weight: 700; background: rgba(255, 255, 255, .14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-peek-note[hidden] { display: none; }
+.result-peek[data-tone="fail"] .result-peek-note { background: var(--tile-red); color: var(--on-tile); }
+.result-peek[data-tone="pass"] .result-peek-note { background: var(--tile-green); color: var(--on-tile); }
+.main:has(.action-bar) .result-peek { right: calc(var(--s4) + env(safe-area-inset-right)); bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 84px); }
+@keyframes peek-in { from { transform: translateY(12px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .result-peek { animation: none; } }
+@media (min-width: 901px) { .result-peek { display: none !important; } }
+@media print { .result-peek { display: none !important; } }
 
 /* Breaker kA selector: the "standard ratings used" reference table. */
 .calc-ka-ref { margin-top: var(--s3); }
