@@ -73,6 +73,8 @@ button.pl-tile:active, a.pl-tile:active { background: var(--fill-strong); }
 .sop-editor .card.flat { background: var(--surface-2); }
 .sop-editor h2.section { font-size: var(--fs-footnote); line-height: var(--lh-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; margin: var(--s5) var(--s4) 6px; }
 .sop-editor > form { gap: var(--s3); }
+/* .stack sets display: flex, which beat the hidden attribute: the job-standard fields showed on every SOP. */
+.sop-editor [hidden] { display: none !important; }
 
 /* ---- compliance ---- */
 .comp-page .ios-row-value { font-size: var(--fs-subhead); }

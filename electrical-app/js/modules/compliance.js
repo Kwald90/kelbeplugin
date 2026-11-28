@@ -341,8 +341,8 @@ export default {
           .sort((a, b) => (a.status === 'closed') - (b.status === 'closed') || String(a.expiryDate || '9').localeCompare(String(b.expiryDate || '9')));
         const row = (p) => {
           const d = p.expiryDate ? ui.daysUntil(p.expiryDate) : null;
-          return ui.listRow({ icon: 'file-text', tone: p.status === 'closed' ? 'gray' : 'blue', title: `${p.number}${p.type ? ` · ${p.type}` : ''}`, dataset: { permit: p.id }, multiline: true,
-            subtitle: [jobName(p.jobId) || 'No job', p.authority].filter(Boolean).join(' · '),
+          return ui.listRow({ icon: 'file-text', tone: p.status === 'closed' ? 'gray' : 'blue', title: p.number, dataset: { permit: p.id },
+            subtitle: [p.type, jobName(p.jobId) || 'No job', p.authority].filter(Boolean).join(' · '),
             value: p.expiryDate ? `exp. ${ui.fmtDate(p.expiryDate, { month: 'short', day: 'numeric' })}` : null,
             badge: d != null && d < 30 && p.status !== 'closed' ? ui.badge(d < 0 ? 'expired' : `${d}d left`, 'danger') : ui.statusBadge(p.status),
             onClick: () => editPermit(p) });
