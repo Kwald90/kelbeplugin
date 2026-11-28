@@ -1,5 +1,6 @@
-// Leads & funnels (S13): kanban pipeline, conversion funnel, list, lead sheet.
-import { openClientSheet } from './clients.js';
+// Leads & funnels (S13): the list (follow-ups due, then one inset group per stage), the kanban board,
+// the conversion funnel, and the lead sheet. Apple-style flow: docs/ux/flow-guide.md.
+import { openClientSheet, moreFields, controlRow } from './clients.js';
 import { processSequences } from './sequences.js';
 import { pipelineStages, stageById, funnelOrder, reachedCounts, leadIsOpen } from '../lib/pipeline.js';
 
@@ -95,51 +96,53 @@ export function openLeadSheet(ctx, lead = null, { prefill = {} } = {}) {
     const seqSelect = h('select', { class: 'input', 'aria-label': 'Sequence' },
       h('option', { value: '' }, sequences.length ? 'Choose a sequence…' : 'No active sequences'),
       sequences.map((s) => h('option', { value: s.id }, s.name)));
-    extra = h('div', { class: 'stack crm-lead-extra' },
-      h('hr', { class: 'hr' }),
-      h('div', { class: 'field' }, h('span', null, 'Follow-up sequence'),
-        h('div', { class: 'row' }, seqSelect, ui.button('Enrol', {
-          icon: 'send', onClick: () => {
-            if (!seqSelect.value) return ui.toast('Pick a sequence first', 'error');
-            if (enrols.some((e) => e.sequenceId === seqSelect.value && e.status === 'active')) return ui.toast('Already enrolled in that sequence', 'error');
-            store.add('enrolments', { sequenceId: seqSelect.value, leadId: lead.id, startedAt: new Date().toISOString(), stepIndex: 0, status: 'active' });
-            const n = processSequences(store);
-            ui.toast(`Enrolled${n ? ` · ${n} message${n > 1 ? 's' : ''} queued` : ''}`, 'success');
-            sheet.close();
-          },
-        })),
-        enrols.length ? h('div', { class: 'crm-enrols' }, enrols.map((e) => {
+    const enrol = ui.button('Enrol', {
+      icon: 'send', onClick: () => {
+        if (!seqSelect.value) return ui.toast('Pick a sequence first', 'error');
+        if (enrols.some((e) => e.sequenceId === seqSelect.value && e.status === 'active')) return ui.toast('Already enrolled in that sequence', 'error');
+        store.add('enrolments', { sequenceId: seqSelect.value, leadId: lead.id, startedAt: new Date().toISOString(), stepIndex: 0, status: 'active' });
+        const n = processSequences(store);
+        ui.toast(`Enrolled${n ? ` · ${n} message${n > 1 ? 's' : ''} queued` : ''}`, 'success');
+        sheet.close();
+      },
+    });
+    extra = h('div', { class: 'crm-lead-extra span-2' },
+      ui.listGroup({ header: 'Next steps' },
+        ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Create estimate', onClick: () => { sheet.close(); nav(`#/estimates/new?leadId=${lead.id}${lead.clientId ? `&clientId=${lead.clientId}` : ''}`); } }),
+        !lead.clientId ? ui.listRow({ icon: 'user', tone: 'green', title: 'Create client from lead', onClick: () => {
+          sheet.close();
+          openClientSheet(ctx, null, { prefill: { name: lead.contactName || lead.title, email: lead.email, phone: lead.phone, notes: `From lead "${lead.title}"` },
+            onSaved: (c) => store.update('leads', lead.id, { clientId: c.id }) });
+        } }) : ui.listRow({ icon: 'users', tone: 'green', title: 'Open client', onClick: () => { sheet.close(); nav('#/clients/' + lead.clientId); } }),
+        lead.stage === 'won' ? ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Create job', onClick: () => { sheet.close(); createJobFromLead(ctx, store.get('leads', lead.id)); } }) : null),
+      ui.listGroup({ header: 'Follow-up sequence', className: 'crm-enrols' },
+        controlRow(ui, seqSelect, enrol),
+        enrols.map((e) => {
           const s = store.get('sequences', e.sequenceId);
-          return h('div', { class: 'row' }, ui.statusBadge(e.status), h('span', null, s?.name || 'Deleted sequence'),
-            h('span', { class: 'muted crm-sub' }, `step ${Math.min(e.stepIndex + 1, s?.steps?.length || 0)} of ${s?.steps?.length || 0}`));
-        })) : null),
-      h('div', { class: 'row' },
-        ui.button('Create estimate', { icon: 'file-text', onClick: () => { sheet.close(); nav(`#/estimates/new?leadId=${lead.id}${lead.clientId ? `&clientId=${lead.clientId}` : ''}`); } }),
-        !lead.clientId ? ui.button('Create client from lead', {
-          icon: 'user', onClick: () => {
-            sheet.close();
-            openClientSheet(ctx, null, { prefill: { name: lead.contactName || lead.title, email: lead.email, phone: lead.phone, notes: `From lead "${lead.title}"` },
-              onSaved: (c) => store.update('leads', lead.id, { clientId: c.id }) });
-          },
-        }) : ui.button('Open client', { icon: 'users', onClick: () => { sheet.close(); nav('#/clients/' + lead.clientId); } }),
-        lead.stage === 'won' ? ui.button('Create job', { icon: 'briefcase', onClick: () => { sheet.close(); createJobFromLead(ctx, store.get('leads', lead.id)); } }) : null));
+          return ui.listRow({ icon: 'send', tone: 'gray', title: s?.name || 'Deleted sequence',
+            subtitle: `Step ${Math.min(e.stepIndex + 1, s?.steps?.length || 0)} of ${s?.steps?.length || 0}`, badge: ui.statusBadge(e.status) });
+        })));
   }
 
+  const stageField = { label: 'Stage', name: 'stage', type: 'select', value: l.stage, options: stagesOf(store).map((s) => ({ value: s.id, label: s.label })) };
   const sheet = ui.formSheet({
     title: lead ? lead.title : 'New lead',
     submitLabel: lead ? 'Save' : 'Add lead',
     fields: [
       { label: 'What is the work?', name: 'title', value: l.title, required: true, span: true, placeholder: 'e.g. Panel upgrade 100A → 200A' },
       { label: 'Contact name', name: 'contactName', value: l.contactName },
-      { label: 'Client', name: 'clientId', type: 'select', rank: 'clients', value: l.clientId || '', options: ui.recordOptions(clients, 'name', '— not a client yet —') },
-      { label: 'Email', name: 'email', type: 'email', value: l.email },
       { label: 'Phone', name: 'phone', type: 'tel', value: l.phone },
-      { label: 'Source', name: 'source', type: 'select', value: l.source || 'Website', options: sources },
-      { label: 'Stage', name: 'stage', type: 'select', value: l.stage, options: stagesOf(store).map((s) => ({ value: s.id, label: s.label })) },
+      { label: 'Email', name: 'email', type: 'email', value: l.email },
+      { label: 'Client', name: 'clientId', type: 'select', rank: 'clients', value: l.clientId || '', options: ui.recordOptions(clients, 'name', '— not a client yet —') },
+      lead ? stageField : null,
       { label: 'Estimated value', name: 'valueCents', type: 'money', value: l.valueCents ?? 0 },
       { label: 'Next action', name: 'nextActionAt', type: 'date', value: l.nextActionAt ? String(l.nextActionAt).slice(0, 10) : '' },
-      { label: 'Notes', name: 'notes', type: 'textarea', value: l.notes, span: true },
-    ],
+      moreFields(ui, [
+        { label: 'Source', name: 'source', type: 'select', value: l.source || 'Website', options: sources },
+        lead ? null : stageField,
+        { label: 'Notes', name: 'notes', type: 'textarea', value: l.notes, span: true },
+      ], { label: lead ? 'Source and notes' : 'Source, stage and notes', open: Boolean(l.notes) }),
+    ].filter(Boolean),
     extra,
     danger: lead ? { label: 'Delete', onClick: async () => {
       if (!(await ui.confirmDialog(`Delete lead "${lead.title}"?`, { okLabel: 'Delete' }))) return;
@@ -163,6 +166,21 @@ export function openLeadSheet(ctx, lead = null, { prefill = {} } = {}) {
   return sheet;
 }
 
+/** Move a lead from a sheet: every stage as a row, a check on the current one. */
+export function stageSheet(ctx, lead) {
+  const { store, ui } = ctx;
+  const { h } = ui;
+  const s = ui.openSheet({
+    title: 'Move to stage', subtitle: lead.title,
+    body: h('div', { class: 'crm-sheet' }, ui.listGroup({}, stagesOf(store).map((st) => ui.listRow({
+      title: st.label, chevron: false, leading: h('span', { class: ['ios-dot', `crm-stage-${st.kind}`], 'aria-hidden': 'true' }),
+      accessory: st.id === lead.stage ? ui.icon('check', 20) : null, label: st.id === lead.stage ? `${st.label}, current` : null,
+      onClick: () => { s.close(); if (st.id !== lead.stage) setStage(ctx, store.get('leads', lead.id), st.id); },
+    })))),
+  });
+  return s;
+}
+
 function card(ctx, l, today, stages) {
   const { store, ui } = ctx;
   const { h } = ui;
@@ -174,18 +192,18 @@ function card(ctx, l, today, stages) {
   }, stages.map((s) => h('option', { value: s.id, selected: s.id === l.stage }, s.label)));
   return h('article', {
     class: ['kanban-card', 'crm-card', due === 'overdue' ? 'crm-due' : due === 'today' ? 'crm-due-today' : null], draggable: 'true', tabindex: 0,
-    'aria-label': l.title,
+    'aria-label': l.title, dataset: { lead: l.id },
     onDragstart: (e) => { e.dataTransfer.setData('text/plain', l.id); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('crm-dragging'); },
     onDragend: (e) => e.currentTarget.classList.remove('crm-dragging'),
     onClick: () => openLeadSheet(ctx, store.get('leads', l.id)),
     onKeydown: (e) => { if (e.key === 'Enter') openLeadSheet(ctx, store.get('leads', l.id)); },
   },
   h('div', { class: 'crm-card-title' }, l.title),
-  h('div', { class: 'muted crm-sub' }, clientName(store, l), l.source ? ` · ${l.source}` : ''),
-  h('div', { class: 'row crm-card-foot' },
+  h('div', { class: 'crm-card-sub' }, clientName(store, l), l.source ? ` · ${l.source}` : ''),
+  h('div', { class: 'crm-card-foot' },
     h('strong', { class: 'num' }, ui.fmtMoney(l.valueCents, { whole: true })),
     due ? ui.badge(due === 'overdue' ? 'Overdue' : 'Due today', due === 'overdue' ? 'danger' : 'warning')
-      : (OPEN(l) && l.nextActionAt ? h('span', { class: 'muted crm-sub' }, ui.fmtDate(l.nextActionAt, { month: 'short', day: 'numeric' })) : null),
+      : (OPEN(l) && l.nextActionAt ? h('span', { class: 'crm-card-sub' }, ui.fmtDate(l.nextActionAt, { month: 'short', day: 'numeric' })) : null),
     h('span', { class: 'grow' }), select));
 }
 
@@ -206,7 +224,7 @@ function kanban(ctx, leads, today, stages) {
         if (lead) setStage(ctx, lead, s.id);
       },
     },
-    h('header', null, stageBadge(ui, s), h('span', { class: 'muted crm-sub' }, String(rows.length)), h('span', { class: 'grow' }), h('span', { class: 'num crm-sub' }, ui.fmtMoney(total, { whole: true }))),
+    h('header', null, stageBadge(ui, s), h('span', { class: 'crm-card-sub' }, String(rows.length)), h('span', { class: 'grow' }), h('span', { class: 'num crm-card-sub' }, ui.fmtMoney(total, { whole: true }))),
     rows.length ? rows.map((l) => card(ctx, l, today, stages)) : h('div', { class: 'crm-col-empty' }, 'Drop leads here'));
     return col;
   }));
@@ -235,7 +253,7 @@ function funnel(ctx, leads, stages) {
       h('div', { class: 'crm-funnel-label' }, st.label),
       h('div', { class: 'crm-funnel-track' }, h('div', { class: ['crm-funnel-bar', st.kind === 'won' ? 'won' : null], style: { width: `${Math.max(pct, 2)}%` } },
         h('span', { class: 'num' }, String(reached[i])))),
-      h('div', { class: 'crm-funnel-conv num muted' }, conv == null ? '' : `${conv}%`));
+      h('div', { class: 'crm-funnel-conv num' }, conv == null ? '' : `${conv}%`));
   }));
 
   const bySource = {};
@@ -251,39 +269,76 @@ function funnel(ctx, leads, stages) {
   const srcEl = h('div', { class: 'crm-sources' }, sources.map(([name, v]) => h('div', { class: 'crm-funnel-row' },
     h('div', { class: 'crm-funnel-label' }, name),
     h('div', { class: 'crm-funnel-track' }, h('div', { class: 'crm-funnel-bar source', style: { width: `${Math.max((v.value / maxVal) * 100, 2)}%` } })),
-    h('div', { class: 'crm-funnel-conv num' }, ui.fmtMoney(v.value, { whole: true }), h('span', { class: 'muted crm-sub' }, ` · ${v.count} lead${v.count > 1 ? 's' : ''}${v.won ? `, ${v.won} won` : ''}`)))));
+    h('div', { class: 'crm-funnel-conv num' }, ui.fmtMoney(v.value, { whole: true }), h('span', { class: 'crm-card-sub' }, ` · ${v.count} lead${v.count > 1 ? 's' : ''}${v.won ? `, ${v.won} won` : ''}`)))));
 
-  return h('div', { class: 'stack' },
-    h('div', { class: 'grid' },
-      ui.stat({ label: 'Win rate', value: closed ? `${Math.round((won / closed) * 100)}%` : '—', hint: `${won} won · ${lost} lost`, tone: 'success' }),
-      ui.stat({ label: quoteStage ? `Lead → ${quoteStage.label.toLowerCase()}` : 'Lead → quote',
-        value: quoteStage && top ? `${Math.round((reached[quoteIdx] / top) * 100)}%` : '—',
-        hint: quoteStage ? `${reached[quoteIdx]} of ${reached[0]} reached ${quoteStage.label.toLowerCase()}` : '' }),
-      ui.stat({ label: 'Avg lead value', value: ui.fmtMoney(leads.reduce((s, l) => s + (Number(l.valueCents) || 0), 0) / leads.length, { whole: true }) })),
-    h('div', { class: 'grid-2' },
-      h('div', { class: 'card' }, h('h3', null, 'Conversion by stage'), h('p', { class: 'muted crm-sub crm-caption' }, 'Bar: leads that reached the stage. Right: % carried over from the stage above.'), steps),
-      h('div', { class: 'card' }, h('h3', null, 'Pipeline value by source'), srcEl)));
+  return h('div', { class: 'crm-funnel-view' },
+    ui.listGroup({ header: 'Conversion' },
+      ui.listRow({ icon: 'check', tone: 'green', title: 'Win rate', subtitle: `${won} won · ${lost} lost`, value: closed ? `${Math.round((won / closed) * 100)}%` : '—' }),
+      ui.listRow({ icon: 'file-text', tone: 'blue', title: quoteStage ? `Lead → ${quoteStage.label.toLowerCase()}` : 'Lead → quote',
+        subtitle: quoteStage ? `${reached[quoteIdx]} of ${reached[0]} reached ${quoteStage.label.toLowerCase()}` : null,
+        value: quoteStage && top ? `${Math.round((reached[quoteIdx] / top) * 100)}%` : '—' }),
+      ui.listRow({ icon: 'dollar', tone: 'amber', title: 'Average lead value', value: ui.fmtMoney(leads.reduce((s, l) => s + (Number(l.valueCents) || 0), 0) / leads.length, { whole: true }) })),
+    h('div', { class: 'crm-funnel-grid' },
+      ui.listGroup({ header: 'Conversion by stage', footer: 'Bar: leads that reached the stage. Right: % carried over from the stage above.' }, h('div', { class: 'crm-chart' }, steps)),
+      ui.listGroup({ header: 'Pipeline value by source' }, h('div', { class: 'crm-chart' }, srcEl))));
 }
 
-function list(ctx, leads, today, stages) {
+/**
+ * The list view: follow-ups due on top, then one inset group per open stage (count and value in the
+ * header), won and lost behind a row. Tap a lead to open it; swipe to move it, call or email.
+ */
+function list(ctx, leads, today, stages, { searching, showClosed, onToggleClosed }) {
   const { store, ui } = ctx;
   const { h } = ui;
-  return ui.table({
-    columns: [
-      { key: 'title', label: 'Lead', sort: (r) => r.title.toLowerCase(), render: (r) => h('div', null, h('div', { style: { fontWeight: 600 } }, r.title), h('div', { class: 'muted crm-sub' }, clientName(store, r))) },
-      { key: 'stage', label: 'Stage', sort: (r) => { const i = stages.findIndex((s) => s.id === r.stage); return i < 0 ? stages.length : i; }, render: (r) => leadStageBadge(ui, store, r.stage) },
-      { key: 'source', label: 'Source', sort: (r) => r.source || '' },
-      { key: 'valueCents', label: 'Value', align: 'right', sort: (r) => r.valueCents || 0, render: (r) => ui.fmtMoney(r.valueCents, { whole: true }) },
-      { key: 'nextActionAt', label: 'Next action', sort: (r) => r.nextActionAt || '9', render: (r) => {
-        const due = leadDue(r, today);
-        return due ? ui.badge(due === 'overdue' ? `Overdue · ${ui.fmtDate(r.nextActionAt, { month: 'short', day: 'numeric' })}` : 'Today', due === 'overdue' ? 'danger' : 'warning') : ui.fmtDate(r.nextActionAt);
-      } },
-    ],
-    rows: leads,
-    onRowClick: (r) => openLeadSheet(ctx, store.get('leads', r.id)),
-    empty: ui.empty({ icon: 'funnel', title: 'No leads match', action: ui.button('Add lead', { variant: 'primary', icon: 'plus', onClick: () => openLeadSheet(ctx) }) }),
-  });
+  const row = (l, { withStage } = {}) => {
+    const due = leadDue(l, today);
+    const st = stageById(stages, l.stage) || { id: l.stage, label: stageLabel(store, l.stage), kind: 'open' };
+    const phone = String(l.phone || '').replace(/[^0-9+]/g, '');
+    return ui.listRow({
+      leading: h('span', { class: ['ios-dot', `crm-stage-${st.kind}`], 'aria-hidden': 'true' }),
+      title: l.title,
+      subtitle: [clientName(store, l), l.source, !due && OPEN(l) && l.nextActionAt ? `Next ${ui.fmtDate(l.nextActionAt, { month: 'short', day: 'numeric' })}` : null].filter(Boolean).join(' · '),
+      badge: due ? ui.badge(due === 'overdue' ? 'Overdue' : 'Today', due === 'overdue' ? 'danger' : 'warning') : withStage ? stageBadge(ui, st) : null,
+      value: ui.fmtMoney(l.valueCents, { whole: true }),
+      onClick: () => openLeadSheet(ctx, store.get('leads', l.id)), dataset: { lead: l.id },
+      swipe: [
+        { label: 'Stage', icon: 'funnel', tone: 'info', onClick: () => stageSheet(ctx, store.get('leads', l.id)) },
+        phone ? { label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + phone; } } : null,
+        l.email ? { label: 'Email', icon: 'mail', tone: 'neutral', onClick: () => { location.href = 'mailto:' + l.email; } } : null,
+      ],
+    });
+  };
+  const byDate = (a, b) => String(a.nextActionAt || '9').localeCompare(String(b.nextActionAt || '9'));
+  const total = (rows) => ui.fmtMoney(rows.reduce((s, l) => s + (Number(l.valueCents) || 0), 0), { whole: true });
+  const out = [];
+  const due = leads.filter((l) => leadDue(l, today)).sort(byDate);
+  if (due.length) out.push(ui.listGroup({ header: `Follow up now · ${due.length}`, className: 'crm-due-group' }, due.map((l) => row(l, { withStage: true }))));
+  const dueIds = new Set(due.map((l) => l.id));
+  for (const st of stages.filter((s) => s.kind !== 'won' && s.kind !== 'lost')) {
+    const rows = leads.filter((l) => l.stage === st.id && !dueIds.has(l.id)).sort(byDate);
+    if (rows.length) out.push(ui.listGroup({ header: `${st.label} · ${rows.length} · ${total(rows)}` }, rows.map((l) => row(l))));
+  }
+  // Leads on a stage that was removed from the pipeline still show (under their old id).
+  const known = new Set(stages.map((s) => s.id));
+  const orphans = leads.filter((l) => !known.has(l.stage) && !dueIds.has(l.id));
+  if (orphans.length) out.push(ui.listGroup({ header: `Other · ${orphans.length}` }, orphans.map((l) => row(l, { withStage: true }))));
+  const closed = leads.filter((l) => known.has(l.stage) && !OPEN(l));
+  if (closed.length) {
+    if (showClosed || searching) {
+      for (const st of stages.filter((s) => s.kind === 'won' || s.kind === 'lost')) {
+        const rows = closed.filter((l) => l.stage === st.id);
+        if (rows.length) out.push(ui.listGroup({ header: `${st.label} · ${rows.length} · ${total(rows)}` }, rows.map((l) => row(l))));
+      }
+    }
+    if (!searching) out.push(ui.listGroup({ className: 'crm-closed-toggle' }, ui.listRow({ icon: showClosed ? 'chevron-up' : 'chevron-down', tone: 'gray',
+      title: showClosed ? 'Hide won and lost leads' : `Show ${closed.length} won and lost lead${closed.length === 1 ? '' : 's'}`, chevron: false, onClick: onToggleClosed })));
+  }
+  if (!out.length) return ui.empty({ icon: 'funnel', title: 'No leads match', text: 'Try a name, a phone number or a source.' });
+  out.push(h('p', { class: 'ios-group-footer crm-hint' }, 'Tip: swipe a lead left to move it to another stage or call.'));
+  return h('div', { class: 'crm-list' }, out);
 }
+
+const wide = () => { try { return matchMedia('(min-width: 1024px)').matches; } catch { return false; } };
 
 export default {
   id: 'leads',
@@ -294,12 +349,11 @@ export default {
   render(root, ctx) {
     const { store, ui } = ctx;
     const { h } = ui;
-    let view = ctx.query.view || 'board', q = '';
-    const statsEl = h('div', { class: 'grid crm-stats' });
-    const tabsHolder = h('div');
-    const searchEl = ui.searchBox('Search leads', (v) => { q = v; draw(); });
-    const tabsEl = h('div', { class: 'row crm-filters' }, tabsHolder, h('span', { class: 'grow' }), searchEl);
-    const body = h('div');
+    const VIEWS = ['list', 'board', 'funnel'];
+    let view = VIEWS.includes(ctx.query.view) ? ctx.query.view : wide() ? 'board' : 'list', q = '', showClosed = false;
+    const statusEl = h('div');
+    const body = h('div', { class: 'crm-leads-body' });
+    const add = () => openLeadSheet(ctx);
 
     const draw = () => {
       const today = ui.today();
@@ -309,23 +363,29 @@ export default {
       const leads = term ? all.filter((l) => [l.title, l.contactName, l.source, l.email, l.phone, clientName(store, l)].join(' ').toLowerCase().includes(term)) : all;
       const open = all.filter(OPEN);
       const due = open.filter((l) => leadDue(l, today));
-      ui.clear(statsEl).append(
-        ui.stat({ label: 'Open pipeline', value: ui.fmtMoney(open.reduce((s, l) => s + (Number(l.valueCents) || 0), 0), { whole: true }), hint: `${open.length} open lead${open.length === 1 ? '' : 's'}`, tone: 'accent' }),
-        ui.stat({ label: 'Won', value: ui.fmtMoney(all.filter((l) => l.stage === 'won').reduce((s, l) => s + (Number(l.valueCents) || 0), 0), { whole: true }), tone: 'success' }),
-        ui.stat({ label: 'Follow-ups due', value: String(due.length), hint: due.length ? `${due.filter((l) => leadDue(l, today) === 'overdue').length} overdue` : 'All caught up', tone: due.length ? 'danger' : null }));
-      ui.clear(tabsHolder).append(
-        ui.tabs([{ id: 'board', label: 'Pipeline' }, { id: 'funnel', label: 'Funnel' }, { id: 'list', label: 'List' }], view, (v) => { view = v; draw(); }));
+      const overdue = due.filter((l) => leadDue(l, today) === 'overdue').length;
+      const sum = (rows) => ui.fmtMoney(rows.reduce((s, l) => s + (Number(l.valueCents) || 0), 0), { whole: true });
+      ui.clear(statusEl).append(ui.statusCard({
+        tone: due.length ? 'warning' : 'success', icon: due.length ? 'alert' : 'check', eyebrow: 'Follow-ups', label: 'Lead follow-ups',
+        title: due.length ? `${due.length} follow-up${due.length === 1 ? '' : 's'} due${overdue ? `, ${overdue} overdue` : ''}` : 'All caught up',
+        meta: `${sum(open)} open pipeline · ${open.length} open lead${open.length === 1 ? '' : 's'} · ${sum(all.filter((l) => l.stage === 'won'))} won`,
+        dataset: { leadsDue: String(due.length) },
+      }));
       ui.clear(body);
-      if (!all.length) body.append(ui.empty({ icon: 'funnel', title: 'No leads yet', text: 'Every enquiry starts here. Add one and drag it through the pipeline.', action: ui.button('Add lead', { variant: 'primary', icon: 'plus', onClick: () => openLeadSheet(ctx) }) }));
+      if (!all.length) body.append(ui.empty({ icon: 'funnel', title: 'No leads yet', text: 'Every enquiry starts here. Add one and move it through the pipeline.', action: ui.button('Add lead', { variant: 'primary', icon: 'plus', onClick: add }) }));
       else if (view === 'funnel') body.append(funnel(ctx, leads, stages));
-      else if (view === 'list') body.append(list(ctx, leads, today, stages));
-      else body.append(kanban(ctx, leads, today, stages));
+      else if (view === 'board') body.append(h('div', { class: 'crm-board-wrap' }, kanban(ctx, leads, today, stages)));
+      else body.append(list(ctx, leads, today, stages, { searching: Boolean(term), showClosed, onToggleClosed: () => { showClosed = !showClosed; draw(); } }));
     };
+    const seg = ui.segmented([{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'funnel', label: 'Funnel' }], view,
+      (v) => { view = v; root.querySelector('.crm-leads-page')?.classList.toggle('is-board', v === 'board'); draw(); }, { label: 'Leads view', className: 'crm-seg' });
     root.append(ui.page({
-      title: 'Leads & funnels',
+      title: 'Leads',
       subtitle: 'Every enquiry from first call to won job',
-      actions: [ui.button('Sequences', { icon: 'send', href: '#/sequences' }), ui.button('Add lead', { variant: 'primary', icon: 'plus', onClick: () => openLeadSheet(ctx) })],
-    }, h('div', { class: 'stack' }, statsEl, tabsEl, body)));
+      className: ['crm-page', 'crm-leads-page', view === 'board' ? 'is-board' : null].filter(Boolean).join(' '),
+      trailing: [ui.navButton({ text: 'Sequences', label: 'Follow-up sequences', href: '#/sequences' })],
+      search: ui.searchField({ placeholder: 'Leads, contacts, sources', label: 'Search leads', onInput: (v) => { q = v; draw(); } }),
+    }, statusEl, seg, body, ui.actionBar({ label: 'Add lead', icon: 'plus', onClick: add })));
     draw();
     if (ctx.query.new) openLeadSheet(ctx, null, { prefill: { clientId: ctx.query.clientId || null } });
     return store.on('*', (e) => { if (['leads', 'clients', 'enrolments', 'settings'].includes(e.coll)) draw(); });
