@@ -98,8 +98,9 @@ function renderList(root, ctx) {
   let jobId = query.jobId || jobFocus(store, auth);
   const jobs = store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || ''));
   const jobById = new Map(jobs.map((j) => [j.id, j]));
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
+  const host = h('div', { class: 'wr-list' });
+  const summaryHost = h('div');
+  const listHost = h('div');
 
   const jobSelect = h('select', {
     class: 'input wr-job-filter', 'aria-label': 'Filter by job',
@@ -110,71 +111,65 @@ function renderList(root, ctx) {
   jobs.map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
 
   const newHref = () => '#/wireruns/new' + (jobId && jobId !== '__none' ? '?jobId=' + jobId : '');
+  const duplicate = (r) => { const c = store.add('wireRuns', W.duplicateRun(r)); ui.toast(`Duplicated as ${c.name}`, 'success'); };
 
-  const menu = (r) => {
-    const s = ui.openSheet({
-      title: r.name || 'Wire run', dialog: true,
-      body: h('div', { class: 'list' },
-        h('button', { type: 'button', class: 'list-row click wr-menu-row', onClick: () => { s.close(); renameRun(ctx, r); } }, ui.icon('edit', 18), 'Rename'),
-        h('button', { type: 'button', class: 'list-row click wr-menu-row', onClick: () => { s.close(); const c = store.add('wireRuns', W.duplicateRun(r)); ui.toast(`Duplicated as ${c.name}`, 'success'); } }, ui.icon('copy', 18), 'Duplicate'),
-        h('button', { type: 'button', class: 'list-row click wr-menu-row danger', onClick: () => { s.close(); deleteRun(ctx, r); } }, ui.icon('trash', 18), 'Delete')),
+  // Every run action also lives on the run itself (Rename is its name field; Duplicate and Delete
+  // are rows at the bottom), so the swipe is a shortcut, never the only way.
+  const row = (r, t) => {
+    const vids = (r.videos || []).length;
+    const job = jobById.get(r.jobId);
+    return ui.listRow({
+      icon: 'ruler', tone: 'teal',
+      title: h('span', { class: 'wr-name' }, r.name || 'Untitled run'),
+      subtitle: [job ? job.number || job.title : null, r.location, W.methodLabel(W.normalizeRun(r)), vids ? `${vids} video${vids === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') || ui.fmtDate(r.updatedAt),
+      value: W.fmtTotal(t.conductorM, units),
+      href: '#/wireruns/' + r.id, dataset: { run: r.id },
+      swipe: [
+        { label: 'Rename', icon: 'edit', tone: 'neutral', onClick: () => renameRun(ctx, r) },
+        { label: 'Copy', icon: 'copy', tone: 'info', ariaLabel: `Duplicate ${r.name || 'run'}`, onClick: () => duplicate(r) },
+        { label: 'Delete', icon: 'trash', tone: 'danger', onClick: () => deleteRun(ctx, r) },
+      ],
     });
   };
 
   function draw() {
-    ui.clear(host);
     const all = store.list('wireRuns');
     const rows = W.filterRuns(all, { jobId, jobs }).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     const totals = new Map(rows.map((r) => [r.id, W.runTotals(r)]));
     const sumOf = (k) => rows.reduce((s, r) => s + totals.get(r.id)[k], 0);
-    h(host, null,
-      h('div', { class: 'grid wr-stats' },
-        ui.stat({ label: 'Runs', value: String(rows.length), hint: jobId && jobId !== '__none' ? jobLabel(jobById.get(jobId)) : 'All jobs' }),
-        ui.stat({ label: 'Measured', value: W.fmtTotal(sumOf('runM'), units), hint: 'Sum of segments' }),
-        ui.stat({ label: 'Wire to pull', value: W.fmtTotal(sumOf('conductorM'), units), hint: 'All conductors, with allowances', tone: 'accent' })),
-      h('div', { class: 'row' }, ui.searchBox('Search runs', (v) => { q = v; drawTable(); }, q), jobSelect),
-      tableHost);
-    drawTable();
-
-    function drawTable() {
-      const list = W.filterRuns(rows, { q, jobs });
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'name', label: 'Run', render: (r) => {
-            const vids = (r.videos || []).length;
-            const sub = [r.location, vids ? `${vids} video${vids === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-            return h('div', null, h('div', { class: 'wr-name' }, r.name || 'Untitled run'), sub ? h('div', { class: 'muted wr-sub' }, sub) : null);
-          }, sort: (r) => (r.name || '').toLowerCase() },
-          { key: 'job', label: 'Job', render: (r) => (jobById.get(r.jobId) ? jobLabel(jobById.get(r.jobId)) : '—'), sort: (r) => jobById.get(r.jobId)?.number || '' },
-          { key: 'method', label: 'Method', render: (r) => W.methodLabel(W.normalizeRun(r)) },
-          { key: 'run', label: 'Run length', align: 'right', render: (r) => W.fmtTotal(totals.get(r.id).runM, units), sort: (r) => totals.get(r.id).runM },
-          { key: 'wire', label: 'Wire', align: 'right', render: (r) => W.fmtTotal(totals.get(r.id).conductorM, units), sort: (r) => totals.get(r.id).conductorM },
-          { key: 'updated', label: 'Updated', render: (r) => ui.fmtDate(r.updatedAt), sort: (r) => r.updatedAt || '' },
-          { key: 'more', label: '', render: (r) => {
-            const b = ui.button('', { variant: 'ghost', size: 'sm', icon: 'more', title: `More for ${r.name || 'run'}`, onClick: (e) => { e.stopPropagation(); menu(r); } });
-            b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter opens the menu, not the row
-            return b;
-          } },
-        ],
-        rows: list,
-        onRowClick: (r) => nav('#/wireruns/' + r.id),
-        empty: ui.empty({
-          icon: 'ruler', title: all.length ? 'No runs match' : 'No wire runs yet',
-          text: all.length ? 'Try another search or job.' : 'Measure a run with the AR tape, trace it on a plan, or type the lengths in. Then get totals per conductor, rolls to buy and a PDF.',
-          action: all.length ? null : ui.button('New run', { variant: 'primary', icon: 'plus', href: newHref() }),
-        }),
+    const scope = jobId === '__none' ? 'Not linked to a job' : jobId ? jobLabel(jobById.get(jobId)) : 'All jobs';
+    // The answer first: how much wire these runs need, like the fare on top.
+    ui.clear(summaryHost).append(rows.length ? ui.statusCard({
+      tone: 'accent', icon: 'ruler', eyebrow: 'Wire to pull',
+      title: h('span', { class: 'num' }, W.fmtTotal(sumOf('conductorM'), units)),
+      meta: `${rows.length} run${rows.length === 1 ? '' : 's'} · ${W.fmtTotal(sumOf('runM'), units)} measured · ${scope}`,
+      label: 'Wire to pull', dataset: { wrSummary: '1' },
+    }) : null);
+    ui.clear(listHost);
+    const list = W.filterRuns(rows, { q, jobs });
+    if (!list.length) {
+      listHost.append(ui.empty({
+        icon: 'ruler', title: all.length ? 'No runs match' : 'No wire runs yet',
+        text: all.length ? (q ? 'Try a run name, a location or a job number.' : 'Pick another job, or All jobs.') : 'Measure a run with the AR tape, trace it on a plan, or type the lengths in. Then get totals per conductor, rolls to buy and a PDF.',
+        action: all.length ? null : ui.button('New run', { variant: 'primary', icon: 'plus', href: newHref() }),
       }));
+    } else {
+      listHost.append(ui.listGroup({ header: `${list.length} run${list.length === 1 ? '' : 's'}`, footer: 'Wire per run includes drops, makeup and waste. Swipe a run left to rename, duplicate or delete it.' }, list.map((r) => row(r, totals.get(r.id)))));
     }
   }
 
   const recCount = () => R.listRecordings(store).length;
-  const videosBtn = ui.button(`Videos on this device${recCount() ? ` (${recCount()})` : ''}`, { icon: ICON_VIDEO, href: '#/wireruns/recordings' });
+  const videosRow = () => ui.listRow({ icon: ICON_VIDEO, tone: 'purple', title: 'Videos on this device', subtitle: 'Recordings waiting to attach, and storage', value: recCount() ? String(recCount()) : null, href: '#/wireruns/recordings', dataset: { wrVideos: '1' } });
+  const videosHost = h('div', null, ui.listGroup({}, videosRow()));
+  h(host, null,
+    h('label', { class: 'wr-filter' }, h('span', null, 'Job'), jobSelect),
+    summaryHost, listHost, videosHost);
   root.append(ui.page({
     title: 'Wire runs',
-    subtitle: 'Measure runs along walls and conduit, add allowances, and see how much wire to pull and buy.',
-    actions: [videosBtn, ui.button('New run', { variant: 'primary', icon: 'plus', onClick: () => nav(newHref()) })],
-  }, host));
+    subtitle: 'Measure runs, add allowances, see how much wire to pull and buy',
+    className: 'is-reading wr-list-page',
+    search: ui.searchField({ placeholder: 'Runs, locations, jobs', label: 'Search runs', onInput: (v) => { q = v; draw(); } }),
+  }, host, ui.actionBar({ label: 'New run', icon: 'plus', onClick: () => nav(newHref()), dataset: { primary: 'new-run' } })));
   draw();
   const offRuns = store.on('wireRuns', draw);
   const offFocus = onJobFocus((f) => {
@@ -183,10 +178,9 @@ function renderList(root, ctx) {
     for (const o of jobSelect.options) o.selected = o.value === jobId;
     draw();
   });
-  const offRecs = R.onRecordingsChange(() => { const n = recCount(); videosBtn.lastChild.textContent = `Videos on this device${n ? ` (${n})` : ''}`; });
+  const offRecs = R.onRecordingsChange(() => { ui.clear(videosHost).append(ui.listGroup({}, videosRow())); });
   return () => { offRuns(); offFocus(); offRecs(); };
 }
-
 async function renameRun({ store, ui }, r) {
   const name = await ui.promptDialog('Name', { title: 'Rename run', value: r.name || '', okLabel: 'Rename' });
   if (name == null || !name.trim()) return null;
@@ -215,7 +209,7 @@ function renderEditor(root, ctx, id) {
   const { h } = ui;
   const rec = store.get('wireRuns', id);
   if (!rec) {
-    root.append(ui.page({ title: 'Run not found' }, ui.empty({ icon: 'ruler', title: 'This wire run no longer exists', action: ui.button('All wire runs', { href: '#/wireruns' }) })));
+    root.append(ui.page({ title: 'Run not found', back: { href: '#/wireruns', label: 'Wire runs' } }, ui.empty({ icon: 'ruler', title: 'This wire run no longer exists', action: ui.button('All wire runs', { href: '#/wireruns' }) })));
     return;
   }
   const run = W.normalizeRun(rec);
@@ -276,7 +270,7 @@ function renderEditor(root, ctx, id) {
   // ----- details -----
   const jobs = store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || ''));
   const detailsHost = h('div', { class: 'form-grid' });
-  const nameInput = textInput(run.name, 'e.g. Kitchen feed', (v) => { run.name = v; titleEl.textContent = v || 'Untitled run'; crumbName.textContent = v || 'Untitled run'; save(); }, { required: true, 'aria-label': 'Run name' });
+  const nameInput = textInput(run.name, 'e.g. Kitchen feed', (v) => { run.name = v; titleEl.textContent = v || 'Untitled run'; navTitleEl.textContent = v || 'Untitled run'; save(); }, { required: true, 'aria-label': 'Run name' });
   function drawDetails() {
     ui.clear(detailsHost);
     const method = h('div', { class: 'wr-toggle', role: 'radiogroup', 'aria-label': 'Wiring method' },
@@ -522,7 +516,7 @@ function renderEditor(root, ctx, id) {
 
   // ----- videos -----
   const videoHost = h('div', { class: 'wr-videos' });
-  const videoFoot = h('div', { class: 'row wr-add' });
+  const videoFoot = h('div', { class: 'wr-vid-foot' });
   let localIds = new Set(); // localIds whose bytes are on this device
   let pollTimer = null;
   const runVideos = () => V.normalizeVideos(store.get('wireRuns', id)?.videos);
@@ -543,10 +537,14 @@ function renderEditor(root, ctx, id) {
     vids.forEach((v, i) => videoHost.append(videoRow(v, i)));
     const recs = R.listRecordings(store);
     const mine = recs.filter((r) => r.runId === id).length;
-    ui.clear(videoFoot).append(
-      ui.button('Record or pick a video', { size: 'sm', icon: ICON_VIDEO, onClick: addVideoFile }),
-      ui.button(`Attach a recording${recs.length ? ` (${recs.length})` : ''}`, { size: 'sm', icon: 'plus', disabled: !recs.length, onClick: attachSheet }),
-      h('a', { class: 'wr-vid-store', href: '#/wireruns/recordings' }, mine ? `${mine} recording${mine === 1 ? '' : 's'} of this run waiting on this device` : 'Videos on this device'));
+    const storeRow = ui.listRow({ icon: 'folder', tone: 'gray', title: mine ? `${mine} recording${mine === 1 ? '' : 's'} of this run waiting on this device` : 'Videos on this device', href: '#/wireruns/recordings', multiline: true });
+    storeRow.querySelector('.ios-row').classList.add('wr-vid-store');
+    ui.clear(videoFoot).append(ui.listGroup({ className: 'wr-add wr-add-vids' },
+      ui.listRow({ icon: ICON_VIDEO, tone: 'purple', title: 'Record or pick a video', onClick: addVideoFile }),
+      recs.length
+        ? ui.listRow({ icon: 'plus', tone: 'blue', title: 'Attach a recording', value: String(recs.length), onClick: attachSheet })
+        : ui.listRow({ icon: 'plus', tone: 'gray', title: 'Attach a recording', subtitle: 'None waiting on this device' }),
+      storeRow));
     schedulePoll(vids);
   }
   function videoRow(v, i) {
@@ -895,13 +893,16 @@ function renderEditor(root, ctx, id) {
     const row = (label, v, cls, hint) => h('div', { class: ['wr-trow', cls] }, h('span', null, label, hint ? h('span', { class: 'wr-thint' }, hint) : null), h('span', { class: 'num' }, v));
     ui.clear(totalsHost);
     h(totalsHost, null,
+      h('div', { class: 'wr-hero-top' },
+        h('span', { class: 'wr-hero-label' }, 'Per conductor'),
+        h('div', { class: 'wr-hero-value num' }, W.fmtTotal(t.totalM, units)),
+        h('div', { class: 'wr-hero-sub num' }, `${W.fmtTotal(t.totalM, imperial ? 'metric' : 'imperial')} · ${W.fmtTotal(t.runM, units)} measured`)),
       row('Run length', W.fmtTotal(t.runM, units), null, `${t.segmentCount} segment${t.segmentCount === 1 ? '' : 's'}`),
       t.dropsM ? row('Drops', W.fmtTotal(t.dropsM, units), null, `${t.dropCount} drop${t.dropCount === 1 ? '' : 's'}`) : null,
       t.boxesM ? row('Box makeup', W.fmtTotal(t.boxesM, units), null, `${t.boxCount} × ${W.fmtSeg(t.boxMakeupM, units)}`) : null,
       t.panelM ? row('Panel makeup', W.fmtTotal(t.panelM, units)) : null,
       t.wasteM ? row(`Waste ${t.wastePct}%`, W.fmtTotal(t.wasteM, units)) : null,
       row('Per conductor', W.fmtTotal(t.totalM, units), 'grand'),
-      h('div', { class: 'wr-tother muted num' }, W.fmtTotal(t.totalM, imperial ? 'metric' : 'imperial')),
       t.conductors.length ? h('div', { class: 'wr-tconds' }, t.conductors.map((c) => h('div', { class: 'wr-tcond' },
         h('div', { class: 'wr-trow' }, h('span', null, `${c.label}${c.count !== 1 ? ` × ${c.count}` : ''}`), h('strong', { class: 'num' }, W.fmtTotal(c.lengthM, units))),
         h('div', { class: 'muted wr-rolls' }, c.rolls ? [W.rollsLabel(c.rolls, units), W.leftoverLabel(c.rolls, units)].filter(Boolean).join(', ') : 'Cut to length')))) : null,
@@ -1028,57 +1029,53 @@ function renderEditor(root, ctx, id) {
     if (await deleteRun(ctx, run)) { removed = true; save.cancel(); nav('#/wireruns'); }
   };
 
-  const crumbName = h('span', null, run.name || 'Untitled run');
+  // A section: a small header (with an optional note or control on the right) over an inset card.
+  const section = (title, aside, ...body) => h('section', { class: 'wr-sec' },
+    h('div', { class: 'wr-sec-head' }, h('h2', null, title), aside || null),
+    h('div', { class: 'wr-sec-body' }, body));
+  const exportGroup = ui.listGroup({ header: 'Share and export', className: 'wr-export' },
+    ui.listRow({ icon: 'download', tone: 'blue', title: 'Download PDF', subtitle: 'The run report for whoever pulls the wire', onClick: downloadPdf }),
+    canShare ? ui.listRow({ icon: ICON_SHARE, tone: 'blue', title: 'Share PDF', onClick: sharePdf }) : null,
+    ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print', onClick: print }),
+    ui.listRow({ icon: ICON_TABLE, tone: 'green', title: 'Download CSV', subtitle: 'Segments and totals for a spreadsheet', onClick: downloadCsv }),
+    auth.can('estimates') ? ui.listRow({ icon: 'file-text', tone: 'orange', title: 'Add to estimate', subtitle: 'The wire for this run, priced from the price book', onClick: addToEstimate }) : null);
   const page = ui.page({
     title: run.name || 'Untitled run',
-    subtitle: h('span', null, h('a', { href: '#/wireruns' }, 'Wire runs'), ' / ', crumbName),
-    actions: [
-      ui.button('PDF', { icon: 'download', variant: 'primary', onClick: downloadPdf }),
-      ui.button('Duplicate', { icon: 'copy', onClick: duplicate }),
-      ui.button('Delete run', { icon: 'trash', variant: 'ghost danger', onClick: remove }),
-    ],
+    subtitle: [jobLabel(job()), run.location].filter(Boolean).join(' · ') || 'Not linked to a job',
+    back: { href: '#/wireruns', label: 'Wire runs' },
+    className: 'wr-run-page',
   },
   sizeList, typeList,
   h('div', { class: 'wr-layout' },
-    h('div', { class: 'stack' },
-      h('section', { class: 'card' }, h('h3', null, 'Details'), detailsHost),
-      h('section', { class: 'card' },
-        h('div', { class: 'wr-card-head' }, h('h3', null, 'Segments'), arNote),
+    h('div', { class: 'wr-main' },
+      section('Segments', arNote,
         segHost,
-        h('div', { class: 'row wr-add' },
-          ui.button('AR tape', { variant: 'primary', icon: ICON_AR, onClick: addFromAr }),
-          ui.button('Trace on a plan', { icon: 'pen', onClick: addFromPlan }),
-          ui.button('Type a length', { icon: 'edit', onClick: addManual })),
+        ui.listGroup({ className: 'wr-add wr-add-segs' },
+          ui.listRow({ icon: 'pen', tone: 'orange', title: 'Trace on a plan', subtitle: 'Tap along the route on a drawing', onClick: addFromPlan }),
+          ui.listRow({ icon: 'edit', tone: 'gray', title: 'Type a length', onClick: addManual })),
         recordToggle),
-      h('section', { class: 'card' },
-        h('div', { class: 'wr-card-head' }, h('h3', null, 'Videos'), h('span', { class: 'muted' }, 'Play back the run with a marker at each measured point')),
-        videoHost,
-        videoFoot),
-      h('section', { class: 'card' }, h('h3', null, 'Allowances'), allowHost),
-      h('section', { class: 'card' },
-        h('h3', null, run.wiringMethod === 'conduit' ? 'Conductors' : 'Cable and conductors'),
-        condHost,
-        h('div', { class: 'row wr-add' }, ui.button('Add conductor', { size: 'sm', icon: 'plus', onClick: () => { run.conductors.push(W.newConductor(run.wiringMethod)); drawConductors(); changed(); } }))),
-      h('section', { class: 'card' },
-        h('div', { class: 'wr-card-head' }, h('h3', null, 'Photos'), h('span', { class: 'muted' }, `${MAX_PHOTOS} max, resized to save space`)),
-        photoHost,
-        h('div', { class: 'row wr-add' }, ui.button('Add photos', { size: 'sm', icon: 'image', onClick: addPhotos }))),
-      h('section', { class: 'card' }, labeled('Notes', h('textarea', { rows: 4, placeholder: 'Route details, obstacles, who pulls it…', onInput: (e) => { run.notes = e.target.value; save(); } }, run.notes)))),
-    h('aside', { class: 'wr-side stack' },
-      h('section', { class: 'card' }, h('h3', null, 'Totals'), totalsHost),
-      h('section', { class: 'card stack' },
-        h('h3', null, 'Export'),
-        h('div', { class: 'wr-export' },
-          ui.button('Download PDF', { icon: 'download', onClick: downloadPdf }),
-          canShare ? ui.button('Share PDF', { icon: ICON_SHARE, onClick: sharePdf }) : null,
-          ui.button('Print', { icon: 'printer', onClick: print }),
-          ui.button('CSV', { icon: ICON_TABLE, onClick: downloadCsv }))),
-      auth.can('estimates') ? h('section', { class: 'card stack' },
-        h('h3', null, 'Estimate'),
-        h('p', { class: 'wr-p muted' }, 'Add the wire for this run to a draft estimate, priced from the price book.'),
-        ui.button('Add to estimate', { icon: 'file-text', onClick: addToEstimate })) : null)));
+      section('Details', null, h('div', { class: 'wr-card' }, detailsHost)),
+      section('Videos', h('span', { class: 'muted wr-sec-note' }, 'A marker at each measured point'), videoHost, videoFoot),
+      section('Allowances', null, h('div', { class: 'wr-card' }, allowHost)),
+      section(run.wiringMethod === 'conduit' ? 'Conductors' : 'Cable and conductors', null,
+        h('div', { class: 'wr-card' }, condHost,
+          h('div', { class: 'row wr-add-inline' }, ui.button('Add conductor', { size: 'sm', icon: 'plus', onClick: () => { run.conductors.push(W.newConductor(run.wiringMethod)); drawConductors(); changed(); } })))),
+      section('Photos', h('span', { class: 'muted wr-sec-note' }, `${MAX_PHOTOS} max, resized to save space`),
+        h('div', { class: 'wr-card' }, photoHost,
+          h('div', { class: 'row wr-add-inline' }, ui.button('Add photos', { size: 'sm', icon: 'image', onClick: addPhotos })))),
+      section('Notes', null, h('div', { class: 'wr-card' }, h('textarea', { class: 'input wr-notes', rows: 4, 'aria-label': 'Notes', placeholder: 'Route details, obstacles, who pulls it…', onInput: (e) => { run.notes = e.target.value; save(); } }, run.notes)))),
+    h('aside', { class: 'wr-side' },
+      h('section', { class: 'wr-hero', 'aria-label': 'Totals' }, totalsHost),
+      exportGroup,
+      ui.listGroup({ className: 'wr-more' },
+        ui.listRow({ icon: 'copy', tone: 'gray', title: 'Duplicate run', onClick: duplicate })),
+      ui.listGroup({ className: 'wr-danger' }, ui.listRow({ title: 'Delete run', danger: true, onClick: remove })))),
+  // The thing you do on a run in the field: measure it. Without AR it offers trace or type instead.
+  ui.actionBar({ label: 'AR tape', icon: ICON_AR, onClick: addFromAr, dataset: { primary: 'ar-tape' } },
+    { label: '', icon: 'download', title: 'Download PDF', onClick: downloadPdf }));
   root.append(page);
   const titleEl = page.querySelector('.page-head h1');
+  const navTitleEl = page.querySelector('.navbar-title');
 
   drawDetails();
   drawSegs();
@@ -1163,7 +1160,7 @@ function renderRecordings(root, ctx) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
   const host = h('div', { class: 'stack' });
-  const storageHost = h('div', { class: 'grid wr-stats' });
+  const storageHost = h('div', { class: 'wr-stats' });
   const listHost = h('div');
   const attachedHost = h('div');
   let showAll = false;
@@ -1177,10 +1174,11 @@ function renderRecordings(root, ctx) {
     const use = V.storageUse(recs, runs, (lid) => present.has(lid));
     const est = await R.storageEstimate();
     if (!alive) return;
-    ui.clear(storageHost).append(
-      ui.stat({ label: 'Waiting to attach', value: V.fmtBytes(use.unattachedBytes), hint: `${use.unattachedCount} recording${use.unattachedCount === 1 ? '' : 's'}` }),
-      ui.stat({ label: 'Attached, kept here', value: V.fmtBytes(use.attachedBytes), hint: `${use.attachedCount} video${use.attachedCount === 1 ? '' : 's'}` }),
-      ui.stat({ label: 'App storage', value: est?.usage != null ? V.fmtBytes(est.usage) : '—', hint: est?.quota ? `of about ${V.fmtBytes(est.quota)} this device allows` : 'The browser does not say how much room is left', tone: est?.quota && est.usage / est.quota > 0.8 ? 'accent' : undefined }));
+    const tight = est?.quota && est.usage / est.quota > 0.8;
+    ui.clear(storageHost).append(ui.listGroup({ header: 'Storage on this device', footer: "Recordings stay on this device until they're attached to a run; attached ones upload to the server in the background. Nothing here syncs to other devices by itself." },
+      ui.listRow({ icon: ICON_VIDEO, tone: 'purple', title: 'Waiting to attach', subtitle: `${use.unattachedCount} recording${use.unattachedCount === 1 ? '' : 's'}`, value: V.fmtBytes(use.unattachedBytes) }),
+      ui.listRow({ icon: 'link', tone: 'blue', title: 'Attached, kept here', subtitle: `${use.attachedCount} video${use.attachedCount === 1 ? '' : 's'}`, value: V.fmtBytes(use.attachedBytes) }),
+      ui.listRow({ icon: 'folder', tone: tight ? 'orange' : 'gray', title: 'App storage', subtitle: est?.quota ? `of about ${V.fmtBytes(est.quota)} this device allows` : 'The browser does not say how much room is left', value: est?.usage != null ? V.fmtBytes(est.usage) : '—', multiline: true })));
     drawAttached(runs, present);
   }
 
@@ -1304,12 +1302,12 @@ function renderRecordings(root, ctx) {
     } catch (e) { ui.toast(e?.message || "Couldn't keep that video", 'error', 6000); }
   }
 
-  h(host, null,
-    h('p', { class: 'wr-p muted' }, "Recordings stay on this device until they're attached to a run; attached ones upload to the server in the background. Nothing here syncs to other devices by itself."),
-    storageHost, listHost, attachedHost);
+  h(host, null, listHost, attachedHost, storageHost);
   root.append(ui.page({
     title: 'Videos on this device',
-    subtitle: h('span', null, h('a', { href: '#/wireruns' }, 'Wire runs'), ' / Videos on this device'),
+    subtitle: 'Recordings waiting to attach to a run, and the space they use',
+    back: { href: '#/wireruns', label: 'Wire runs' },
+    className: 'is-reading wr-rec-page',
   }, host));
   const redraw = () => { if (!alive) return; drawList(); drawStorage(); };
   redraw();

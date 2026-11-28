@@ -117,7 +117,7 @@ try {
   check('the runs list opens on the "Working on" job', filter === ids.job, filter);
   const names = await ev(`[...document.querySelectorAll('.wr-name')].map((n) => n.textContent)`);
   check('only the focused job runs are listed', names.includes('Video run') && (!ids.other || !names.includes('Other job run')), names.join(', '));
-  check('the list links to videos on this device with a count', await ev(`[...document.querySelectorAll('a.btn')].some((a) => /Videos on this device \\(1\\)/.test(a.textContent))`));
+  check('the list links to videos on this device with a count', await ev(`(() => { const r = document.querySelector('a.ios-row[href="#/wireruns/recordings"]'); return !!r && /Videos on this device/.test(r.textContent) && r.querySelector('.ios-row-value')?.textContent === '1'; })()`));
 
   await ev(`location.hash = '#/wireruns/recordings'`);
   await waitFor(`!!document.querySelector('.wr-vid-name')`);
@@ -204,7 +204,7 @@ try {
   await ev(`location.hash = '#/wireruns/${ids.runB}'`);
   await waitFor(`/AR ready/.test(document.querySelector('.wr-ar-note')?.textContent || '')`);
   check('with AR, the record switch shows and is on', await ev(`!document.querySelector('.wr-rec-toggle').hidden && document.querySelector('.wr-rec-toggle input').checked`));
-  const arTape = () => clickText('.wr-add button', /AR tape/);
+  const arTape = () => clickText('.action-bar button', /AR tape/); // the run's one big action
 
   await arTape();
   await waitFor(`!!document.querySelector('.dialog .wr-vid-choice')`);
@@ -250,7 +250,7 @@ try {
 
   // deleting the run takes its videos' bytes with it
   const localIds = await ev(`kelbe.store.get('wireRuns', ${JSON.stringify(ids.runB)}).videos.map((v) => v.localId)`);
-  await clickText('.page-head button', /Delete run/);
+  await clickText('.wr-danger button', /Delete run/);
   await waitFor(`/2 videos/.test(document.querySelector('.dialog')?.textContent || '')`);
   await clickText('.dialog button', /^Delete$/);
   await sleep(800);
