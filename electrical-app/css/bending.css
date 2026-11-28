@@ -2,21 +2,23 @@
 /* The bend picker: a picture of each bend with a short name, most-used first. Every kind is in view
    (wraps) and big enough to hit with a gloved finger. The art (js/lib/bend-art.js) draws in
    currentColor, so it follows the text colour in both themes. */
-.bend-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--s2); margin-bottom: var(--s3); }
+.bend-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--s2); margin-bottom: var(--s3); }
 @media (max-width: 760px) { .bend-picks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 340px) { .bend-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .bend-pick {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 80px;
-  padding: var(--s2) 4px 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
-  color: var(--text); font: inherit; cursor: pointer; transition: border-color var(--t-fast), background var(--t-fast);
+  padding: var(--s2) 4px 6px; border: 0; border-radius: var(--r-group); background: var(--surface);
+  color: var(--text); font: inherit; cursor: pointer; transition: box-shadow var(--t-fast), background var(--t-fast), transform var(--t-fast);
+  -webkit-tap-highlight-color: transparent;
 }
-.bend-pick:hover { border-color: var(--border-input); }
+@media (hover: hover) { .bend-pick:hover { background: var(--surface-2); } }
+.bend-pick:active { transform: scale(.97); }
 .bend-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.bend-pick[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent-fill); }
+.bend-pick[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-fill); }
 .bend-pick-art { display: block; width: 100%; max-width: 76px; }
 .bend-pick[aria-selected="true"] .bend-pick-art { color: var(--accent); }
 .bend-art { display: block; width: 100%; height: auto; }
-.bend-pick-name { font-size: var(--fs-xs); font-weight: 650; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.bend-pick-name { font-size: var(--fs-footnote); font-weight: 600; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .bend-pick { min-height: 70px; padding: 6px 2px 5px; } }
 .bend-art .ba-pipe { fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
 .bend-art .ba-pipe.ba-thin { stroke-width: 2.6; }
@@ -29,19 +31,19 @@
 .bend-about .bend-blurb { margin-top: var(--s2); }
 .bend-body { display: flex; flex-direction: column; gap: var(--s4); }
 
-/* units switch in the page header */
-.bend-units { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-pill); }
-.bend-units button { border: 0; background: transparent; min-width: 48px; height: 34px; border-radius: var(--r-pill); font-weight: 700; color: var(--text-muted); cursor: pointer; }
-.bend-units button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
+/* units: a segmented control under the pipe choice */
+.bend-units-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--tap); }
+.bend-units { width: 180px; flex: none; }
 
 /* pipe and bender bar */
-.bend-setup { display: flex; flex-direction: column; gap: var(--s3); }
+.bend-setup { display: flex; flex-direction: column; gap: var(--s3); border: 0; box-shadow: none; border-radius: var(--r-group); }
 .bend-setup-row { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: start; }
 @media (max-width: 760px) { .bend-setup-row { grid-template-columns: 1fr 1fr; } .bend-setup-row .wide { grid-column: 1 / -1; } }
 
 /* bender choice is demoted: the marks + visual use the standard deduction; this is the quiet way in */
-.bend-advanced { border-top: 1px solid var(--border); padding-top: var(--s2); }
-.bend-advanced summary { cursor: pointer; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); list-style: none; }
+.bend-advanced { border-top: .5px solid var(--separator); padding-top: var(--s2); }
+.bend-advanced summary { cursor: pointer; min-height: var(--tap); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--s3); list-style: none; }
+.bend-advanced summary::before { grid-row: 1 / span 2; }
 .bend-advanced summary::-webkit-details-marker { display: none; }
 .bend-advanced summary::before {
   content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
@@ -49,7 +51,7 @@
 }
 .bend-advanced[open] summary::before { transform: rotate(45deg); }
 .bend-adv-using { font-weight: 650; color: var(--text); }
-.bend-adv-cta { font-size: var(--fs-xs); font-weight: 600; color: var(--accent); margin-left: auto; }
+.bend-adv-cta { grid-column: 2; font-size: var(--fs-subhead); font-weight: 600; color: var(--accent); }
 .bend-advanced-body { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s3); }
 .bend-setup-meta { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; font-size: var(--fs-xs); color: var(--text-muted); }
 .bend-verify { display: inline-flex; gap: 6px; align-items: center; color: var(--warning); font-size: var(--fs-xs); font-weight: 600; }
@@ -98,29 +100,54 @@ select.bend-input { font-size: var(--fs-base); }
 .bend-counter .bend-input { text-align: center; max-width: 110px; }
 .bend-step { min-width: 52px; min-height: 52px; border-radius: var(--r-md); border: 1px solid var(--border-input); background: var(--surface-2); color: var(--text); font-size: 24px; font-weight: 700; cursor: pointer; }
 
-/* layout: inputs left, results right; stacked on narrow screens */
+/* layout: inputs left, the answer and drawings right. Narrow screens stack it with the answer (the
+   marks, .bend-hero) on top, then the pipe and inputs, then the drawings and steps. */
 .bend-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--s4); align-items: start; }
-@media (max-width: 1000px) { .bend-layout { grid-template-columns: 1fr; } }
-.bend-form { display: flex; flex-direction: column; gap: var(--s4); }
+.bend-main, .bend-side { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.bend-main > .calc-cat { margin-top: var(--s2); margin-bottom: -6px; }
+.bend-main > .calc-cat:first-child { margin-top: 0; }
+@media (max-width: 1000px) {
+  .bend-layout { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .bend-side { display: contents; }
+  .bend-hero { order: -1; }
+  .bend-main { order: 0; }
+  .bend-out { order: 1; margin-top: var(--s2); }
+  .bend-pull .bend-out { order: -1; margin-top: 0; }
+}
+.bend-hero { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; scroll-margin-top: calc(var(--navbar, 44px) + var(--s3)); }
+.bend-hero:empty { display: none; }
+.bend-form { display: flex; flex-direction: column; gap: var(--s4); border: 0; box-shadow: none; border-radius: var(--r-group); }
 .bend-form .bend-fields { grid-template-columns: 1fr; }
 .bend-blurb { margin: 0; color: var(--text-muted); }
 .bend-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .bend-actions .btn { height: 48px; padding: 0 var(--s5); font-size: var(--fs-base); }
 .bend-ref .calc-lines tr { color: var(--text); }
 .bend-out { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.bend-more { margin: var(--s2) 0 0; }
+.bend-tools .ios-group:last-child { margin-bottom: 0; }
+.bend-other { flex-wrap: nowrap; }
+.bend-other .bend-input { flex: 1; min-width: 0; }
+.bend-other .btn { min-height: 52px; }
 
 /* results */
 .bend-warn { background: var(--warning-soft); border-color: transparent; display: flex; flex-direction: column; gap: var(--s2); }
 .bend-warn .row { flex-wrap: nowrap; align-items: flex-start; }
 .bend-warn svg { color: var(--warning); flex: none; margin-top: 2px; }
 .bend-tiles { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.bend-tile { background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--accent-fill); border-radius: var(--r-md); padding: var(--s3); box-shadow: var(--shadow-card); }
-.bend-tile.ref { border-left-color: var(--border-input); }
+.bend-tile { position: relative; background: var(--surface); border: 0; border-radius: 20px; padding: var(--s3) var(--s4) var(--s3) calc(var(--s4) + 4px); box-shadow: var(--shadow-card); overflow: hidden; }
+.bend-tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--accent-fill); }
+.bend-tile.ref::before { background: var(--fill-strong); }
 .bend-tile-head { display: flex; justify-content: space-between; gap: var(--s2); font-size: var(--fs-xs); font-weight: 650; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .bend-sym { text-transform: none; letter-spacing: 0; color: var(--accent); }
-.bend-tile-val { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 750; letter-spacing: -0.02em; margin: 4px 0 2px; }
+.bend-tile-val { font-family: var(--font-display); font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 700; letter-spacing: -0.02em; margin: 4px 0 2px; }
+@media (max-width: 520px) { .bend-tile-val { font-size: 34px; line-height: 40px; } }
 .bend-tile-sub { font-size: var(--fs-xs); }
-.bend-diagram-card { padding: var(--s4); overflow: hidden; }
+.bend-diagram-card { padding: var(--s4); overflow: hidden; border: 0; border-radius: var(--r-group); }
+.bend-steps { border: 0; border-radius: var(--r-group); }
+.bend-warn { border-radius: var(--r-group); }
+.bend-marks { margin: 0; }
+.bend-marks-pipes { display: flex; flex-direction: column; gap: var(--s3); }
+.bend-mark-at { color: var(--text); font-weight: 700; font-size: var(--fs-headline); }
 .bend-diagrams { display: flex; flex-direction: column; gap: var(--s2); }
 .bend-cap { font-size: var(--fs-xs); font-weight: 650; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
 .bend-cap-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
@@ -133,11 +160,17 @@ select.bend-input { font-size: var(--fs-base); }
 .bend-steps ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
 .bend-steps li::marker { font-weight: 700; color: var(--accent); }
 .bend-filter { margin-bottom: var(--s3); gap: var(--s3); }
-.bend-row-actions { flex-wrap: nowrap; gap: 2px; justify-content: flex-end; }
-.bend-row-actions .btn.sm.icon { width: 44px; height: 44px; }
-.bend-saved .list-row { align-items: flex-start; }
-.bend-saved-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.bend-saved-marks { font-size: var(--fs-sm); font-weight: 650; color: var(--accent); margin-top: 2px; }
+.bend-filter-row { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); font-size: var(--fs-subhead); color: var(--text-muted); }
+.bend-filter-row .bend-input { flex: 1; min-width: 0; min-height: var(--tap); font-weight: 600; font-size: var(--fs-body); border-radius: var(--r-group); border: 0; background: var(--surface); }
+.bend-row-art { flex: none; width: 44px; display: grid; place-items: center; color: var(--text); }
+.bend-row-art .bend-art { width: 44px; }
+.bend-saved-marks { display: block; font-size: var(--fs-subhead); font-weight: 600; color: var(--accent); margin-top: 2px; }
+.bend-builtin-head { display: flex; flex-direction: column; gap: var(--s2); margin: var(--s2) 0 var(--s2); }
+.bend-builtin-filter { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+.bend-builtin-filter .bend-input { min-height: var(--tap); font-size: var(--fs-body); border: 0; border-radius: var(--r-group); }
+.bend-copy-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 600; font-size: var(--fs-subhead); }
+.bend-none-note { margin: 0 var(--s4) var(--s5); }
+.bend-empty { padding: 0 var(--s4); }
 .bend-src { font-size: var(--fs-xs); }
 .bend-pull-list .title { font-size: var(--fs-lg); }
 .bend-cal-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: var(--s3); }

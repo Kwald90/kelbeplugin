@@ -10,6 +10,7 @@ import { getArSupport, measurePath, isCancelled } from '../lib/ar-measure.js';
 import { photoStrip } from '../lib/safety-capture.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
 import { bendArt } from '../lib/bend-art.js';
+import { resultPeek } from '../lib/result-peek.js';
 
 /** Load the shared photo-strip styles (css/safety.css) the first time a bend photo UI is shown. */
 function ensureSafetyStyles() {
@@ -451,6 +452,7 @@ function benderBar(rerender) {
       { hint: `Code minimum for this size: ${fmt(b.minRadiusM)}` }));
     return h('section', { class: 'card bend-setup' },
       h('div', { class: 'bend-setup-row' }, mainRow),
+      unitsRow(),
       pvcNote(b));
   }
 
@@ -491,8 +493,12 @@ function benderBar(rerender) {
         ui.button('Calibrate a bender', { size: 'sm', icon: 'wrench', onClick: () => calibrateSheet(rerender) }))));
   return h('section', { class: 'card bend-setup' },
     h('div', { class: 'bend-setup-row' }, mainRow),
+    unitsRow(),
     advanced);
 }
+
+/** Units for every length on the screen, under the pipe choice. */
+const unitsRow = () => h('div', { class: 'bend-units-row' }, h('span', { class: 'bend-label' }, 'Lengths in'), unitsToggle(() => ctx.route()));
 
 function pvcNote(b) {
   return h('details', { class: 'bend-pvc', open: true },
@@ -534,20 +540,21 @@ function markTiles(result) {
   }));
 }
 
-function marksTable(result) {
+/** Many marks (or several pipes): an inset list of marks, grouped per pipe, distance on the right. */
+function marksList(result) {
   const rows = result.marks.map((m, i, all) => {
     const prevSame = [...all.slice(0, i)].reverse().find((q) => q.pipe === m.pipe);
     return { ...m, gap: prevSame ? snap(m.atM) - snap(prevSame.atM) : null };
   });
-  return ui.table({
-    columns: [
-      { key: 'label', label: 'Mark', render: (m) => h('strong', null, m.label) },
-      { key: 'at', label: result.reference === 'end' ? 'From the end' : 'From mark 1', align: 'right', render: (m) => fmt(m.atM) },
-      { key: 'gap', label: 'From last', align: 'right', render: (m) => (m.gap ? fmt(m.gap) : '—') },
-      { key: 'bend', label: 'Bend', render: (m) => [m.angleDeg ? deg(m.angleDeg) : '', SYMBOL_TEXT[m.symbol] && m.symbol !== 'tick' ? ` ${SYMBOL_TEXT[m.symbol]}` : '', m.note ? ` · ${m.note}` : ''].join('') || '—' },
-    ],
-    rows,
+  const row = (m) => ui.listRow({
+    title: h('strong', null, m.label),
+    subtitle: [m.angleDeg ? deg(m.angleDeg) : null, SYMBOL_TEXT[m.symbol] && m.symbol !== 'tick' ? SYMBOL_TEXT[m.symbol] : null, m.note || null, m.gap ? `${fmt(m.gap)} from last` : null].filter(Boolean).join(' · ') || null,
+    value: h('span', { class: 'bend-mark-at num' }, fmt(m.atM)),
   });
+  const ref = result.reference === 'end' ? 'from the end' : 'from mark 1';
+  const pipes = [...new Set(rows.map((m) => m.pipe).filter((p) => p != null))];
+  if (!pipes.length) return ui.listGroup({ header: `Marks, ${ref}`, className: 'bend-marks' }, rows.map(row));
+  return h('div', { class: 'bend-marks-pipes' }, pipes.map((p) => ui.listGroup({ header: `Pipe ${p}, ${ref}`, className: 'bend-marks' }, rows.filter((m) => m.pipe === p).map(row))));
 }
 
 // Which bend kind last auto-played, so the animation plays once when you pick a bend but doesn't
@@ -581,21 +588,54 @@ function diagrams(result, odM, width) {
     used.length ? h('div', { class: 'bend-legend' }, used.map((s) => h('span', null, `${SYMBOL_TEXT[s]?.split(' ')[0] || ''} ${SYMBOL_NAMES[s]}`))) : null);
 }
 
+/**
+ * The results, in two parts. `hero`: any warnings and the marks to put on the pipe (the answer, on
+ * top). `rest`: the figures, the diagrams drawn to scale and how to bend it.
+ */
 function resultsView(result, bender, width) {
-  const minis = result.figures.map((fg) => h('div', { class: 'calc-mini' }, h('span', null, fg.label), h('strong', { class: 'num' }, figureValue(fg))));
-  return [
-    result.warnings.length ? h('div', { class: 'card bend-warn', role: 'alert' }, result.warnings.map((w) => h('div', { class: 'row' }, ui.icon('alert', 16), h('span', null, w)))) : null,
-    markTiles(result),
-    h('div', { class: 'calc-minis' }, minis, h('div', { class: 'calc-mini' }, h('span', null, 'Degrees in this piece'), h('strong', { class: 'num' }, deg(result.degrees)))),
-    h('div', { class: 'card bend-diagram-card' }, diagrams(result, bender.odM, width)),
-    result.pipes || result.marks.length > 6 ? marksTable(result) : null,
-    h('div', { class: 'card bend-steps' }, h('h3', null, 'How to bend it'), h('ol', null, result.steps.map((s) => h('li', null, s)))),
-  ];
+  const figures = [...result.figures.map((fg) => [fg.label, figureValue(fg)]), ['Degrees in this piece', deg(result.degrees)]];
+  return {
+    hero: [
+      result.warnings.length ? h('div', { class: 'card bend-warn', role: 'alert' }, result.warnings.map((w) => h('div', { class: 'row' }, ui.icon('alert', 16), h('span', null, w)))) : null,
+      markTiles(result) || marksList(result),
+    ].filter(Boolean),
+    rest: [
+      h('div', { class: 'card bend-diagram-card' }, diagrams(result, bender.odM, width)),
+      h('div', { class: 'calc-minis bend-figures' }, figures.map(([k, v]) => h('div', { class: 'calc-mini' }, h('span', null, k), h('strong', { class: 'num' }, v)))),
+      h('div', { class: 'card bend-steps' }, h('h3', null, 'How to bend it'), h('ol', null, result.steps.map((s) => h('li', null, s)))),
+    ],
+  };
 }
+
+/** The marks in one line for the pinned peek: "640 mm · 940 mm". */
+const marksLine = (result) => {
+  const shown = result.marks.filter((m) => m.symbol !== 'tick').slice(0, 3);
+  const list = (shown.length ? shown : result.marks.slice(0, 3)).map((m) => fmt(m.atM));
+  return list.join(' · ') + (result.marks.length > list.length ? ' …' : '');
+};
 
 // ---------------------------------------------------------------------------
 // Calculator screen
 // ---------------------------------------------------------------------------
+
+/** The bending tools that are not the calculator itself: a sheet of rows. */
+function toolsSheet() {
+  const go = (href) => () => { s.close(); ctx.nav(href); };
+  const saved = store.count('bends');
+  const mine = userProfiles().length;
+  const s = ui.openSheet({
+    title: 'Bending tools',
+    body: h('div', { class: 'bend-tools' },
+      ui.listGroup({ header: 'Measure' },
+        ui.listRow({ icon: ICON_AR, tone: 'blue', title: 'Measure (AR)', subtitle: 'A real length with the camera', onClick: () => { s.close(); openArMeasure(); } }),
+        ui.listRow({ icon: 'ruler', tone: 'teal', title: 'Level', subtitle: 'Bubble level and angle gauge', onClick: () => { s.close(); levelSheet(); } })),
+      ui.listGroup({ header: 'Your bends and benders' },
+        ui.listRow({ icon: 'list', tone: 'orange', title: 'Saved bends', value: saved ? String(saved) : null, onClick: go('#/bending/saved') }),
+        ui.listRow({ icon: 'wrench', tone: 'gray', title: 'My benders', value: mine ? String(mine) : null, onClick: go('#/bending/profiles') }),
+        ui.listRow({ icon: 'wrench', tone: 'purple', title: 'Calibrate a bender', subtitle: 'Bend a test 90 and save its real take-up', onClick: () => { s.close(); calibrateSheet(() => ctx.route()); } }))),
+  });
+  return s;
+}
 
 function calculatorView(root) {
   primeAr(); // resolve AR support now, so the Measure (AR) tap can start WebXR in the gesture
@@ -603,13 +643,11 @@ function calculatorView(root) {
   const body = h('div', { class: 'bend-body' });
   const page = ui.page({
     title: 'Pipe bending',
-    subtitle: state.editing ? `Editing "${state.editing.name}"` : 'Marks for the pipe, drawn to scale. Results update as you type.',
-    actions: [
-      unitsToggle(() => rerenderAll()),
-      ui.button('Level', { icon: 'ruler', onClick: () => levelSheet() }),
-      ui.button('Measure (AR)', { icon: ICON_AR, onClick: () => openArMeasure() }),
-      ui.button('Saved bends', { icon: 'list', href: '#/bending/saved' }),
-      ui.button('My benders', { icon: 'wrench', href: '#/bending/profiles' }),
+    subtitle: state.editing ? `Editing "${state.editing.name}"` : 'Marks for the pipe, drawn to scale',
+    className: 'bend-page',
+    trailing: [
+      ui.navButton({ icon: 'list', label: 'Saved bends', href: '#/bending/saved' }),
+      ui.navButton({ icon: 'more', label: 'Bending tools: measure, level, benders', onClick: toolsSheet }),
     ],
   },
   bendPicker(kind, (id) => {
@@ -628,40 +666,60 @@ function calculatorView(root) {
     ui.clear(body);
     if (kind === 'pull') { body.append(pullView()); return; }
     const f = formFor(kind);
-    const out = h('div', { class: 'bend-out', 'aria-live': 'polite' });
+    const hero = h('div', { class: 'bend-hero', 'aria-live': 'polite' });
+    const out = h('div', { class: 'bend-out' });
+    const peek = resultPeek(ui, hero);
     const formHost = h('div');
     const calc = () => {
       remember();
-      ui.clear(out);
+      ui.clear(hero); ui.clear(out);
       const { input, errors, bender } = siInputs(kind, f);
-      if (errors.length) { out.append(h('div', { class: 'card calc-result warn' }, h('div', { class: 'calc-label' }, 'Check the inputs'), h('ul', { class: 'calc-why' }, errors.map((e) => h('li', null, e))))); current = null; return; }
+      if (errors.length) {
+        hero.append(h('div', { class: 'card calc-result warn' }, h('div', { class: 'calc-label' }, 'Check the inputs'), h('ul', { class: 'calc-why' }, errors.map((e) => h('li', null, e)))));
+        current = null; peek.set(null); return;
+      }
       try {
         const result = B.compute(kind, input, calcOpts(bender.prof, state.chart));
         current = { kind, input, result, bender, form: structuredClone(f) };
-        out.append(...resultsView(result, bender, (out.clientWidth || lastWidth || 640) - 34).filter(Boolean));
+        const v = resultsView(result, bender, (out.clientWidth || lastWidth || 640) - 34);
+        hero.append(...v.hero);
+        out.append(...v.rest);
+        peek.set({ label: `${KINDS[kind].short} marks`, value: marksLine(result), note: result.warnings.length ? 'Check' : '', tone: result.warnings.length ? 'fail' : '' });
       } catch (err) {
-        current = null;
+        current = null; peek.set(null);
         if (!(err instanceof B.BendError)) console.error(err);
-        out.append(h('div', { class: 'card calc-result warn' }, h('div', { class: 'calc-label' }, 'Can\'t bend that'), h('p', null, err.message)));
+        hero.append(h('div', { class: 'card calc-result warn' }, h('div', { class: 'calc-label' }, 'Can\'t bend that'), h('p', null, err.message)));
       }
     };
     const redraw = () => { ui.clear(formHost); formHost.append(formView(kind, f, calc, redraw)); calc(); };
     const rerender = () => draw();
     rerender.calc = calc;
     const k = KINDS[kind];
+    const saveLabel = state.editing ? 'Save changes' : 'Save bend';
+    const close = () => { if (!state.editing) delete state.forms[kind]; state.editing = null; remember(); rerenderAll(); };
     body.append(
-      benderBar(rerender),
       h('div', { class: 'bend-layout' },
-        h('form', { class: 'card bend-form', onSubmit: (e) => e.preventDefault() },
-          formHost,
-          h('div', { class: 'bend-actions' },
-            ui.button(state.editing ? 'Save changes' : 'Save', { variant: 'primary', icon: 'save', onClick: () => saveSheet() }),
-            state.editing ? ui.button('Save as new', { icon: 'copy', onClick: () => saveSheet({ asNew: true }) }) : null,
-            ui.button('Print', { icon: 'printer', onClick: () => (current ? printBend(current, state.editing) : ui.toast('Fix the inputs first', 'error')) }),
-            ui.button(state.editing ? 'Close' : 'Reset', { variant: 'ghost', onClick: () => { if (!state.editing) delete state.forms[kind]; state.editing = null; remember(); rerenderAll(); } })),
-          h('details', { class: 'bend-ref bend-about' }, h('summary', null, 'About this bend'), h('p', { class: 'bend-blurb' }, k.blurb)),
-          offsetReference(kind)),
-        out));
+        h('div', { class: 'bend-main' },
+          h('h2', { class: 'calc-cat' }, 'Pipe'),
+          benderBar(rerender),
+          h('h2', { class: 'calc-cat' }, k.label),
+          h('form', { class: 'card bend-form', onSubmit: (e) => e.preventDefault() },
+            formHost,
+            h('details', { class: 'bend-ref bend-about' }, h('summary', null, 'About this bend'), h('p', { class: 'bend-blurb' }, k.blurb)),
+            offsetReference(kind)),
+          ui.listGroup({ className: 'bend-more' },
+            state.editing ? ui.listRow({ icon: 'copy', tone: 'blue', title: 'Save as a new bend', onClick: () => saveSheet({ asNew: true }) }) : null,
+            ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print or save as PDF', onClick: () => (current ? printBend(current, state.editing) : ui.toast('Fix the inputs first', 'error')) }),
+            ui.listRow({ icon: state.editing ? 'x' : 'undo', tone: 'gray', title: state.editing ? `Close "${state.editing.name}"` : 'Start over', subtitle: state.editing ? 'Back to a new bend; the saved one stays saved' : 'Clear the numbers for this bend', onClick: close }),
+            state.editing ? ui.listRow({ title: 'Delete saved bend', danger: true, onClick: async () => {
+              const ed = state.editing;
+              if (!(await ui.confirmDialog(`Delete "${ed.name}"?`, { okLabel: 'Delete' }))) return;
+              store.remove('bends', ed.id); state.editing = null; remember(); ui.toast('Deleted'); rerenderAll();
+            } }) : null)),
+        h('div', { class: 'bend-side' }, hero, out)),
+      peek.el,
+      ui.actionBar({ label: saveLabel, icon: 'save', onClick: () => saveSheet(), dataset: { primary: 'save-bend' } },
+        { label: '', icon: 'printer', title: 'Print', onClick: () => (current ? printBend(current, state.editing) : ui.toast('Fix the inputs first', 'error')) }));
     formHost.append(formView(kind, f, calc, redraw));
     calc();
     // Redraw the diagrams at the column's real width, so text stays readable on a phone.
@@ -680,6 +738,7 @@ function calculatorView(root) {
 
 let current = null; // { kind, input, result, bender, form } for save and print
 
+/** Inches or millimetres, for every length on the bending screens (a segmented control). */
 function unitsToggle(onChange) {
   const set = (u) => {
     if (u === units) return;
@@ -699,9 +758,7 @@ function unitsToggle(onChange) {
     remember();
     onChange();
   };
-  return h('div', { class: 'bend-units', role: 'group', 'aria-label': 'Units' },
-    h('button', { type: 'button', 'aria-pressed': String(units === 'imperial'), onClick: () => set('imperial') }, 'in'),
-    h('button', { type: 'button', 'aria-pressed': String(units === 'metric'), onClick: () => set('metric') }, 'mm'));
+  return ui.segmented([{ id: 'imperial', label: 'Inches' }, { id: 'metric', label: 'mm' }], units, set, { label: 'Units', className: 'bend-units' });
 }
 
 function offsetReference(kind) {
@@ -812,41 +869,59 @@ function computeSaved(b) {
 function savedView(root) {
   const jobId = ctx.query.jobId || '';
   let q = '';
-  const listHost = h('div');
+  const listHost = h('div', { class: 'bend-saved' });
+  const newBend = () => { state.editing = null; ctx.nav('#/bending/' + (state.kind === 'pull' ? 'offset' : state.kind)); };
+  const print = (b) => { const c = computeSaved(b); if (c) printBend(c, b); else ui.toast('This bend no longer computes', 'error'); };
+  const duplicate = (b) => {
+    const { id, createdAt, updatedAt, ...rest } = b;
+    const copy = store.add('bends', { ...structuredClone(rest), name: `${b.name} (copy)` });
+    ui.toast(`Duplicated as "${copy.name}"`, 'success');
+  };
+  const remove = async (b) => {
+    if (await ui.confirmDialog(`Delete "${b.name}"?`, { okLabel: 'Delete' })) { store.remove('bends', b.id); if (state.editing?.id === b.id) state.editing = null; ui.toast('Deleted'); }
+  };
   const draw = () => {
     ui.clear(listHost);
     const needle = q.trim().toLowerCase();
-    const rows = store.list('bends', (b) => (!jobId || b.jobId === jobId) && (!needle || [b.name, kindLabel(b.kind), jobName(b.jobId), b.notes].some((s) => String(s || '').toLowerCase().includes(needle))));
+    const rows = store.list('bends', (b) => (!jobId || b.jobId === jobId) && (!needle || [b.name, kindLabel(b.kind), jobName(b.jobId), b.notes].some((s) => String(s || '').toLowerCase().includes(needle))))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     if (!rows.length) {
-      listHost.append(ui.empty({ icon: 'wrench', title: jobId ? 'No bends saved for this job' : needle ? 'Nothing matches' : 'No saved bends yet', text: 'Work out a bend, then Save it with a name and a job.', action: ui.button('New bend', { variant: 'primary', icon: 'plus', href: '#/bending' }) }));
+      listHost.append(ui.empty({ icon: 'wrench', title: jobId ? 'No bends saved for this job' : needle ? 'Nothing matches' : 'No saved bends yet', text: needle ? 'Try a name, a bend type or a job number.' : 'Work out a bend, then Save it with a name and a job.', action: needle ? null : ui.button('New bend', { variant: 'primary', icon: 'plus', onClick: newBend }) }));
       return;
     }
-    // Cards rather than a table, so the actions stay in reach on a phone.
-    listHost.append(h('div', { class: 'list bend-saved' }, rows.map((b) => {
+    // Rows: tap opens the bend in the calculator; swipe to print, duplicate or delete (all three are
+    // also on the open bend: Print, Save as a new bend, Delete saved bend).
+    listHost.append(ui.listGroup({ header: `${rows.length} bend${rows.length === 1 ? '' : 's'}`, footer: 'Swipe a bend left to print, duplicate or delete it.' }, rows.map((b) => {
       const marks = b.result?.marks || [];
-      return h('div', { class: 'list-row click', tabindex: 0, onClick: () => ctx.nav('#/bending/open/' + b.id), onKeydown: (e) => { if (e.key === 'Enter') ctx.nav('#/bending/open/' + b.id); } },
-        h('div', { class: 'grow bend-saved-main' },
-          h('div', { class: 'title' }, b.name),
-          h('div', { class: 'meta' }, [kindLabel(b.kind), `${B.conduitLabel(b.conduit?.type)} ${B.tradeSizeLabel(b.conduit?.tradeSize)}`, b.jobId ? jobName(b.jobId) : null, ui.fmtDate(b.updatedAt)].filter(Boolean).join(' · ')),
-          marks.length ? h('div', { class: 'bend-saved-marks num' }, marks.slice(0, 6).map((m) => fmt(m.atM)).join('  ·  ') + (marks.length > 6 ? '  …' : '')) : null),
-        h('div', { class: 'row bend-row-actions', onClick: (e) => e.stopPropagation(), onKeydown: (e) => e.stopPropagation() },
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'printer', title: 'Print', onClick: () => { const c = computeSaved(b); if (c) printBend(c, b); else ui.toast('This bend no longer computes', 'error'); } }),
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'copy', title: 'Duplicate', onClick: () => {
-            const { id, createdAt, updatedAt, ...rest } = b;
-            const copy = store.add('bends', { ...structuredClone(rest), name: `${b.name} (copy)` });
-            ui.toast(`Duplicated as "${copy.name}"`, 'success');
-          } }),
-          ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Delete', onClick: async () => {
-            if (await ui.confirmDialog(`Delete "${b.name}"?`, { okLabel: 'Delete' })) { store.remove('bends', b.id); if (state.editing?.id === b.id) state.editing = null; ui.toast('Deleted'); }
-          } })));
+      const art = h('span', { class: 'bend-row-art', 'aria-hidden': 'true' });
+      art.innerHTML = bendArt(b.kind);
+      return ui.listRow({
+        leading: art,
+        title: b.name,
+        subtitle: h('span', null,
+          [kindLabel(b.kind), `${B.conduitLabel(b.conduit?.type)} ${B.tradeSizeLabel(b.conduit?.tradeSize)}`, b.jobId ? jobName(b.jobId) : null, ui.fmtDate(b.updatedAt)].filter(Boolean).join(' · '),
+          marks.length ? h('span', { class: 'bend-saved-marks num' }, marks.slice(0, 6).map((m) => fmt(m.atM)).join('  ·  ') + (marks.length > 6 ? '  …' : '')) : null),
+        multiline: true,
+        href: '#/bending/open/' + b.id, dataset: { bend: b.id },
+        swipe: [
+          { label: 'Print', icon: 'printer', tone: 'info', onClick: () => print(b) },
+          { label: 'Copy', icon: 'copy', tone: 'neutral', ariaLabel: `Duplicate ${b.name}`, onClick: () => duplicate(b) },
+          { label: 'Delete', icon: 'trash', tone: 'danger', onClick: () => remove(b) },
+        ],
+      });
     })));
   };
-  const jobPick = h('select', { class: 'bend-input', 'aria-label': 'Job', onChange: (e) => ctx.nav(e.target.value ? `#/bending/saved?jobId=${encodeURIComponent(e.target.value)}` : '#/bending/saved') },
+  const jobPick = h('select', { class: 'bend-input bend-job-pick', 'aria-label': 'Job', onChange: (e) => ctx.nav(e.target.value ? `#/bending/saved?jobId=${encodeURIComponent(e.target.value)}` : '#/bending/saved') },
     jobOptions().map((o) => h('option', { value: o.value, selected: o.value === jobId }, o.value ? o.label : 'All jobs')));
   root.append(ui.page(
-    { title: 'Saved bends', subtitle: jobId ? `For ${jobName(jobId)}` : 'Every bend you saved, newest first', actions: [ui.button('Back to bending', { icon: 'wrench', href: '#/bending' }), ui.button('New bend', { variant: 'primary', icon: 'plus', onClick: () => { state.editing = null; ctx.nav('#/bending/' + (state.kind === 'pull' ? 'offset' : state.kind)); } })] },
-    h('div', { class: 'row bend-filter' }, ui.searchBox('Search bends', (v) => { q = v; draw(); }), h('label', { class: 'bend-field inline' }, h('span', { class: 'bend-label' }, 'Job'), jobPick)),
-    listHost));
+    {
+      title: 'Saved bends', subtitle: jobId ? `For ${jobName(jobId)}` : 'Every bend you saved, newest first', className: 'is-reading bend-saved-page',
+      back: { href: '#/bending', label: 'Bending' },
+      search: ui.searchField({ placeholder: 'Bends, jobs, notes', label: 'Search bends', onInput: (v) => { q = v; draw(); } }),
+    },
+    h('label', { class: 'bend-filter-row' }, h('span', null, 'Job'), jobPick),
+    listHost,
+    ui.actionBar({ label: 'New bend', icon: 'plus', onClick: newBend })));
   draw();
   return store.on('bends', draw);
 }
@@ -920,16 +995,17 @@ function printBend(cur, meta) {
 
 function pullView() {
   const list = load('pull', []);
-  const wrap = h('div', { class: 'bend-layout' });
+  const wrap = h('div', { class: 'bend-layout bend-pull' });
   const save = () => keep('pull', list);
   const out = h('div', { class: 'bend-out' });
-  const rows = h('div', { class: 'list bend-pull-list' });
+  const rows = h('div', { class: 'bend-pull-list' });
   const draw = () => {
     ui.clear(rows); ui.clear(out);
-    if (!list.length) rows.append(h('div', { class: 'list-row muted' }, 'Add each bend between the two pull points.'));
-    list.forEach((b, i) => rows.append(h('div', { class: 'list-row' },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, deg(b.deg)), b.label ? h('div', { class: 'meta' }, b.label) : null),
-      ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'x', title: 'Remove', onClick: () => { list.splice(i, 1); save(); draw(); } }))));
+    rows.append(ui.listGroup({ header: list.length ? `${list.length} bend${list.length === 1 ? '' : 's'} in this pull` : 'Bends in this pull', footer: list.length ? null : 'Add each bend between the two pull points.' },
+      list.map((b, i) => ui.listRow({
+        title: h('strong', { class: 'num' }, deg(b.deg)), subtitle: b.label || null,
+        accessory: ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'x', title: `Remove the ${deg(b.deg)} bend`, onClick: () => { list.splice(i, 1); save(); draw(); } }),
+      }))));
     const r = B.pullCheck(list.map((b) => b.deg));
     const pct = Math.min(100, (r.totalDeg / 360) * 100);
     out.append(h('div', { class: ['card', 'calc-result', r.ok ? (r.totalDeg > 270 ? 'warn' : 'pass') : 'fail'] },
@@ -941,7 +1017,7 @@ function pullView() {
         r.warnings.map((w) => h('li', null, w)))));
   };
   const add = (d, label = '') => { if (d > 0) { list.push({ deg: d, label }); save(); draw(); } };
-  const other = h('input', { class: 'bend-input num', type: 'number', inputmode: 'decimal', min: 1, max: 180, step: 'any', placeholder: 'degrees' });
+  const other = h('input', { class: 'bend-input num', type: 'number', inputmode: 'decimal', min: 1, max: 180, step: 'any', placeholder: 'Other angle', 'aria-label': 'Other angle in degrees' });
   const saved = store.list('bends');
   const pickSaved = h('select', { class: 'bend-input', 'aria-label': 'Add a saved bend', onChange: (e) => {
     const b = saved.find((x) => x.id === e.target.value);
@@ -951,15 +1027,18 @@ function pullView() {
     if (!c) { ui.toast('That bend no longer computes', 'error'); return; }
     add(c.result.degrees, `${b.name} (${kindLabel(b.kind)})`);
   } }, h('option', { value: '' }, saved.length ? 'Add a saved bend…' : 'No saved bends yet'), saved.map((b) => h('option', { value: b.id }, `${b.name} · ${kindLabel(b.kind)}`)));
+  // The answer first (on top on a phone, beside the inputs on wide screens), then the inputs.
   wrap.append(
-    h('div', { class: 'card bend-form' },
-      h('p', { class: 'bend-blurb' }, 'Add up every bend in the run between two pull points: boxes, condulets or the ends of the run.'),
-      h('div', { class: 'bend-chips big' }, [90, 45, 30, 22.5, 10].map((d) => h('button', { type: 'button', class: 'bend-chip', onClick: () => add(d) }, `+ ${deg(d)}`))),
-      h('div', { class: 'row' }, other, ui.button('Add', { onClick: () => { add(Number(other.value)); other.value = ''; } })),
-      h('label', { class: 'bend-field' }, h('span', { class: 'bend-label' }, 'From a saved bend'), pickSaved),
+    h('div', { class: 'bend-side' }, out),
+    h('div', { class: 'bend-main' },
+      h('h2', { class: 'calc-cat' }, 'Add a bend'),
+      h('div', { class: 'card bend-form' },
+        h('p', { class: 'bend-blurb' }, 'Add up every bend in the run between two pull points: boxes, condulets or the ends of the run.'),
+        h('div', { class: 'bend-chips big' }, [90, 45, 30, 22.5, 10].map((d) => h('button', { type: 'button', class: 'bend-chip', onClick: () => add(d) }, `+ ${deg(d)}`))),
+        h('div', { class: 'row bend-other' }, other, ui.button('Add', { onClick: () => { add(Number(other.value)); other.value = ''; } })),
+        h('label', { class: 'bend-field' }, h('span', { class: 'bend-label' }, 'From a saved bend'), pickSaved)),
       rows,
-      h('div', { class: 'row' }, ui.button('Clear', { variant: 'ghost', onClick: () => { list.length = 0; save(); draw(); } }))),
-    out);
+      ui.listGroup({ className: 'bend-more' }, ui.listRow({ icon: 'undo', tone: 'gray', title: 'Clear the list', onClick: () => { list.length = 0; save(); draw(); } }))));
   draw();
   return wrap;
 }
@@ -973,57 +1052,46 @@ let builtInFilter = null; // { type, size } for the built-in table
 function profilesView(root) {
   const host = h('div');
   if (!builtInFilter) builtInFilter = { type: state.type === 'PVC' ? 'EMT' : state.type, size: state.size };
+  const nums = (p, gain = true) => [p.takeUpM != null ? `take-up ${fmt(p.takeUpM)}` : null, p.minRadiusM != null ? `radius ${fmt(p.minRadiusM)}` : null, gain && p.gainM != null ? `gain ${fmt(p.gainM)}` : null].filter(Boolean).join(' · ');
+  const del = async (p) => { if (await ui.confirmDialog(`Delete "${p.name}"?`, { okLabel: 'Delete' })) store.remove('benderProfiles', p.id); };
   const draw = () => {
     ui.clear(host);
     const mine = userProfiles();
     const f = builtInFilter;
-    const builtIns = P.DEFAULT_PROFILES.filter((p) => (f.type === 'all' || p.conduitType === f.type) && (f.size === 'all' || p.tradeSize === f.size));
+    const builtIns = P.DEFAULT_PROFILES.filter((p) => (f.type === 'all' || p.conduitType === f.type) && (f.size === 'all' || p.tradeSize === f.size))
+      .sort((a, b) => a.name.localeCompare(b.name));
     host.append(
-      h('h2', { class: 'section' }, 'Your benders'),
-      ui.table({
-        columns: [
-          { key: 'name', label: 'Bender', sort: (p) => p.name, render: (p) => h('div', null, h('strong', null, p.name), p.isDefault ? ' ' : null, p.isDefault ? ui.badge('default', 'success') : null) },
-          { key: 'pipe', label: 'Pipe', render: (p) => `${B.conduitLabel(p.conduitType)} ${B.tradeSizeLabel(p.tradeSize)}` },
-          { key: 'tu', label: 'Take-up', align: 'right', render: (p) => fmt(p.takeUpM) },
-          { key: 'gain', label: 'Gain', align: 'right', render: (p) => fmt(p.gainM) },
-          { key: 'r', label: 'Radius', align: 'right', render: (p) => fmt(p.minRadiusM) },
-          { key: 'act', label: '', render: (p) => h('div', { class: 'row bend-row-actions', onClick: (e) => e.stopPropagation() },
-            ui.button('', { size: 'sm', variant: 'ghost', icon: 'edit', title: 'Edit', onClick: () => profileSheet(p) }),
-            ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: 'Delete', onClick: async () => {
-              if (await ui.confirmDialog(`Delete "${p.name}"?`, { okLabel: 'Delete' })) store.remove('benderProfiles', p.id);
-            } })) },
-        ],
-        rows: mine,
-        onRowClick: (p) => profileSheet(p),
-        empty: ui.empty({ icon: 'wrench', title: 'No benders of your own yet', text: 'Calibrate one: bend a test 90, measure it, and save its real take-up and gain.', action: ui.button('Calibrate a bender', { variant: 'primary', icon: 'wrench', onClick: () => calibrateSheet(draw) }) }),
-      }),
-      h('h2', { class: 'section' }, 'Built-in values'),
-      h('div', { class: 'row bend-filter' },
-        select('Conduit', [{ value: 'all', label: 'All' }, ...typeOptions().filter((o) => o.value !== 'PVC')], f.type, (v) => { f.type = v; draw(); }),
-        select('Trade size', [{ value: 'all', label: 'All sizes' }, ...sizeOptions()], f.size, (v) => { f.size = v; draw(); })),
-      h('p', { class: 'bend-verify' }, ui.icon('alert', 14), 'Typical published figures (Klein, Greenlee and IDEAL guides). Check them against the marks on your own bender, or calibrate it.'),
-      ui.table({
-        columns: [
-          { key: 'name', label: 'Bender', sort: (p) => p.name, render: (p) => p.name },
-          { key: 'pipe', label: 'Pipe', sort: (p) => p.conduitType + p.tradeSize.padStart(3, '0'), render: (p) => `${B.conduitLabel(p.conduitType)} ${B.tradeSizeLabel(p.tradeSize)}` },
-          { key: 'tu', label: 'Take-up', align: 'right', render: (p) => fmt(p.takeUpM) },
-          { key: 'r', label: 'Radius', align: 'right', render: (p) => fmt(p.minRadiusM) },
-          { key: 'gain', label: 'Gain*', align: 'right', render: (p) => fmt(p.gainM) },
-          { key: 'src', label: 'Source', render: (p) => h('span', { class: 'muted bend-src' }, p.source) },
-          { key: 'act', label: '', render: (p) => ui.button('Copy', { size: 'sm', icon: 'copy', onClick: (e) => { e.stopPropagation(); profileSheet(copyOf(p)); } }) },
-        ],
-        rows: builtIns,
-        empty: h('p', { class: 'muted' }, 'No built-in values for that pipe. Calibrate your bender, or use a segment bend.'),
-      }),
-      h('p', { class: 'calc-note muted' }, '* Gain is worked out from the radius and the pipe OD (radius × (2 − π/2) + OD). The makers do not publish it.'));
+      mine.length
+        ? ui.listGroup({ header: 'Your benders', footer: 'Tap a bender to edit it. Swipe left to delete.' }, mine.map((p) => ui.listRow({
+          icon: 'wrench', tone: p.isDefault ? 'amber' : 'gray',
+          title: p.name, subtitle: `${B.conduitLabel(p.conduitType)} ${B.tradeSizeLabel(p.tradeSize)} · ${nums(p)}`, multiline: true,
+          badge: p.isDefault ? ui.badge('default', 'success') : null,
+          onClick: () => profileSheet(p), dataset: { profile: p.id },
+          swipe: [{ label: 'Delete', icon: 'trash', tone: 'danger', onClick: () => del(p) }],
+        })))
+        : ui.listGroup({ header: 'Your benders' }, h('div', { class: 'bend-empty' }, ui.empty({ icon: 'wrench', compact: true, title: 'No benders of your own yet', text: 'Calibrate one: bend a test 90, measure it, and save its real take-up and gain.' }))),
+      h('div', { class: 'bend-builtin-head' },
+        h('h2', { class: 'calc-cat' }, 'Built-in values'),
+        h('div', { class: 'bend-builtin-filter' },
+          select('Conduit', [{ value: 'all', label: 'All' }, ...typeOptions().filter((o) => o.value !== 'PVC')], f.type, (v) => { f.type = v; draw(); }),
+          select('Trade size', [{ value: 'all', label: 'All sizes' }, ...sizeOptions()], f.size, (v) => { f.size = v; draw(); }))),
+      builtIns.length
+        ? ui.listGroup({ className: 'bend-builtins', footer: 'Typical published figures (Klein, Greenlee and IDEAL guides). Check them against the marks on your own bender, or calibrate it. Gain is worked out from the radius and the pipe OD (radius × (2 − π/2) + OD); the makers do not publish it. Tap one to copy it as your own.' },
+          builtIns.map((p) => ui.listRow({
+            title: p.name, subtitle: `${B.conduitLabel(p.conduitType)} ${B.tradeSizeLabel(p.tradeSize)} · ${nums(p)}${p.source ? ` · ${p.source}` : ''}`, multiline: true,
+            accessory: h('span', { class: 'bend-copy-tag' }, ui.icon('copy', 16), 'Copy'), chevron: false,
+            onClick: () => profileSheet(copyOf(p)), label: `Copy ${p.name} as your own bender`,
+          })))
+        : h('p', { class: 'muted bend-none-note' }, 'No built-in values for that pipe. Calibrate your bender, or use a segment bend.'));
   };
   root.append(ui.page(
-    { title: 'My benders', subtitle: 'Your benders\' real take-up and gain, used in every bend', actions: [
-      ui.button('Back to bending', { icon: 'wrench', href: '#/bending' }),
-      ui.button('Add by hand', { icon: 'plus', onClick: () => profileSheet({ conduitType: state.type === 'PVC' ? 'EMT' : state.type, tradeSize: state.size }) }),
-      ui.button('Calibrate a bender', { variant: 'primary', icon: 'wrench', onClick: () => calibrateSheet(draw) }),
-    ] },
-    host));
+    {
+      title: 'My benders', subtitle: 'Your benders’ real take-up and gain, used in every bend', className: 'is-reading bend-profiles-page',
+      back: { href: '#/bending', label: 'Bending' },
+      trailing: [ui.navButton({ icon: 'plus', label: 'Add a bender by hand', onClick: () => profileSheet({ conduitType: state.type === 'PVC' ? 'EMT' : state.type, tradeSize: state.size }) })],
+    },
+    host,
+    ui.actionBar({ label: 'Calibrate a bender', icon: 'wrench', onClick: () => calibrateSheet(draw) })));
   draw();
   return store.on('benderProfiles', draw);
 }
@@ -1147,7 +1215,7 @@ function renderView(root, c) {
   if (p0 === 'profiles') return profilesView(root);
   if (p0 === 'open') {
     if (!openSaved(p1)) {
-      root.append(ui.page({ title: 'Pipe bending' }, ui.empty({ icon: 'wrench', title: 'Bend not found', text: 'It may have been deleted.', action: ui.button('Saved bends', { href: '#/bending/saved' }) })));
+      root.append(ui.page({ title: 'Bend not found', back: { href: '#/bending/saved', label: 'Saved bends' } }, ui.empty({ icon: 'wrench', title: 'Bend not found', text: 'It may have been deleted.', action: ui.button('Saved bends', { href: '#/bending/saved' }) })));
       return undefined;
     }
     // further re-renders (units, reset) must not reload the saved copy over your edits
