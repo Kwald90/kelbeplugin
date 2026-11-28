@@ -64,6 +64,7 @@ let autoFirstRun = false;
 let suppliersAt = 0;
 let geofenceListener = null;
 let lastAutoText = '';
+let mismatchRuns = 0; // runs in a row where the phone and the clock disagreed
 
 const me = () => ctx?.auth.current().id || null;
 const sites = () => sitesOf(ctx.store.list('jobs'), locationSettings(ctx.store.settings()).defaultRadiusM);
@@ -252,8 +253,11 @@ async function runAutoOnce(events, { now }) {
   DEV.saveLocal(emp, { ...AD.localFromState(plan.state, res.open?.id), rest: plan.rest, cutoff, where: local.where, whereAt: local.whereAt });
   announce(plan);
   // The phone and the clock agree again once nothing is settling (a change by hand it missed, a
-  // crossing the rules did not take).
-  if (nativeArmed && status?.armed && !plan.rest.length && !!status.onClock !== !!res.open) DEV.setNativeClock(!!res.open, res.open?.kind || null);
+  // crossing the rules did not take). Only when they disagree twice in a row: a crossing that came
+  // in between reading the events and the phone's state is not a disagreement.
+  const disagree = nativeArmed && status?.armed && !plan.rest.length && !!status.onClock !== !!res.open;
+  mismatchRuns = disagree ? mismatchRuns + 1 : 0;
+  if (mismatchRuns >= 2) { mismatchRuns = 0; DEV.setNativeClock(!!res.open, res.open?.kind || null); }
   for (const fn of autoListeners) { try { fn(plan); } catch (e) { console.error(e); } }
   return plan;
 }
