@@ -96,7 +96,7 @@ export function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) =
 export function button(label, opts = {}) {
   const { variant = 'secondary', icon: ic, onClick, size, title, type = 'button', disabled, href } = opts;
   const cls = ['btn', variant, size, !label && ic ? 'icon' : null];
-  const kids = [ic ? icon(ic, size === 'sm' ? 16 : 18) : null, label ? h('span', null, label) : null];
+  const kids = [ic ? icon(ic, size === 'sm' ? 16 : size === 'xl' ? 22 : 18) : null, label ? h('span', null, label) : null];
   if (href) return h('a', { class: cls, href, title, 'aria-label': !label ? title : null }, kids);
   return h('button', { class: cls, type, onClick, title, disabled, 'aria-label': !label ? title : null }, kids);
 }
@@ -118,29 +118,309 @@ export function stat({ label, value, hint, tone }) {
   return h('div', { class: ['card', 'stat', tone] }, h('span', { class: 'label' }, label), h('span', { class: 'value' }, value), hint ? h('span', { class: 'hint' }, hint) : null);
 }
 
-export function empty({ icon: ic = 'zap', title, text, action }) {
-  return h('div', { class: 'empty' }, h('div', { class: 'ico' }, icon(ic, 24)), h('h3', null, title), text ? h('p', null, text) : null, action || null);
+/**
+ * Empty state: empty({ icon, title, text, action, compact }). One sentence of what to do next and,
+ * when there is one, the single action that does it.
+ */
+export function empty({ icon: ic = 'zap', title, text, action, compact }) {
+  return h('div', { class: ['empty', compact ? 'compact' : null] }, h('div', { class: 'ico', 'aria-hidden': 'true' }, icon(ic, 26)), h('h3', null, title), text ? h('p', null, text) : null, action || null);
 }
 
-/** Page wrapper: page({ title, subtitle, actions: [nodes] }, ...body) */
-export function page({ title, subtitle, actions = [] }, ...body) {
-  return h('div', { class: 'content' },
+// ---------- haptics ----------
+const IMPACT = { light: 'LIGHT', medium: 'MEDIUM', heavy: 'HEAVY' };
+/**
+ * A tap you can feel, in the iOS app only (Capacitor Haptics when the plugin is installed).
+ * kind: 'light' | 'medium' | 'heavy' (impact), 'selection' (a picker or segment moved),
+ * 'success' | 'warning' | 'error' (an outcome). Anywhere else it does nothing.
+ */
+export function haptic(kind = 'light') {
+  try {
+    const H = globalThis.Capacitor?.Plugins?.Haptics;
+    if (!H) return;
+    const p = ['success', 'warning', 'error'].includes(kind) ? H.notification?.({ type: kind.toUpperCase() })
+      : kind === 'selection' ? (H.selectionChanged ? H.selectionChanged() : H.impact?.({ style: 'LIGHT' }))
+        : H.impact?.({ style: IMPACT[kind] || 'LIGHT' });
+    p?.catch?.(() => {});
+  } catch { /* no haptics */ }
+}
+
+// ---------- page: nav bar + large title ----------
+const scrollParent = (el) => {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === 'auto' || o === 'scroll') return p;
+  }
+  return document.scrollingElement || document.documentElement;
+};
+
+/**
+ * Page wrapper: page({ title, subtitle, actions, back, trailing, search, className }, ...body)
+ *   title     the large title; it collapses into the nav bar as the page scrolls
+ *   subtitle  one line under the title (a date, a count, "1234 · Smith reno")
+ *   actions   buttons under the title (the screen's secondary actions; keep it to one or two)
+ *   back      { href, label } shows "‹ label" in the nav bar (detail screens)
+ *   trailing  compact nav-bar buttons on the right (a "+" or "Edit"; use ui.navButton)
+ *   search    a node (ui.searchField) placed under the title, above the content
+ */
+export function page({ title, subtitle, actions = [], back, trailing = [], search, className }, ...body) {
+  const smallTitle = h('div', { class: 'navbar-title', 'aria-hidden': 'true' }, title);
+  const navbar = h('div', { class: 'navbar' },
+    h('div', { class: 'navbar-leading' }, back ? h('a', { class: 'navbar-back', href: back.href, dataset: { nav: 'back' }, 'aria-label': `Back to ${back.label || 'previous screen'}` },
+      icon('chevron-left', 24), h('span', { class: 'navbar-back-label' }, back.label || 'Back')) : null),
+    smallTitle,
+    h('div', { class: 'navbar-trailing' }, trailing));
+  const h1 = h('h1', null, title);
+  const actionList = (actions || []).filter(Boolean);
+  const el = h('div', { class: ['content', 'page', back ? 'has-back' : null, className] },
+    navbar,
     h('header', { class: 'page-head' },
-      h('div', null, h('h1', null, title), subtitle ? h('div', { class: 'sub' }, subtitle) : null),
-      actions.length ? h('div', { class: 'actions' }, actions) : null),
+      h('div', { class: 'page-titles' }, h1, subtitle ? h('div', { class: 'sub' }, subtitle) : null),
+      actionList.length ? h('div', { class: 'actions' }, actionList) : null),
+    search ? h('div', { class: 'page-search' }, search) : null,
     body);
+  // The large title collapses into the nav bar once it scrolls under it (iOS scroll-edge behaviour).
+  const arm = (tries = 0) => {
+    if (!el.isConnected) { if (tries < 60) requestAnimationFrame(() => arm(tries + 1)); return; }
+    const sc = scrollParent(el);
+    const onScroll = () => {
+      if (!el.isConnected) { sc.removeEventListener('scroll', onScroll); return; }
+      const under = h1.getBoundingClientRect().bottom <= navbar.getBoundingClientRect().bottom + 2;
+      el.classList.toggle('is-collapsed', under);
+      el.classList.toggle('is-scrolled', (sc.scrollTop || 0) > 1);
+    };
+    sc.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  };
+  arm();
+  return el;
+}
+
+/** A compact nav-bar button: navButton({ icon, label, onClick, href }). Icon-only shows label to screen readers. */
+export function navButton({ icon: ic, label, onClick, href, text }) {
+  const kids = [ic ? icon(ic, 22) : null, text ? h('span', null, text) : null];
+  const props = { class: ['navbar-btn', text ? 'has-text' : null], title: label, 'aria-label': label, onClick };
+  return href ? h('a', { ...props, href }, kids) : h('button', { ...props, type: 'button' }, kids);
 }
 
 export function section(title, ...body) { return [h('h2', { class: 'section' }, title), ...body]; }
 
+/** Tabs (role=tablist), drawn as a segmented control. For two to four choices prefer ui.segmented. */
 export function tabs(items, active, onChange) {
   return h('div', { class: 'tabs', role: 'tablist' }, items.map((it) =>
-    h('button', { role: 'tab', type: 'button', 'aria-selected': String(it.id === active), onClick: () => onChange(it.id) }, it.label)));
+    h('button', { role: 'tab', type: 'button', 'aria-selected': String(it.id === active), onClick: () => { haptic('selection'); onChange(it.id); } }, it.label)));
+}
+
+/**
+ * Segmented control: segmented([{ id, label }], active, onChange, { label }). Two to five short
+ * choices that change what one screen shows (Mine / Crew, Active / Closed). Arrow keys move.
+ * Returns the element; el.set(id) changes the selection without calling onChange.
+ */
+export function segmented(items, active, onChange, { label = 'View', className } = {}) {
+  let cur = active;
+  const btns = items.map((it, i) => h('button', {
+    type: 'button', role: 'radio', class: 'segment', dataset: { id: it.id },
+    'aria-checked': String(it.id === cur), tabindex: it.id === cur ? 0 : -1,
+    onClick: () => pick(it.id, true),
+    onKeydown: (e) => {
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      const next = items[(i + d + items.length) % items.length];
+      pick(next.id, true);
+      btns[items.indexOf(next)].focus();
+    },
+  }, h('span', { class: 'segment-label' }, it.label), it.count != null ? h('span', { class: 'segment-count' }, String(it.count)) : null));
+  const el = h('div', { class: ['segmented', className], role: 'radiogroup', 'aria-label': label }, h('span', { class: 'segmented-thumb', 'aria-hidden': 'true' }), btns);
+  const paint = () => {
+    const i = Math.max(0, items.findIndex((it) => it.id === cur));
+    el.style.setProperty('--seg-count', String(items.length));
+    el.style.setProperty('--seg-index', String(i));
+    btns.forEach((b, j) => { b.setAttribute('aria-checked', String(j === i)); b.tabIndex = j === i ? 0 : -1; });
+  };
+  function pick(id, user) {
+    if (id === cur) return;
+    cur = id; paint();
+    if (user) { haptic('selection'); onChange?.(id); }
+  }
+  el.set = (id) => pick(id, false);
+  paint();
+  return el;
 }
 
 export function searchBox(placeholder, onInput, value = '') {
   const input = h('input', { type: 'search', placeholder, value, 'aria-label': placeholder, onInput: (e) => onInput(e.target.value) });
   return h('label', { class: 'field search' }, icon('search', 16), input);
+}
+
+/**
+ * iOS search field: searchField({ placeholder, onInput, value, autofocus }). A filled, rounded bar
+ * with a magnifier and a clear button. Put it under the large title (page({ search })).
+ */
+export function searchField({ placeholder = 'Search', onInput, value = '', label, onSubmit } = {}) {
+  const input = h('input', { type: 'search', class: 'search-field-input', placeholder, value, 'aria-label': label || placeholder, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search',
+    onInput: (e) => { clearBtn.hidden = !e.target.value; onInput?.(e.target.value); },
+    onKeydown: (e) => { if (e.key === 'Enter') onSubmit?.(e.target.value); if (e.key === 'Escape' && input.value) { e.stopPropagation(); input.value = ''; clearBtn.hidden = true; onInput?.(''); } } });
+  const clearBtn = h('button', { type: 'button', class: 'search-field-clear', 'aria-label': 'Clear search', hidden: !value, onClick: () => { input.value = ''; clearBtn.hidden = true; onInput?.(''); input.focus(); } }, icon('x', 14));
+  const el = h('label', { class: 'search-field' }, icon('search', 18), input, clearBtn);
+  el.input = input;
+  return el;
+}
+
+// ---------- inset grouped lists ----------
+let openSwipe = null; // the row whose swipe actions are showing (one at a time)
+document.addEventListener('pointerdown', (e) => { if (openSwipe && !openSwipe.contains(e.target)) closeSwipe(); }, true);
+function closeSwipe() { if (!openSwipe) return; openSwipe.classList.remove('swiped'); openSwipe.style.removeProperty('--swipe-x'); openSwipe = null; }
+
+/**
+ * An inset grouped list (iOS Settings style): listGroup({ header, footer, className, label }, ...rows).
+ * Rows are listRow() nodes (or any node). The header is a short uppercase-free label; the footer a
+ * one-line explanation under the group.
+ */
+export function listGroup({ header, footer, className, label, action } = {}, ...rows) {
+  const kids = rows.flat(Infinity).filter(Boolean);
+  return h('section', { class: ['ios-group', className], 'aria-label': label || (typeof header === 'string' ? header : null) },
+    header || action ? h('div', { class: 'ios-group-header' }, h('h2', null, header || ''), action || null) : null,
+    h('div', { class: 'ios-list', role: 'list' }, kids),
+    footer ? h('p', { class: 'ios-group-footer' }, footer) : null);
+}
+
+/**
+ * One list row: listRow({ icon, tone, leading, title, subtitle, value, badge, href, onClick, chevron,
+ *   accessory, swipe, danger, dataset, label, multiline })
+ *   icon/tone   a coloured rounded tile on the left (tone: amber blue green red purple teal orange gray)
+ *   leading     any node instead of the tile (an avatar, a status dot)
+ *   value       right-aligned secondary text ("2 h 14 m", "$1,200")
+ *   href/onClick  makes the row a link or button; a chevron shows unless chevron: false
+ *   swipe       [{ label, icon, tone: 'danger'|'accent'|'info'|'neutral', onClick }] trailing swipe
+ *               actions. They are also real buttons: Tab reaches them and they show on focus.
+ */
+export function listRow(o = {}) {
+  const { icon: ic, tone = 'gray', leading, title, subtitle, value, badge: b, href, onClick, accessory, swipe = [], danger, dataset, label, multiline, target, rel } = o;
+  const interactive = Boolean(href || onClick);
+  const chevron = o.chevron ?? (interactive && !danger);
+  const tag = href ? 'a' : onClick ? 'button' : 'div';
+  const lead = leading || (ic ? h('span', { class: ['ios-tile', `tone-${tone}`], 'aria-hidden': 'true' }, icon(ic, 18)) : null);
+  const row = h(tag, {
+    class: ['ios-row', interactive ? 'is-link' : null, danger ? 'is-danger' : null, multiline ? 'is-multiline' : null],
+    href, target, rel, type: tag === 'button' ? 'button' : null, 'aria-label': label || null, dataset,
+    onClick: onClick ? (e) => { if (wrap.dataset.dragged) { e.preventDefault(); return; } onClick(e); } : (href ? (e) => { if (wrap.dataset.dragged) e.preventDefault(); } : null),
+  },
+  lead,
+  h('span', { class: 'ios-row-body' },
+    h('span', { class: 'ios-row-text' },
+      h('span', { class: 'ios-row-title' }, title),
+      subtitle ? h('span', { class: 'ios-row-sub' }, subtitle) : null),
+    b || null,
+    value != null && value !== '' ? h('span', { class: 'ios-row-value' }, value) : null,
+    accessory || null,
+    chevron ? h('span', { class: 'ios-row-chev', 'aria-hidden': 'true' }, icon('chevron-right', 18)) : null));
+  const acts = swipe.filter(Boolean);
+  const wrap = h('div', { class: ['ios-row-wrap', acts.length ? 'has-swipe' : null], role: 'listitem' }, row);
+  if (!acts.length) return wrap;
+  const tray = h('div', { class: 'ios-swipe-actions' }, acts.map((a) => h('button', {
+    type: 'button', class: ['ios-swipe-btn', `tone-${a.tone || 'neutral'}`], 'aria-label': a.ariaLabel || `${a.label}${typeof title === 'string' ? `: ${title}` : ''}`,
+    onClick: (e) => { e.stopPropagation(); closeSwipe(); haptic('medium'); a.onClick?.(e); },
+  }, a.icon ? icon(a.icon, 20) : null, h('span', null, a.label))));
+  wrap.append(tray);
+  wrap.style.setProperty('--swipe-n', String(acts.length));
+  // Drag left to reveal. Vertical scrolling wins until the finger clearly moves sideways.
+  let x0 = 0, y0 = 0, dx = 0, mode = null, base = 0;
+  const width = () => tray.getBoundingClientRect().width || acts.length * 80;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('.ios-swipe-actions')) return;
+    x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null; base = wrap.classList.contains('swiped') ? -width() : 0;
+    delete wrap.dataset.dragged;
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (mode === 'no' || (e.buttons === 0 && e.pointerType === 'mouse')) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      mode = Math.abs(mx) > Math.abs(my) * 1.2 ? 'x' : 'no';
+      if (mode !== 'x') return;
+      if (openSwipe && openSwipe !== wrap) closeSwipe();
+      wrap.classList.add('dragging');
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+    dx = Math.max(-width() - 48, Math.min(0, base + mx));
+    wrap.style.setProperty('--swipe-x', `${dx}px`);
+    wrap.dataset.dragged = '1';
+  });
+  const end = () => {
+    if (mode !== 'x') { mode = null; return; }
+    mode = null;
+    wrap.classList.remove('dragging');
+    const open = -dx > width() / 2;
+    wrap.style.removeProperty('--swipe-x');
+    wrap.classList.toggle('swiped', open);
+    if (open) { openSwipe = wrap; haptic('light'); } else if (openSwipe === wrap) openSwipe = null;
+    setTimeout(() => { delete wrap.dataset.dragged; }, 0);
+  };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  return wrap;
+}
+
+// ---------- status card, action bar ----------
+/** "2 h 14 m" / "14 m" / "just now" for a duration in ms. */
+export function fmtElapsed(ms) {
+  const min = Math.max(0, Math.floor((Number(ms) || 0) / 60000));
+  if (min < 1) return 'just now';
+  const hr = Math.floor(min / 60);
+  return hr ? `${hr} h ${String(min % 60).padStart(2, '0')} m` : `${min} m`;
+}
+
+/**
+ * The current state, on top of the screen: statusCard({ tone, icon, eyebrow, title, meta, since,
+ * action, secondary, label, children }). One per screen. `since` (ISO time) shows a live timer.
+ * tone: 'live' (on the clock, dark card), 'accent', 'info', 'success', 'warning', 'danger', 'neutral'.
+ */
+export function statusCard({ tone = 'neutral', icon: ic, eyebrow, title, meta, since, action, secondary, label, children, dataset }) {
+  const timer = since ? h('span', { class: 'status-timer num', role: 'timer', 'aria-live': 'off' }, fmtElapsed(Date.now() - Date.parse(since))) : null;
+  const el = h('section', { class: ['status-card', `tone-${tone}`], 'aria-label': label || eyebrow || 'Status', dataset },
+    h('div', { class: 'status-top' },
+      ic ? h('span', { class: 'status-icon', 'aria-hidden': 'true' }, icon(ic, 20)) : null,
+      eyebrow ? h('span', { class: 'status-eyebrow' }, tone === 'live' ? h('span', { class: 'status-live-dot', 'aria-hidden': 'true' }) : null, eyebrow) : null,
+      timer),
+    h('h2', { class: 'status-title' }, title),
+    meta ? h('div', { class: 'status-meta' }, meta) : null,
+    children || null,
+    action || secondary ? h('div', { class: 'status-actions' }, action || null, secondary || null) : null);
+  if (timer) {
+    const tick = setInterval(() => {
+      if (!el.isConnected) { if (el.dataset.mounted) clearInterval(tick); return; }
+      el.dataset.mounted = '1';
+      timer.textContent = fmtElapsed(Date.now() - Date.parse(since));
+    }, 15000);
+    // Not yet in the page: stop once it has been mounted and removed, or never mounted within a minute.
+    setTimeout(() => { if (!el.isConnected && !el.dataset.mounted) clearInterval(tick); }, 60000);
+  }
+  return el;
+}
+
+/**
+ * The screen's one big action, in thumb reach at the bottom: actionBar(primary, ...secondary).
+ * Each is a node or { label, icon, onClick, href, variant }. The primary fills the width; secondaries
+ * are compact. On phones it floats above the tab bar; on wide screens it sticks to the bottom of the page.
+ */
+export function actionBar(primary, ...secondary) {
+  const make = (b, isPrimary) => {
+    if (!b) return null;
+    if (b instanceof Node) return b;
+    const btn = button(b.label, { variant: b.variant || (isPrimary ? 'primary' : 'secondary'), icon: b.icon, onClick: b.onClick ? (e) => { haptic(isPrimary ? 'medium' : 'light'); b.onClick(e); } : null, href: b.href, title: b.title || b.label, size: isPrimary ? 'xl' : 'lg', disabled: b.disabled });
+    if (b.dataset) Object.assign(btn.dataset, b.dataset);
+    return btn;
+  };
+  return h('div', { class: 'action-bar no-print' }, h('div', { class: 'action-bar-inner' },
+    secondary.flat().filter(Boolean).map((b) => make(b, false)), make(primary, true)));
+}
+
+/** A row of round icon shortcuts (Quick actions): quickActions([{ label, icon, href, onClick, tone }]). */
+export function quickActions(items, { label = 'Quick actions' } = {}) {
+  return h('nav', { class: 'quick-actions', 'aria-label': label }, items.filter(Boolean).map((a) => h(a.href ? 'a' : 'button', {
+    class: 'quick-action', href: a.href, type: a.href ? null : 'button', onClick: a.onClick ? () => { haptic('light'); a.onClick(); } : null, dataset: a.dataset,
+  }, h('span', { class: ['ios-tile', 'lg', `tone-${a.tone || 'gray'}`], 'aria-hidden': 'true' }, icon(a.icon, 22)), h('span', { class: 'quick-action-label' }, a.label))));
 }
 
 /**
@@ -227,35 +507,112 @@ export function formGrid(fields) { return h('div', { class: 'form-grid' }, field
 const openStack = [];
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openStack.length) openStack[openStack.length - 1](); });
 
+const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+const isCompact = () => { try { return matchMedia('(max-width: 760px)').matches; } catch { return false; } };
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Leave a non-interactive copy of a closing overlay to animate out (the real one is gone at once). */
+function ghostOut(node, cls) {
+  if (reducedMotion() || !node.isConnected) return;
+  const g = node.cloneNode(true);
+  for (const x of [g, ...g.querySelectorAll('[id],[name]')]) { x.removeAttribute('id'); x.removeAttribute('name'); }
+  g.removeAttribute('role'); g.removeAttribute('aria-modal');
+  g.setAttribute('aria-hidden', 'true'); g.inert = true;
+  g.classList.add('overlay-ghost', cls);
+  node.after(g);
+  setTimeout(() => g.remove(), 260);
+}
+
 /**
- * openSheet({ title, body, actions, wide, onClose, initialFocus }) -> { el, close, body }
+ * openSheet({ title, body, actions, wide, onClose, dialog, initialFocus, detents, detent, subtitle })
+ *   -> { el, body, close, setDetent }
  * `body` may be a node or a function (close) => node. `actions` are nodes for the footer.
+ *
+ * Phones: a bottom sheet with a grabber. It sizes to its content up to the "large" detent; drag the
+ * grabber or header to resize, drag down to dismiss. detents: ['medium', 'large'] (default) and
+ * detent: 'medium' to open half-height. iPad and desktop: a centred form sheet. `dialog: true` is an
+ * alert-style centred dialog everywhere (confirmations, short questions). Escape, the scrim and the
+ * close button dismiss; Tab stays inside; focus returns to where it was.
  */
-export function openSheet({ title, body, actions = [], wide, onClose, dialog, initialFocus }) {
+export function openSheet({ title, body, actions = [], wide, onClose, dialog, initialFocus, detents = ['medium', 'large'], detent, subtitle }) {
   const prevFocus = document.activeElement;
   const scrim = h('div', { class: 'scrim', onClick: () => close() });
   const bodyEl = h('div', { class: 'sheet-body' });
+  const grabber = dialog ? null : h('button', { type: 'button', class: 'sheet-grabber', 'aria-label': 'Resize sheet', onClick: () => setDetent(current === 'large' ? 'medium' : 'large') });
+  const head = h('header', { class: 'sheet-head' },
+    h('div', { class: 'sheet-titles' }, h('h2', null, title), subtitle ? h('div', { class: 'sheet-sub' }, subtitle) : null),
+    button('', { variant: 'ghost', icon: 'x', title: 'Close', onClick: () => close() }));
   const panel = h('section', { class: [dialog ? 'dialog' : 'sheet', wide ? 'wide' : null], role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    h('header', { class: 'sheet-head' }, h('h2', null, title), button('', { variant: 'ghost', icon: 'x', title: 'Close', onClick: () => close() })),
-    bodyEl,
+    grabber, head, bodyEl,
     actions.length ? h('footer', { class: 'sheet-foot' }, actions) : null);
   let closed = false;
+  let current = null; // null = fit content
+  function setDetent(d) {
+    if (dialog || !detents.includes(d)) return;
+    current = d;
+    panel.dataset.detent = d;
+    panel.style.removeProperty('--sheet-drag');
+    haptic('selection');
+  }
   function close() {
     if (closed) return;
     closed = true;
+    ghostOut(scrim, 'ghost-scrim'); ghostOut(panel, 'ghost-panel');
     scrim.remove(); panel.remove();
     const i = openStack.indexOf(close); if (i >= 0) openStack.splice(i, 1);
     onClose?.();
     prevFocus?.focus?.();
   }
   append(bodyEl, [typeof body === 'function' ? body(close) : body]);
+  if (detent) setDetent(detent);
+  // Keep Tab inside the sheet.
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const items = [...panel.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null || x === document.activeElement);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  // Drag the grabber or header: resize between detents, or pull down to dismiss (phones only).
+  if (!dialog) {
+    let y0 = 0, h0 = 0, dy = 0, dragging = false, t0 = 0;
+    const down = (e) => {
+      if (!isCompact() || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('button:not(.sheet-grabber), a, input, select, textarea')) return;
+      dragging = true; dy = 0; y0 = e.clientY; t0 = Date.now(); h0 = panel.getBoundingClientRect().height;
+      panel.classList.add('dragging');
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+    const move = (e) => {
+      if (!dragging) return;
+      dy = e.clientY - y0;
+      panel.style.setProperty('--sheet-drag', `${Math.round(h0 - dy)}px`);
+    };
+    const up = () => {
+      if (!dragging) return;
+      dragging = false;
+      panel.classList.remove('dragging');
+      const v = dy / Math.max(1, Date.now() - t0); // px per ms, + is down
+      const vh = innerHeight;
+      const hNow = h0 - dy;
+      if (Math.abs(dy) < 6) { panel.style.removeProperty('--sheet-drag'); return; }
+      if (dy > 0 && (v > 0.8 || hNow < Math.min(h0, vh * 0.5) * 0.6)) { haptic('light'); close(); return; }
+      setDetent(hNow > vh * 0.72 ? 'large' : detents.includes('medium') ? 'medium' : 'large');
+    };
+    for (const t of [grabber, head]) {
+      t.addEventListener('pointerdown', down);
+      t.addEventListener('pointermove', move);
+      t.addEventListener('pointerup', up);
+      t.addEventListener('pointercancel', up);
+    }
+  }
   document.body.append(scrim, panel);
   openStack.push(close);
   setTimeout(() => {
     if (closed) return;
-    ((initialFocus && panel.querySelector(initialFocus)) || panel.querySelector('input,select,textarea,button:not([title=Close])') || panel).focus?.();
+    ((initialFocus && panel.querySelector(initialFocus)) || panel.querySelector('input,select,textarea,button:not([title=Close]):not(.sheet-grabber)') || panel).focus?.({ preventScroll: true });
   }, 30);
-  return { el: panel, body: bodyEl, close };
+  return { el: panel, body: bodyEl, close, setDetent };
 }
 
 /**
@@ -304,11 +661,34 @@ export function promptDialog(message, { title = 'Enter a value', value = '', okL
 }
 
 let toastHost;
+const TOAST_ICON = { success: 'check', error: 'alert', info: 'info', warning: 'alert' };
+/**
+ * Feedback banner at the top of the screen (iOS style): toast(message, kind, ms).
+ * kind: 'info' | 'success' | 'error' | 'warning'. Tap or swipe it up to dismiss. Errors stay longer
+ * and are announced assertively. Success and error also tap the haptic engine in the iOS app.
+ */
 export function toast(message, kind = 'info', ms = 2600) {
   if (!toastHost) { toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(toastHost); }
-  const t = h('div', { class: ['toast', kind] }, message);
-  toastHost.append(t);
-  setTimeout(() => t.remove(), ms);
+  if (!toastHost.isConnected) document.body.append(toastHost);
+  const t = h('div', { class: ['toast', kind], role: kind === 'error' ? 'alert' : null },
+    h('span', { class: 'toast-ico', 'aria-hidden': 'true' }, icon(TOAST_ICON[kind] || 'info', 16)), h('span', { class: 'toast-text' }, message));
+  // Newest on top, at most three at a time.
+  toastHost.prepend(t);
+  while (toastHost.children.length > 3) toastHost.lastElementChild.remove();
+  if (kind === 'success' || kind === 'error') haptic(kind);
+  let gone = false;
+  const dismiss = () => {
+    if (gone) return;
+    gone = true;
+    if (reducedMotion()) { t.remove(); return; }
+    t.classList.add('leaving');
+    setTimeout(() => t.remove(), 200);
+  };
+  let y0 = null;
+  t.addEventListener('pointerdown', (e) => { y0 = e.clientY; });
+  t.addEventListener('pointermove', (e) => { if (y0 != null && e.clientY - y0 < -12) { y0 = null; dismiss(); } });
+  t.addEventListener('click', dismiss);
+  setTimeout(dismiss, Math.max(ms, kind === 'error' ? 4000 : 0));
 }
 
 /** Trigger a download of text or a Blob. */

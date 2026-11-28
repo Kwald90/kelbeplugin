@@ -41,6 +41,7 @@
   --tile-orange: #b85c00;
   --tile-gray: #6b665c;
   --on-tile: #ffffff;
+  --control-thumb: #ffffff;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -117,6 +118,7 @@
     --tile-orange: #c46400;
     --tile-gray: #6e6e73;
     --on-tile: #ffffff;
+    --control-thumb: #636366;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, .4);
     --shadow-float: 0 8px 28px rgba(0, 0, 0, .5);
     --shadow-pop: 0 16px 40px rgba(0, 0, 0, .6);
@@ -164,6 +166,7 @@
   --tile-orange: #c46400;
   --tile-gray: #6e6e73;
   --on-tile: #ffffff;
+  --control-thumb: #636366;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-float: 0 8px 28px rgba(0, 0, 0, .5);
   --shadow-pop: 0 16px 40px rgba(0, 0, 0, .6);

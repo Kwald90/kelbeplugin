@@ -1,30 +1,49 @@
-/* My day: distinguish task progress, the personal time clock, and server confirmation. */
-.field-sync { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s4); margin-bottom: var(--s3); border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); }
+/* Today (modules/today.js): status card on top, one big action at the bottom, then the day.
+   Task progress, the personal time clock and server confirmation stay visibly separate. */
+.field-sync { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s4); margin-bottom: var(--s4); border-radius: var(--r-group); background: var(--surface); }
 .field-sync > .grow { min-width: 180px; }
-.field-status-detail { color: var(--text-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); margin-top: var(--s1); overflow-wrap: anywhere; }
-.field-sync.is-danger { border-color: var(--danger); background: var(--danger-soft); }
+.field-status-detail { color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); margin-top: 2px; overflow-wrap: anywhere; }
+.field-sync.is-danger { background: var(--danger-soft); }
 .field-sync.is-danger strong { color: var(--danger); }
-.field-sync.is-warning { border-color: var(--warning); background: var(--warning-soft); }
+.field-sync.is-warning { background: var(--warning-soft); }
+.field-sync.is-info strong { color: var(--info); }
 .field-sync.is-success strong { color: var(--success); }
-.field-shift { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); padding: var(--s4); margin-bottom: var(--s4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.field-shift > svg { flex: none; color: var(--text-muted); }
-.field-shift > .grow { min-width: 200px; }
-.field-shift h2 { font-size: var(--fs-base); line-height: var(--lh-base); margin: 0; }
-.field-shift p, .field-clock-note { color: var(--text-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); margin: var(--s1) 0 0; }
-.field-clock-note { margin-bottom: var(--s4); }
-.field-shift.is-info > svg { color: var(--info); }
-.field-site { margin: var(--s2) var(--s4); padding: var(--s3); background: var(--surface-2); border-radius: var(--r-sm); }
-.field-site > strong { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.field-clock-note { color: var(--text-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); margin: 0 0 var(--s4); }
+.field-site { margin: 0 var(--s4) var(--s2); padding: var(--s3); background: var(--surface-2); border-radius: var(--r-md); }
+.field-site > strong { font-size: var(--fs-subhead); overflow-wrap: anywhere; }
 .field-site .field-status-detail { display: flex; align-items: flex-start; gap: var(--s1); }
 .field-site .field-status-detail > svg { flex: none; }
 .field-site > .row { margin-top: var(--s2); }
-.field-site-contact { border-top: 1px solid var(--border); padding-top: var(--s2); margin-top: var(--s2); display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; font-size: var(--fs-xs); }
-.field-task-note { margin: var(--s1) var(--s4) var(--s2); color: var(--text-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-.field-day .wp-card.is-in-progress { border-left-color: var(--info); box-shadow: 0 0 0 1px var(--info), var(--shadow-card); }
-.field-day .tk-today { margin-top: var(--s4); }
-.field-day :is(.field-site, .field-sync, .field-shift) .btn { min-height: 44px; }
+.field-site-contact { border-top: .5px solid var(--separator); padding-top: var(--s2); margin-top: var(--s2); display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; font-size: var(--fs-footnote); }
+.field-task-note { color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+.field-day :is(.field-site, .field-sync) .btn { min-height: 44px; }
+@media print { .field-sync { display: none; } }
+
+/* The status card keeps its meta lines (suggestion · tasks · payroll note) on separate lines. */
+.today .status-meta { white-space: pre-line; }
+.today-seg { width: min(100%, 320px); margin: calc(-1 * var(--s2)) 0 var(--s5); }
+.today-timeline { margin: 0 0 var(--s5); }
+.today-timeline[hidden] { display: none; }
+.today-count { color: var(--text-muted); font-weight: 600; font-size: var(--fs-subhead); }
+.today-sub { margin: var(--s4) var(--s1) var(--s2); font-size: var(--fs-subhead); color: var(--text-muted); font-weight: 600; }
+.today-crew-note { margin: 0 0 var(--s4); }
+.today .tk-today { margin: 0; }
+
+/* Task cards: iOS cards with a status edge, big thumb buttons. */
+.today .wp-dayhead { display: flex; align-items: center; gap: var(--s3); margin: 0 var(--s1) var(--s3); }
+.today .wp-dayhead-bar { height: 6px; border: 0; background: var(--fill); }
+.today .wp-dayhead-bar > span { border-radius: var(--r-pill); }
+.today .wp-ack { padding: var(--s4); border-radius: var(--r-group); background: var(--accent-soft); border: 0; }
+.today .wp-cards { gap: var(--s3); }
+.today .wp-card { border: 0; border-left: 5px solid var(--border-input); border-radius: 16px; box-shadow: none; }
+.today .wp-card.is-in-progress { border-left-color: var(--info); box-shadow: inset 0 0 0 1.5px var(--info); }
+.today .wp-card.is-blocked { border-left-color: var(--danger); background: var(--danger-soft); }
+.today .wp-card.is-done { border-left-color: var(--success); }
+.today .wp-card.is-new { border-left-color: var(--accent-fill); box-shadow: inset 0 0 0 1.5px var(--accent-fill); }
+.today .wp-card-title { font-size: var(--fs-headline); line-height: var(--lh-headline); font-weight: 650; }
+.today .wp-card-meta { font-size: var(--fs-subhead); }
+.today .wp-actions .btn.lg { min-height: 52px; height: 52px; border-radius: 14px; font-size: var(--fs-callout); }
+.today .wp-crew-name { font-weight: 650; }
 @media (max-width: 480px) {
-  .field-shift > .btn { width: 100%; }
   .field-day .wp-cards { grid-template-columns: minmax(0, 1fr); }
 }
-@media print { .field-sync { display: none; } }

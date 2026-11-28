@@ -19,7 +19,8 @@ const server = createServer((req, res) => {
   if (pathname.startsWith('/api/')) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end('{"error":"not_signed_in"}'); }
   const file = resolve(app, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
   if (!file.startsWith(app + sep)) { res.writeHead(403); return res.end(); }
-  try { res.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream' }); res.end(readFileSync(file)); }
+  // Read before writing the status: a missing file (an optional dynamic import) is a clean 404.
+  try { const body = readFileSync(file); res.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream' }); res.end(body); }
   catch { res.writeHead(404); res.end(); }
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

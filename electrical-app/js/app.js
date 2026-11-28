@@ -21,7 +21,7 @@ import { notifyBell } from './modules/notifications.js';
 import { quickReceipt } from './modules/purchasing.js';
 import { moduleOn, linkOn, hrefModule, SWITCHES, switchOn } from './lib/modules.js';
 import { searchEntries, rankEntries } from './lib/quickfind.js';
-import { primaryNavigation, navigationLabel } from './lib/navigation.js';
+import { navigationLabel, tabNavigation, tabLabel, TAB_ICONS, activeTab, transitionFor } from './lib/navigation.js';
 import { WHEEL, wheelPrefs, orderWheelByUse, addedShortcuts } from './lib/wheel.js';
 import { noteUse, rankByUse, topUsed, setUsageUser } from './lib/usage-rank.js';
 import { usageFromChange, noteJobUse } from './lib/job-focus.js';
@@ -45,8 +45,11 @@ const FIELD_ROLES = ['electrician', 'apprentice'];
 let landed = false;
 
 let main, rail, cleanup = null;
-let moreSheet = null;
+let tabbar = null;
 let searchSheet = null;
+let lastRoute = null; // { id, depth, hash } of the screen on show, for push/pop transitions
+let pendingDir = null; // 'pop' when a nav-bar back button was tapped
+const scrollMemo = new Map(); // hash -> scrollTop, so Back lands where the list was
 let searchKeyBound = false;
 let navStatusObserver = null;
 let mode = null; // 'synced' | 'demo'
@@ -102,7 +105,7 @@ function sweepLinks(root) {
   if (!settings.modules) return;
   const links = root.matches?.('a[href^="#/"]') ? [root] : [];
   for (const a of [...links, ...(root.querySelectorAll?.('a[href^="#/"]') || [])]) {
-    if (a.closest('.rail, [data-keep-links]')) continue;
+    if (a.closest('.rail, .tabbar, [data-keep-links]')) continue;
     if (!linkOn(settings, a.getAttribute('href'))) a.remove();
   }
 }
@@ -155,32 +158,45 @@ function hasRecords(id) {
 
 // ---------- router ----------
 
+/** Phones and iPad portrait: the tab bar is showing (css/app.css breakpoints). */
+const compactShell = () => { try { return matchMedia('(max-width: 1023px)').matches; } catch { return false; } };
+const homeAvailable = () => auth.can('today') && moduleUnlocked('today') && moduleEnabled('today');
+const tabIds = () => [...(tabbar?.querySelectorAll('[data-tab]') || [])].map((a) => a.dataset.tab);
+
 function route() {
   if (!main) return;
-  moreSheet?.close();
   const { id, params, query } = parseHash();
   if (['sign-in', 'reset-password', 'forgot-password', 'welcome'].includes(id)) { nav('dashboard'); return; }
   if (!landed) {
     landed = true;
-    if (id === 'dashboard' && FIELD_ROLES.includes(auth.role()) && auth.can('today') && moduleUnlocked('today') && moduleEnabled('today')) { nav('today'); return; }
+    // Today is the home on phones and iPads for everyone, and for the field crew everywhere.
+    // Office staff at a desk land on the dashboard.
+    if (id === 'dashboard' && homeAvailable() && (FIELD_ROLES.includes(auth.role()) || compactShell())) { nav('today'); return; }
   }
-  const mod = ALL.find((m) => m.id === id) || MODULES[0];
+  const mod = id === 'more' ? MORE : ALL.find((m) => m.id === id) || MODULES[0];
   if (typeof cleanup === 'function') { try { cleanup(); } catch (e) { console.error(e); } }
   cleanup = null;
+  // Push, pop or fade (lib/navigation.js transitionFor); Back lands where the list was scrolled to.
+  const depth = params.length + (query.tab && query.tab !== 'overview' ? 1 : 0);
+  if (lastRoute) scrollMemo.set(lastRoute.hash, main.scrollTop);
+  const dir = pendingDir || transitionFor(lastRoute, { id: mod.id, depth }, tabIds());
+  pendingDir = null;
+  lastRoute = { id: mod.id, depth, hash: location.hash };
   ui.clear(main);
-  main.className = 'main' + (mod.fullBleed ? ' full-bleed' : '');
+  main.className = 'main' + (mod.fullBleed ? ' full-bleed' : '') + (dir ? ` nav-${dir}` : '');
   shell?.classList.toggle('canvas-route', Boolean(mod.fullBleed));
   shell?.classList.toggle('home-route', HOME_ROUTES.includes(mod.id));
   main.scrollTop = 0;
+  if (dir === 'pop' && scrollMemo.has(location.hash)) {
+    const y = scrollMemo.get(location.hash);
+    requestAnimationFrame(() => { if (lastRoute?.hash === location.hash) main.scrollTop = y; });
+  }
   document.title = `${mod.title} · ${BRAND.name}`;
   for (const a of rail.querySelectorAll('[data-mod]')) {
     if (a.dataset.mod === mod.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  const moreButton = rail.querySelector('.nav-more');
-  if (moreButton) {
-    if (!rail.querySelector(`.mobile-primary [data-mod="${mod.id}"]`)) moreButton.setAttribute('aria-current', 'page');
-    else moreButton.removeAttribute('aria-current');
-  }
+  paintTabs(mod.id);
+  if (mod === MORE) { renderMore(main); return; }
   if (!auth.can(mod.perm)) {
     main.append(ui.page({ title: mod.title }, ui.empty({ icon: 'lock', title: 'No access', text: `Your role (${ROLES[auth.role()]?.label}) can't open ${mod.title}. Ask an owner or admin.` })));
     return;
@@ -232,49 +248,102 @@ function navigationLink(m, { onClick } = {}) {
   locked ? h('span', { class: 'rail-lock', 'aria-hidden': 'true' }, icon('lock', 11)) : null);
 }
 
-function openMore() {
-  if (moreSheet) return;
-  const trigger = rail.querySelector('.nav-more');
-  trigger.setAttribute('aria-expanded', 'true');
-  moreSheet = ui.openSheet({
-    title: 'More', initialFocus: 'a[href]',
-    onClose: () => { moreSheet = null; trigger.setAttribute('aria-expanded', 'false'); },
-    body: (close) => {
-      const body = h('nav', { class: 'more-navigation', 'aria-label': 'All destinations' });
-      body.append(h('section', null, h('div', { class: 'more-links' },
-        h('button', { type: 'button', class: 'rail-btn', onClick: () => { close(); openSearch(); } },
-          icon('search', 22), h('span', { class: 'nav-label' }, 'Search features & options')))));
-      // The screens this person opens most, above the full list (which keeps its designed order).
-      const visible = visibleModules();
-      const frequent = topUsed('nav', 8).map((id) => visible.find((m) => m.id === id)).filter(Boolean).slice(0, 4);
-      if (frequent.length >= 2) {
-        body.append(h('section', null, h('h3', { class: 'nav-group-title' }, 'Frequent'),
-          h('div', { class: 'more-links' }, frequent.map((m) => navigationLink(m, { onClick: close })))));
-      }
-      for (const [group, label] of Object.entries(GROUPS)) {
-        const items = visible.filter((m) => m.group === group);
-        if (!items.length) continue;
-        body.append(h('section', null, h('h3', { class: 'nav-group-title' }, label),
-          h('div', { class: 'more-links' }, items.map((m) => navigationLink(m, { onClick: close })))));
-      }
-      const utility = (label, glyph, action) => h('button', { type: 'button', class: 'rail-btn', onClick: () => { close(); action(); } }, icon(glyph, 22), h('span', { class: 'nav-label' }, label));
-      body.append(h('section', null, h('h3', { class: 'nav-group-title' }, 'Your account'),
-        h('div', { class: 'more-links' },
-          utility('Notifications', '<path d="M18 8a6 6 0 00-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>', () => rail.querySelector('.notify-bell')?.click()),
-          utility(mode === 'synced' ? 'Sync status' : 'Demo on this device', 'activity', () => mode === 'synced' ? openSyncSheet(shellApi) : nav('account')),
-          utility(isDark() ? 'Use light appearance' : 'Use dark appearance', isDark() ? 'sun' : 'moon', toggleTheme),
-          utility(mode === 'synced' ? 'Account' : 'Switch demo user', 'user', () => mode === 'synced' ? nav('account') : switchUser()))));
-      return body;
+// ---------- More: every destination as an iOS grouped list, with search ----------
+
+// More is a screen of the shell, not a plan module (like Account).
+const MORE = { id: 'more', title: 'More', icon: 'more-circle', group: 'home', hidden: true };
+// Each group's tile colour on the More screen.
+const GROUP_TONE = { home: 'amber', sales: 'blue', work: 'orange', money: 'green', people: 'purple', field: 'teal', admin: 'gray' };
+
+function moreRow(m, { frequent = false } = {}) {
+  const locked = !moduleUnlocked(m.id);
+  const label = navigationLabel(m);
+  return ui.listRow({
+    icon: m.icon, tone: GROUP_TONE[m.group] || 'gray', title: label, href: '#/' + m.id,
+    label: locked ? `${label} (not in your plan)` : null,
+    dataset: frequent ? { frequent: m.id } : { mod: m.id },
+    accessory: locked ? h('span', { class: 'ios-row-value', 'aria-hidden': 'true' }, icon('lock', 16)) : null,
+  });
+}
+
+function renderMore(root) {
+  const visible = visibleModules();
+  const u = auth.current();
+  const search = ui.searchField({ placeholder: 'Search screens and settings', label: 'Search screens and settings', onInput: (q) => paint(q), onSubmit: () => results.querySelector('a, button')?.click() });
+  const results = h('div', { class: 'more-results' });
+  const groups = h('div', { class: 'more-groups' });
+  const body = h('nav', { class: 'more-navigation', 'aria-label': 'All destinations' }, results, groups);
+  const entries = searchEntries({
+    modules: MODULES, switches: SWITCHES, groups: GROUPS, aliases: SEARCH_ALIASES,
+    canAccess: (perm) => auth.can(perm), isEnabled: (id) => moduleEnabled(id),
+    isSwitchOn: (id) => switchOn(store.settings(), id), label: navigationLabel,
+    includeOptions: auth.can('settings'),
+  });
+  const paint = (q = '') => {
+    ui.clear(results);
+    groups.hidden = Boolean(q.trim());
+    if (!q.trim()) return;
+    const hits = rankEntries(entries, q).slice(0, 30);
+    results.append(ui.listGroup({ header: hits.length ? `${hits.length} result${hits.length === 1 ? '' : 's'}` : 'No matches' },
+      hits.length ? hits.map((e) => ui.listRow({
+        icon: e.icon || 'file-text', tone: e.kind === 'option' ? 'gray' : 'amber', title: e.label, subtitle: e.hint || null, href: e.target,
+        badge: e.kind === 'option' ? ui.badge(e.enabled ? 'On' : 'Off', e.enabled ? 'success' : 'neutral') : (e.enabled ? null : ui.badge('Off', 'neutral')),
+      })) : ui.listRow({ title: 'Try another word', subtitle: 'Search finds screens, tools and settings by name.' })));
+  };
+  // The person, then the screens they open most, then every group in its designed order.
+  groups.append(ui.listGroup({ label: 'Account' }, ui.listRow({
+    leading: h('span', { class: 'avatar', style: { background: u.color || '#5f5a51' }, 'aria-hidden': 'true' }, ui.initials(u.name)),
+    title: u.name, subtitle: [ROLES[auth.role()]?.label, mode === 'synced' ? auth.account?.tenantName : 'Demo on this device'].filter(Boolean).join(' · '),
+    href: mode === 'synced' ? '#/account' : null, onClick: mode === 'synced' ? null : () => switchUser(), dataset: { moreAccount: '1' },
+  })));
+  const frequent = topUsed('nav', 8).map((id) => visible.find((m) => m.id === id)).filter(Boolean).slice(0, 4);
+  if (frequent.length >= 2) groups.append(ui.listGroup({ header: 'Frequent' }, frequent.map((m) => moreRow(m, { frequent: true }))));
+  for (const [group, label] of Object.entries(GROUPS)) {
+    const items = visible.filter((m) => m.group === group);
+    if (items.length) groups.append(ui.listGroup({ header: label }, items.map((m) => moreRow(m))));
+  }
+  const unread = rail.querySelector('.notify-bell .notify-count')?.textContent;
+  const sync = mode === 'synced' ? syncLabel(syncStatus) : null;
+  groups.append(ui.listGroup({ header: 'This device' },
+    ui.listRow({ icon: 'bell', tone: 'red', title: 'Notifications', value: unread || null, onClick: () => rail.querySelector('.notify-bell')?.click() }),
+    ui.listRow({ icon: 'activity', tone: 'green', title: mode === 'synced' ? 'Sync' : 'Demo on this device', value: sync?.text || null, onClick: () => (mode === 'synced' ? openSyncSheet(shellApi) : nav('account')) }),
+    ui.listRow({ icon: isDark() ? 'sun' : 'moon', tone: 'gray', title: isDark() ? 'Use light appearance' : 'Use dark appearance', onClick: toggleTheme, chevron: false }),
+    mode === 'synced' ? null : ui.listRow({ icon: 'user', tone: 'blue', title: 'Switch demo user', onClick: () => switchUser() })));
+  root.append(ui.page({ title: 'More', search, className: 'more-screen' }, body));
+}
+
+// ---------- tab bar (phones and iPad portrait) ----------
+
+function buildTabbar() {
+  const tabs = tabNavigation(visibleModules(), auth.role());
+  tabbar = h('nav', { class: 'tabbar no-print', 'aria-label': 'Tabs' });
+  tabbar.style.setProperty('--tabs', String(tabs.length + 1));
+  const tab = (id, label, glyph, extra = {}) => h('a', {
+    class: ['tab-item', extra.locked ? 'locked' : null, extra.cls], href: '#/' + id, dataset: { tab: id },
+    'aria-label': extra.ariaLabel || null,
+    // Tapping the tab you are on goes back to its first screen, then scrolls to the top (iOS).
+    onClick: (e) => {
+      if (tabbar.querySelector('[aria-current="page"]') !== e.currentTarget) return;
+      const cur = parseHash();
+      if (cur.id !== id) return;
+      e.preventDefault();
+      if (cur.params.length || cur.query.tab) { pendingDir = 'pop'; nav(id); } else main?.scrollTo?.({ top: 0, behavior: 'smooth' });
     },
-  });
-  // Keep keyboard navigation within this modal; the shared sheet handles Escape and focus return.
-  moreSheet.el.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
-    const items = [...moreSheet.el.querySelectorAll('a[href], button:not([disabled])')];
-    const first = items[0], last = items[items.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-  });
+  }, icon(glyph, 26), h('span', { class: 'tab-label' }, label), extra.badge || null);
+  for (const m of tabs) {
+    const locked = !moduleUnlocked(m.id);
+    tabbar.append(tab(m.id, tabLabel(m), TAB_ICONS[m.id] || m.icon, { locked, ariaLabel: locked ? `${tabLabel(m)} (not in your plan)` : null }));
+  }
+  tabbar.append(tab('more', 'More', 'more-circle', { cls: 'nav-more', badge: h('span', { class: 'tab-badge', hidden: true, 'aria-hidden': 'true' }) }));
+  return tabbar;
+}
+
+function paintTabs(routeId) {
+  if (!tabbar) return;
+  const on = activeTab(tabIds(), routeId);
+  for (const a of tabbar.querySelectorAll('[data-tab]')) {
+    if (a.dataset.tab === on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
 }
 
 // Synonyms so search finds a feature by what people call it, not just its title. id -> extra terms.
@@ -308,7 +377,6 @@ const SEARCH_ALIASES = {
 // Search button, or "Search" in More. Reuses the module + switch registries (lib/quickfind.js).
 function openSearch() {
   if (searchSheet) { searchSheet.el?.querySelector('.search-input')?.focus(); return; }
-  moreSheet?.close();
   const entries = searchEntries({
     modules: MODULES, switches: SWITCHES, groups: GROUPS, aliases: SEARCH_ALIASES,
     canAccess: (perm) => auth.can(perm), isEnabled: (id) => moduleEnabled(id),
@@ -375,7 +443,7 @@ function buildRail() {
     collapse.title = compact ? 'Expand navigation' : 'Collapse navigation';
   } }, icon('menu', 20));
   rail.append(h('div', { class: 'rail-head' },
-    h('a', { class: 'rail-logo', href: FIELD_ROLES.includes(auth.role()) && auth.can('today') && moduleEnabled('today') && moduleUnlocked('today') ? '#/today' : '#/dashboard', title: BRAND.name, 'aria-label': BRAND.name }, icon('zap', 22), h('span', { class: 'nav-label' }, BRAND.name)),
+    h('a', { class: 'rail-logo', href: FIELD_ROLES.includes(auth.role()) && homeAvailable() ? '#/today' : '#/dashboard', title: BRAND.name, 'aria-label': BRAND.name }, icon('zap', 22), h('span', { class: 'nav-label' }, BRAND.name)),
     h('button', { type: 'button', class: 'rail-btn rail-search', 'aria-label': 'Search features and options', title: 'Search (Ctrl K)', onClick: openSearch }, icon('search', 20)),
     collapse));
   const list = h('div', { class: 'rail-destinations' });
@@ -395,24 +463,21 @@ function buildRail() {
         h('span', { class: 'avatar', style: { background: u.color || '#5f5a51' } }, ui.initials(u.name)), h('span', { class: 'tip' }, u.name))
       : h('button', { class: 'rail-btn', 'aria-label': 'Switch user', title: `${u.name}, Switch demo user`, onClick: switchUser },
         h('span', { class: 'avatar', style: { background: u.color || '#5f5a51' } }, ui.initials(u.name)), h('span', { class: 'tip' }, u.name))));
-  rail.append(h('div', { class: 'mobile-primary' },
-    primaryNavigation(visibleModules(), auth.role()).map((m) => navigationLink(m)),
-    h('button', { type: 'button', class: 'rail-btn nav-more', 'aria-label': 'More destinations and account', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onClick: openMore }, icon('menu', 22), h('span', { class: 'nav-label' }, 'More'), h('span', { class: 'nav-status', 'aria-hidden': 'true', hidden: true }))));
   return rail;
 }
 
-/** Keep notification and sync attention visible when utilities live inside More. */
+/** Keep notification and sync attention visible on the More tab (the sidebar is hidden on phones). */
 function paintMobileStatus() {
-  const button = rail?.querySelector('.nav-more');
+  const button = tabbar?.querySelector('.nav-more');
   if (!button) return;
-  const notifications = rail.querySelector('.notify-bell');
+  const notifications = rail?.querySelector('.notify-bell');
   const unread = notifications?.querySelector('.notify-count')?.textContent;
   const syncText = mode === 'synced' ? syncLabel(syncStatus).text : '';
   const needsSync = mode === 'synced' && (['offline', 'error'].includes(syncStatus?.state) || syncStatus?.waiting > 0 || syncStatus?.rejected > 0);
-  const badge = button.querySelector('.nav-status');
+  const badge = button.querySelector('.tab-badge');
   badge.hidden = !unread && !needsSync;
   badge.textContent = needsSync ? '!' : (unread || '');
-  button.setAttribute('aria-label', ['More destinations and account', unread ? notifications.getAttribute('aria-label') : '', syncText ? `Sync: ${syncText}` : ''].filter(Boolean).join('. '));
+  button.setAttribute('aria-label', ['More', unread ? notifications.getAttribute('aria-label') : '', needsSync && syncText ? `Sync: ${syncText}` : ''].filter(Boolean).join('. '));
 }
 
 function syncButton() {
@@ -557,12 +622,11 @@ function buildWheel() {
 let shell;
 let wheelShown = true;
 function rebuild() {
-  moreSheet?.close();
   navStatusObserver?.disconnect();
   shell?.remove();
   for (const el of document.querySelectorAll('.wheel, .wheel-scrim, .wheel-fab')) el.remove();
   main = h('main', { class: 'main', id: 'main' });
-  shell = h('div', { class: 'app' }, buildRail(), main);
+  shell = h('div', { class: 'app' }, buildRail(), main, buildTabbar());
   let compact = false;
   try { compact = localStorage.getItem('ft.navCompact') === '1'; } catch { /* storage unavailable */ }
   shell.classList.toggle('nav-compact', compact);
@@ -723,6 +787,8 @@ async function startShell() {
   // The home's Quick actions (scope 'home') are a separate list — ignore those.
   addEventListener('ft:wheel-changed', (e) => { if ((e.detail?.scope || 'wheel') === 'wheel') refreshWheel(); });
   startSweeper();
+  // A nav-bar back button pops (slides the other way), whatever the depth arithmetic says.
+  document.addEventListener('click', (e) => { if (e.target.closest?.('[data-nav="back"]')) pendingDir = 'pop'; }, true);
   addEventListener('hashchange', route);
   document.getElementById('boot')?.remove();
   rebuild();
