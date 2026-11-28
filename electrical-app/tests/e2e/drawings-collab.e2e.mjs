@@ -305,12 +305,15 @@ try {
   await step('the electrician signs in on the phone; the job shows no money and opens the same set', async () => {
     await signIn(jack, people.jackson);
     await jack.evaluate(`location.hash = "#/jobs/${job.id}"`);
-    await jack.waitFor('document.querySelector("main h1")?.textContent.includes("J-1001")', 'job page');
+    // The job screen: the large title is the job's name, the number sits in the subtitle; its
+    // sections are rows ("On this job"), each opening its own screen.
+    await jack.waitFor('!!document.querySelector("main [data-job-overview]") && document.querySelector("main .page-head")?.textContent.includes("J-1001")', 'job page');
     const overview = await jack.text();
     if (!noMoney(overview)) throw new Error('money on the crew job page: ' + overview.slice(0, 400));
-    const tabs = await jack.evaluate('[...document.querySelectorAll("main [role=tab]")].map((t) => t.textContent.trim())');
-    if (tabs.some((t) => /Estimates/.test(t))) throw new Error(J(tabs));
-    await jack.click('Drawings', 'main');
+    const tabs = await jack.evaluate('[...document.querySelectorAll("main [data-job-section], main [role=tab]")].map((t) => (t.dataset.jobSection || "") + ":" + t.textContent.trim())');
+    if (!tabs.some((t) => t.startsWith('drawings:'))) throw new Error('no Drawings section: ' + J(tabs));
+    if (tabs.some((t) => /^money:|Estimates|Invoices/.test(t))) throw new Error(J(tabs));
+    await jack.evaluate('document.querySelector("main [data-job-section=drawings]").click(); true');
     await jack.waitFor('!!document.querySelector(\'a[href^="#/drawings/customer"]\')', 'drawings tab');
     if (!noMoney(await jack.text())) throw new Error('money on the drawings tab');
     await jack.evaluate('document.querySelector(\'a[href^="#/drawings/customer"]\').click(); true');
@@ -321,7 +324,7 @@ try {
     if (items.flat().length) throw new Error('price fields synced to crew: ' + J(items));
     const settings = await jack.evaluate('Object.keys(kelbe.store.settings()).filter((k) => /labourRate|markup/.test(k))');
     if (settings.length) throw new Error('settings money synced to crew: ' + J(settings));
-    return `same drawing ${opened.slice(0, 8)}; tabs: ${tabs.join(', ')}; no price fields on the phone`;
+    return `same drawing ${opened.slice(0, 8)}; sections: ${tabs.join(', ')}; no price fields on the phone`;
   });
 
   await step('two devices offline: Jackson adds 4 receptacles, Olive deletes the junction box; both survive the sync', async () => {
