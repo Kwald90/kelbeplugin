@@ -3,7 +3,14 @@
 // touch) to move it to another day, person or time. Assignments carry a start and an end time; the
 // numeric `hours` is still written because the job, employee, dashboard and safety screens read it.
 // The pure logic (times, ranges, lanes, moves) is lib/schedule.js.
+//
+// Laid out like the iOS Calendar app (docs/ux/flow-guide.md): Day · Week · Month segments, a period
+// stepper, crew and job filter pills, and "Assign crew" in the action bar. Phones get a week strip
+// and the selected day as an agenda (one inset group per person); iPad and desktop keep the board
+// and the timeline. Shifts drag onto another person, another day in the strip, or another time.
 import { jobColor } from './jobs.js';
+import { ROLES } from '../auth.js';
+import { loadCss, pickerSheet, filterPill } from '../lib/planning-ui.js';
 import {
   weekStart, addDays, monthStart, entryTimes, timeFields, spanMinutes, isOvernight, shiftTimes, snapMinutes, parseTime, toTime,
   clockLabel, rangeLabel, hoursLabel, viewRange, stepAnchor, initialState, entryFilter, totalHours,
@@ -24,6 +31,7 @@ const hour12 = (() => { try { return new Intl.DateTimeFormat(undefined, { hour: 
 const isPhone = () => { try { return window.matchMedia('(max-width: 760px)').matches; } catch { return false; } };
 /** h() copies style objects with Object.assign, which drops custom properties; set those directly. */
 const cssVar = (el, name, value) => { el.style.setProperty(name, value); return el; };
+const ROLE_LABEL = (r) => ROLES[r]?.label || r || '';
 
 export default {
   id: 'schedule',
@@ -32,6 +40,7 @@ export default {
   group: 'work',
   perm: 'schedule',
   render(root, ctx) {
+    loadCss('css/planning.css');
     const { store, ui, auth } = ctx;
     const { h } = ui;
     const canEdit = auth.isManager();
@@ -365,19 +374,92 @@ export default {
               filters.jobId && shown !== total ? h('span', { class: 'sched-small muted' }, `${hoursLabel(shown)} here`) : null));
         }));
 
-      // phones: one day at a time
+      // phones: the week strip and one day at a time
       if (mobileDay < range.from || mobileDay > range.to) mobileDay = range.days.includes(t) ? t : range.from;
       const dayList = h('div', { class: 'sched-daylist' },
-        ui.tabs(range.days.map((d) => ({ id: d, label: ui.fmtDate(d, { weekday: 'short', day: 'numeric' }) })), mobileDay, (d) => { mobileDay = d; draw(); }),
-        h('div', { class: 'list sched-daylist-rows' }, people.map((p) => {
-          const cell = rows.filter((s) => s.employeeId === p.id && s.date === mobileDay).sort((a, b) => entryTimes(a).startMin - entryTimes(b).startMin);
-          return h('div', { class: 'list-row sched-daylist-row', dataset: { drop: '1', employee: p.id, date: mobileDay } },
-            avatar(p),
-            h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name),
-              cell.length ? h('div', { class: 'sched-chips' }, cell.map(chip)) : h('div', { class: 'meta' }, 'Not scheduled')),
-            canEdit ? ui.button('', { icon: 'plus', size: 'sm', title: `Assign ${p.name}`, onClick: () => assign({ employeeId: p.id, date: mobileDay }) }) : null);
-        })));
+        weekStrip(range.days, mobileDay, allRows, (d) => { mobileDay = d; draw(); }),
+        agenda(mobileDay, allRows.filter(entryFilter(filters)), people));
       return [board, dayList];
+    }
+
+    // ---------- phones: week strip and the day's agenda ----------
+
+    /** Seven days in a row (iOS Calendar's week strip); a dot marks days with shifts. Days are drop targets. */
+    function weekStrip(days, selected, rows, onPick) {
+      const t = ui.today();
+      const shown = rows.filter(entryFilter(filters));
+      return h('div', { class: 'sched-strip', role: 'tablist', 'aria-label': 'Pick a day' }, days.map((d) => {
+        const n = shown.filter((s) => s.date === d).length;
+        return h('button', {
+          type: 'button', role: 'tab', class: ['sched-strip-day', d === t ? 'today' : null], 'aria-selected': String(d === selected),
+          'aria-label': `${ui.fmtDate(d, { weekday: 'long', month: 'long', day: 'numeric' })}${n ? `, ${n} shift${n === 1 ? '' : 's'}` : ', nothing scheduled'}`,
+          dataset: { drop: '1', date: d }, onClick: () => { if (d !== selected) { ui.haptic('selection'); onPick(d); } },
+        },
+        h('span', { class: 'sched-strip-wd', 'aria-hidden': 'true' }, ui.fmtDate(d, { weekday: 'narrow' })),
+        h('span', { class: 'sched-strip-num', 'aria-hidden': 'true' }, ui.fmtDate(d, { day: 'numeric' })),
+        h('span', { class: ['sched-strip-dot', n ? 'on' : null], 'aria-hidden': 'true' }));
+      }));
+    }
+
+    /**
+     * One day as an agenda: an inset group per scheduled person (their shifts by start time, including an
+     * overnight shift carried from the day before), then everyone not scheduled. Tap a shift to edit it,
+     * long-press to drag it to another person or another day in the strip; tap a person to assign them.
+     */
+    function agenda(day, rows, people) {
+      const t = ui.today();
+      const groups = [], free = [];
+      for (const p of people) {
+        const segs = daySegments(rows.filter((s) => s.employeeId === p.id), day).sort((a, b) => a.start - b.start);
+        if (segs.length) groups.push({ p, segs }); else free.push(p);
+      }
+      const nowMin = day === t ? new Date().getHours() * 60 + new Date().getMinutes() : -1;
+      const shiftRow = (seg) => {
+        const s = seg.entry;
+        const job = store.get('jobs', s.jobId);
+        const live = nowMin >= seg.start && nowMin < seg.end;
+        const row = ui.listRow({
+          leading: cssVar(h('span', { class: 'sched-evbar', 'aria-hidden': 'true' }), '--job', jobColor(s.jobId)),
+          title: job ? `${job.number} · ${job.title}` : 'Deleted job',
+          subtitle: [rangeLabel(s, hour12), seg.carried ? 'from the day before' : null, heldClient(s.jobId) ? 'past due: hold work' : null, s.note || null].filter(Boolean).join(' · '),
+          value: hrs(s), badge: live ? ui.badge('Now', 'accent') : null,
+          onClick: canEdit ? openChip(s) : null, chevron: false,
+          label: `${jobLabel(job)}, ${rangeLabel(s, hour12)}, ${hrs(s)}${canEdit ? '. Tap to edit' + (seg.carried ? '.' : ', long-press to move.') : ''}`,
+          dataset: { shift: s.id },
+        });
+        const el = row.querySelector('.ios-row');
+        if (!seg.carried) draggable(el, s);
+        return row;
+      };
+      const out = [];
+      if (!groups.length) {
+        out.push(h('div', { class: 'sched-agenda-empty' }, ui.empty({ compact: true, icon: 'calendar', title: day === t ? 'Nobody is scheduled today' : 'Nobody is scheduled', text: canEdit ? 'Tap a person below, or Assign crew, to put someone on a job.' : 'The office has not scheduled anyone for this day.' })));
+      }
+      for (const { p, segs } of groups) {
+        const own = segs.filter((x) => !x.carried).map((x) => x.entry);
+        const group = ui.listGroup({
+          className: 'sched-agenda',
+          label: p.name,
+          header: h('span', { class: 'sched-agenda-head' }, avatar(p), h('span', { class: 'sched-agenda-name' }, p.name), h('span', { class: 'sched-agenda-hrs' }, own.length ? hoursLabel(totalHours(own)) : '')),
+          action: canEdit ? h('button', { type: 'button', class: 'sched-agenda-add', 'aria-label': `Assign ${p.name} on ${shortDay(day)}`, onClick: () => assign({ employeeId: p.id, date: day }) }, ui.icon('plus', 18)) : null,
+        }, segs.map(shiftRow));
+        Object.assign(group.querySelector('.ios-list').dataset, { drop: '1', employee: p.id, date: day });
+        out.push(group);
+      }
+      if (free.length) {
+        out.push(ui.listGroup({ header: 'Not scheduled', className: 'sched-agenda sched-free', footer: canEdit ? 'Tap a person to assign them. Long-press a shift to drag it to someone else or another day.' : null },
+          free.map((p) => {
+            const row = ui.listRow({
+              leading: avatar(p), title: p.name, subtitle: ROLE_LABEL(p.role),
+              onClick: canEdit ? () => assign({ employeeId: p.id, date: day }) : null, chevron: false,
+              accessory: canEdit ? h('span', { class: 'sched-free-add', 'aria-hidden': 'true' }, ui.icon('plus', 18)) : null,
+              label: canEdit ? `Assign ${p.name} on ${shortDay(day)}` : null,
+            });
+            Object.assign(row.querySelector('.ios-row').dataset, { drop: '1', employee: p.id, date: day });
+            return row;
+          })));
+      }
+      return h('div', { class: 'sched-agenda-day' }, out);
     }
 
     // ---------- Day ----------
@@ -429,7 +511,10 @@ export default {
       };
 
       const hourMarks = Array.from({ length: span / 60 }, (_, i) => win.from + i * 60);
-      return h('div', { class: 'sched-day sched-scroll', role: 'grid', 'aria-label': `Crew schedule, ${ui.fmtDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}` },
+      const phone = h('div', { class: 'sched-daylist' },
+        weekStrip(viewRange('week', day).days, day, rows, (d) => { anchor = d; mobileDay = d; draw(); }),
+        agenda(day, rows, people));
+      const grid = h('div', { class: 'sched-day sched-scroll', role: 'grid', 'aria-label': `Crew schedule, ${ui.fmtDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}` },
         h('div', { class: 'sched-day-head', role: 'row' },
           h('div', { class: 'sched-day-corner' }, 'Crew'),
           track({ class: 'sched-track sched-axis', 'aria-hidden': 'true' }, hourMarks.map((m) => h('span', { class: 'sched-hour', style: { left: pct(m) } }, clockLabel(m, hour12))))),
@@ -442,6 +527,7 @@ export default {
               'aria-label': `${p.name}, ${own.length ? `${own.length} assigned` : 'not scheduled'}`, onClick: tapTrack(p),
             }, segs.map(bar), lanes));
         }));
+      return [grid, phone];
     }
 
     // ---------- Month ----------
@@ -493,33 +579,38 @@ export default {
       return `${ui.fmtDate(range.from, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(range.to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
     }
 
-    function filterBar(range) {
+    /** Crew and job filter pills; each opens a picker sheet. The job pill starts on the "Working on" job. */
+    function filterBar() {
       const jobs = activeJobs();
       if (filters.jobId && !jobs.find((j) => j.id === filters.jobId)) { const j = store.get('jobs', filters.jobId); if (j) jobs.unshift(j); }
-      const sel = (name, all, items, value, onPick) => h('select', { class: 'input sched-filter', 'aria-label': name, onChange: (e) => onPick(e.target.value) },
-        h('option', { value: '', selected: !value }, all), items.map((o) => h('option', { value: o.value, selected: o.value === value }, o.label)));
-      const narrowed = filters.employeeId || filters.jobId !== focus;
-      return h('div', { class: 'row sched-filters' },
-        sel('Filter by crew member', 'All crew', rankByUse('employees', activePeople(), (p) => p.id, { uid }).map((p) => ({ value: p.id, label: p.name })), filters.employeeId,
-          (v) => { filters.employeeId = v; if (v) noteUse('employees', v, { uid }); draw(); }),
-        sel('Filter by job', 'All jobs', rankByUse('jobs', jobs, (j) => j.id, { uid }).map((j) => ({ value: j.id, label: jobLabel(j) })), filters.jobId,
-          (v) => { filters.jobId = v; if (v) noteUse('jobs', v, { uid }); draw(); }),
-        narrowed ? ui.button('Reset', { variant: 'ghost', size: 'sm', icon: 'x', title: 'Reset the filters', onClick: () => { filters.employeeId = ''; filters.jobId = focus; draw(); } }) : null,
-        h('span', { class: 'grow' }),
-        canEdit ? ui.button('Assign', { variant: 'primary', icon: 'plus', onClick: () => assign({ date: pickDay(range) }) }) : null);
-    }
-
-    function focusNote() {
-      if (!focus || filters.jobId !== focus) return null;
-      return h('div', { class: 'sched-focus', role: 'status' }, ui.icon('filter', 16),
-        h('span', null, 'Showing ', h('strong', null, jobLabel(store.get('jobs', focus)))),
-        h('span', { 'aria-hidden': 'true' }, '·'),
-        h('button', { type: 'button', class: 'sched-link', onClick: () => { filters.jobId = ''; draw(); } }, 'Show all'));
+      const person = filters.employeeId ? store.get('employees', filters.employeeId) : null;
+      const job = filters.jobId ? store.get('jobs', filters.jobId) : null;
+      const pickCrew = async () => {
+        const v = await pickerSheet(ui, {
+          title: 'Show crew', items: rankByUse('employees', activePeople(), (p) => p.id, { uid }).map((p) => ({ id: p.id, title: p.name, subtitle: ROLE_LABEL(p.role), leading: avatar(p) })),
+          current: filters.employeeId, allLabel: 'All crew', placeholder: 'Find a person',
+        });
+        if (v == null) return;
+        filters.employeeId = v; if (v) noteUse('employees', v, { uid }); draw();
+      };
+      const pickJob = async () => {
+        const v = await pickerSheet(ui, {
+          title: 'Show job', items: rankByUse('jobs', jobs, (j) => j.id, { uid }).map((j) => ({ id: j.id, title: `${j.number} · ${j.title}`, subtitle: [j.id === focus ? 'Working on' : null, j.address].filter(Boolean).join(' · ') || null, leading: cssVar(h('span', { class: 'ios-dot sched-dot', 'aria-hidden': 'true' }), '--job', jobColor(j.id)), search: j.address })),
+          current: filters.jobId, allLabel: 'All jobs', placeholder: 'Job, customer or street',
+        });
+        if (v == null) return;
+        filters.jobId = v; if (v) noteUse('jobs', v, { uid }); draw();
+      };
+      return h('div', { class: 'pl-pills sched-filters' },
+        filterPill(ui, { label: 'Crew', icon: 'users', value: person ? person.name : 'All crew', on: Boolean(person), onClick: pickCrew, onClear: () => { filters.employeeId = ''; draw(); } }),
+        filterPill(ui, { label: 'Job', icon: 'briefcase', value: job ? `${filters.jobId === focus ? 'Working on ' : ''}${job.number}` : 'All jobs', on: Boolean(job), onClick: pickJob, onClear: () => { filters.jobId = ''; draw(); } }));
     }
 
     const draw = () => {
       if (press?.dragging) { redrawLater = true; return; }
       if (press) endPress();
+      const scroller = host.closest('.main');
+      const keepTop = scroller ? scroller.scrollTop : 0;
       ui.clear(host);
       const range = viewRange(view, anchor);
       // from the day before: overnight shifts reach into the first day shown
@@ -527,26 +618,27 @@ export default {
       const rows = allRows.filter(entryFilter(filters));
       const inRange = rows.filter((s) => s.date >= range.from);
 
-      const nav = h('div', { class: 'row sched-nav' },
-        h('div', { class: 'row sched-step' },
-          ui.button('', { icon: 'chevron-left', title: `Previous ${view}`, onClick: () => { anchor = stepAnchor(view, anchor, -1); draw(); } }),
-          ui.button('Today', { onClick: () => { anchor = ui.today(); mobileDay = anchor; draw(); } }),
-          ui.button('', { icon: 'chevron-right', title: `Next ${view}`, onClick: () => { anchor = stepAnchor(view, anchor, 1); draw(); } })),
-        h('strong', { class: 'sched-label', 'aria-live': 'polite' }, label(range)),
-        h('span', { class: 'grow' }),
-        h('div', { class: 'tabs sched-views', role: 'tablist', 'aria-label': 'Schedule view' }, [['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([id, text]) =>
-          h('button', { type: 'button', role: 'tab', 'aria-selected': String(view === id), onClick: () => {
-            keep(VIEW_KEY, id);
-            if (id !== view) go(id, id === 'day' ? pickDay(range) : null);
-          } }, text))));
+      const seg = ui.segmented([{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }], view, (id) => {
+        keep(VIEW_KEY, id);
+        go(id, id === 'day' ? pickDay(range) : null);
+      }, { label: 'Schedule view', className: 'sched-views' });
+      const step = (dir) => { anchor = stepAnchor(view, anchor, dir); if (view !== 'month') mobileDay = view === 'day' ? anchor : addDays(mobileDay, 7 * dir); draw(); };
+      const stepper = h('div', { class: 'sched-nav' },
+        h('button', { type: 'button', class: 'sched-step-btn', 'aria-label': `Previous ${view}`, title: `Previous ${view}`, onClick: () => step(-1) }, ui.icon('chevron-left', 22)),
+        h('h2', { class: 'sched-label', 'aria-live': 'polite' }, label(range)),
+        h('button', { type: 'button', class: 'sched-step-btn', 'aria-label': `Next ${view}`, title: `Next ${view}`, onClick: () => step(1) }, ui.icon('chevron-right', 22)));
 
       const body = view === 'day' ? dayView(anchor, rows) : view === 'month' ? monthView(range, inRange) : weekView(range, inRange, allRows);
-      const subtitle = view === 'day' ? 'Who is where, hour by hour' : view === 'month' ? 'The month at a glance. Tap a day to open it.' : 'Who is where this week';
       const tip = !canEdit || view === 'month' ? null
         : view === 'day' ? 'Tap an empty time to assign. Drag a bar, or long-press it on a touch screen, to move it to another person or time.'
           : 'Tap an empty slot to assign. Drag a chip, or long-press it on a touch screen, to move it to another day or person.';
-      host.append(ui.page({ title: 'Schedule', subtitle, actions: [] }, nav, filterBar(range), focusNote(),
-        tip ? h('p', { class: 'muted sched-small sched-tip' }, tip) : null, body));
+      host.append(ui.page({
+        title: 'Schedule', className: 'sched-page',
+        trailing: [ui.navButton({ text: 'Today', label: 'Go to today', onClick: () => { anchor = ui.today(); mobileDay = anchor; draw(); } })],
+      }, seg, stepper, filterBar(), body,
+      tip ? h('p', { class: 'ios-group-footer sched-tip' }, tip) : null,
+      canEdit ? ui.actionBar({ label: 'Assign crew', icon: 'plus', onClick: () => assign({ date: pickDay(range) }), dataset: { primary: 'assign' } }) : null));
+      if (scroller && keepTop) scroller.scrollTop = keepTop;
     };
 
     root.append(host);
