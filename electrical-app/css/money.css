@@ -77,7 +77,7 @@
 .doc-totals tr.grand td { font-weight: 800; font-size: 15px; border-top: 1px solid #1c1b19; }
 .doc-notes { margin-top: 24px; } .doc-notes p { margin: 0; white-space: pre-wrap; }
 .doc-foot { margin-top: 32px; text-align: center; }
-@media (max-width: 640px) { .doc-sheet { padding: 20px; } .doc-top, .doc-parties { grid-template-columns: 1fr; flex-direction: column; } .doc-title { text-align: left; } }
+@media (max-width: 640px) { .doc-preview { padding: var(--s2); } .doc-sheet { padding: 14px; font-size: 12px; overflow-x: auto; } .doc-lines th { letter-spacing: 0; padding: 6px 3px; } .doc-lines td { padding: 6px 3px; } .doc-top, .doc-parties { grid-template-columns: 1fr; flex-direction: column; } .doc-title { text-align: left; } }
 
 /* Getting paid (docs/releases/r1-get-paid.md 4.3 to 4.7, 7.3 to 7.5): sub-navigation, kinds, locks, notes */
 .money-subnav { flex-wrap: wrap; gap: var(--s2); }
