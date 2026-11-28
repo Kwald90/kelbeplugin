@@ -663,7 +663,8 @@ function renderPlan(root, ctx, plan0) {
   // ----- board: days x people -----
   function board(plan, days, tasks) {
     const t0 = today(ui);
-    const n = isPhone() ? 1 : 5;
+    // Days across: one on phones, three on iPad portrait, five where there is room.
+    const n = isPhone() ? 1 : globalThis.matchMedia?.('(max-width: 1023px)').matches ? 3 : 5;
     if (offset == null) {
       const i = days.findIndex((d) => d >= t0);
       offset = Math.max(0, Math.min(i < 0 ? days.length - n : i, Math.max(0, days.length - n)));

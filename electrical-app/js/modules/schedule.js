@@ -28,7 +28,8 @@ const LONG_PRESS_MS = 380;
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 const hour12 = (() => { try { return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 !== false; } catch { return false; } })();
-const isPhone = () => { try { return window.matchMedia('(max-width: 760px)').matches; } catch { return false; } };
+/** Phones and iPad portrait show the week as a strip and one day (css/schedule.css). */
+const isPhone = () => { try { return window.matchMedia('(max-width: 1023px)').matches; } catch { return false; } };
 /** h() copies style objects with Object.assign, which drops custom properties; set those directly. */
 const cssVar = (el, name, value) => { el.style.setProperty(name, value); return el; };
 const ROLE_LABEL = (r) => ROLES[r]?.label || r || '';
@@ -376,7 +377,7 @@ export default {
 
       // phones: the week strip and one day at a time
       if (mobileDay < range.from || mobileDay > range.to) mobileDay = range.days.includes(t) ? t : range.from;
-      const dayList = h('div', { class: 'sched-daylist' },
+      const dayList = h('div', { class: 'sched-daylist is-week' },
         weekStrip(range.days, mobileDay, allRows, (d) => { mobileDay = d; draw(); }),
         agenda(mobileDay, allRows.filter(entryFilter(filters)), people));
       return [board, dayList];
@@ -511,7 +512,7 @@ export default {
       };
 
       const hourMarks = Array.from({ length: span / 60 }, (_, i) => win.from + i * 60);
-      const phone = h('div', { class: 'sched-daylist' },
+      const phone = h('div', { class: 'sched-daylist is-day' },
         weekStrip(viewRange('week', day).days, day, rows, (d) => { anchor = d; mobileDay = d; draw(); }),
         agenda(day, rows, people));
       const grid = h('div', { class: 'sched-day sched-scroll', role: 'grid', 'aria-label': `Crew schedule, ${ui.fmtDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}` },
@@ -574,7 +575,7 @@ export default {
     }
 
     function label(range) {
-      if (view === 'day') return ui.fmtDate(anchor, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      if (view === 'day') return ui.fmtDate(anchor, { weekday: 'long', month: 'short', day: 'numeric', ...(anchor.slice(0, 4) === ui.today().slice(0, 4) ? {} : { year: 'numeric' }) });
       if (view === 'month') return ui.fmtDate(anchor, { month: 'long', year: 'numeric' });
       return `${ui.fmtDate(range.from, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(range.to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
     }

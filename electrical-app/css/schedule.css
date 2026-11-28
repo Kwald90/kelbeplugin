@@ -1,6 +1,7 @@
 /* Schedule (S16): the Day timeline, the Week board and the Month calendar, laid out like iOS Calendar.
    Tokens only. Chips and bars set --job (the job colour); Day tracks set --hours and --lanes; bars set --lane.
-   Phones (<= 760px) get the week strip and the day's agenda instead of the board and the timeline. */
+   Phones and iPad portrait get the week strip and the day's agenda instead of the board; phones also
+   get the agenda instead of the Day timeline. */
 .sched-small { font-size: var(--fs-xs); line-height: var(--lh-xs); }
 
 /* ---- the header: Day · Week · Month, the period stepper, the filter pills ---- */
@@ -79,9 +80,15 @@ body.sched-dragging, body.sched-dragging * { cursor: grabbing !important; -webki
 
 /* ---- phones: week strip + agenda ---- */
 .sched-daylist { display: none; }
+/* The week board needs about 1000px: phones and iPad portrait get the strip and one day instead.
+   The Day timeline scrolls on its own, so it stays down to 761px. */
+@media (max-width: 1023px) {
+  .sched-board { display: none; }
+  .sched-daylist.is-week { display: block; }
+}
 @media (max-width: 760px) {
-  .sched-board, .sched-day { display: none; }
-  .sched-daylist { display: block; }
+  .sched-day { display: none; }
+  .sched-daylist.is-day { display: block; }
   .sched-views.segmented { max-width: none; }
 }
 .sched-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin: 0 0 var(--s4); padding: var(--s1) 2px; border-radius: var(--r-group); background: var(--surface); }
