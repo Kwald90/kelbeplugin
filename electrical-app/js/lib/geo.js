@@ -229,20 +229,21 @@ export function buildTravelSegments(events, sites, { start, end, minTravelMin = 
 /**
  * Time entries for segments of one open shift: the open entry is closed at the first segment's
  * end (and takes that segment's kind and job), every later segment becomes a new entry, and the
- * last one stays open when `keepOpen`. The open entry's break is shared out (splitBreak).
+ * last one stays open when `keepOpen`. The open entry's break is shared out (splitBreak). A segment's
+ * `fields` go on its entry as they are, and `source` names how a new entry was made (default auto-split).
  * Pure: returns { update, create[] } for the caller to save.
  */
 export function entriesForSegments(open, segments, { keepOpen = true } = {}) {
   if (!open || !segments?.length) return { update: null, create: [] };
   const first = segments[0];
-  const one = (s) => ({ kind: s.kind, jobId: s.jobId ?? null, ...(s.kind === 'travel' ? { travelFromJobId: s.fromJobId ?? null } : {}) });
+  const one = (s) => ({ kind: s.kind, jobId: s.jobId ?? null, ...(s.kind === 'travel' ? { travelFromJobId: s.fromJobId ?? null } : {}), ...(s.fields || {}) });
   const last = segments.length - 1;
   // One segment that stays open: the entry is the same shift, its break untouched.
   const breaks = last === 0 && keepOpen ? [{}] : splitBreak(open, segments, { keepOpen });
   const update = { ...one(first), clockOut: last === 0 && keepOpen ? null : first.end, ...breaks[0] };
   const create = segments.slice(1).map((s, i) => ({
     ...one(s), employeeId: open.employeeId, clockIn: s.start, clockOut: i + 1 === last && keepOpen ? null : s.end,
-    ...breaks[i + 1], approved: false, source: 'auto-split', note: '',
+    ...breaks[i + 1], approved: false, source: s.source || 'auto-split', note: '',
   }));
   return { update, create };
 }

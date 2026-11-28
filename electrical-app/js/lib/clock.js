@@ -61,12 +61,12 @@ export function recordPoint(store, { entry, fix, source, siteId = null }) {
  * Clock in. Returns the new entry. A second open shift for the same person is refused (null).
  * The cost code (the job's phase) and the truck (the person's default) are set without asking.
  */
-export function clockIn(store, { employeeId, jobId = null, kind = 'work', travelFromJobId = null, at, note = '', locStatus = null, costCodeId, equipmentId }) {
+export function clockIn(store, { employeeId, jobId = null, kind = 'work', travelFromJobId = null, at, note = '', locStatus = null, costCodeId, equipmentId, source = 'clock' }) {
   if (!employeeId || openEntry(store, employeeId)) return null;
   return store.add('timeEntries', {
     employeeId, jobId: jobId || null, kind: kind === 'travel' ? 'travel' : 'work', ...(kind === 'travel' ? { travelFromJobId: travelFromJobId || null } : {}),
     ...clockCoding(store, { employeeId, jobId, costCodeId, equipmentId }),
-    clockIn: iso(at), clockOut: null, breakMins: 0, breakStart: null, note: note || '', approved: false, source: 'clock', locStatus,
+    clockIn: iso(at), clockOut: null, breakMins: 0, breakStart: null, note: note || '', approved: false, source: source || 'clock', locStatus,
   });
 }
 
@@ -121,17 +121,20 @@ export function switchTo(store, open, { kind, jobId = null, at, note = '' }) {
 }
 
 /**
- * Apply work/travel segments (lib/geo.js buildTravelSegments) to the open shift: the open entry
- * becomes the first segment, later segments become new entries, and the last stays open.
- * Returns the new open entry.
+ * Apply work/travel segments (lib/geo.js buildTravelSegments, lib/auto-day.js planAutoDay) to the
+ * open shift: the open entry becomes the first segment, later segments become new entries, and the
+ * last stays open (or, with keepOpen false, closes at its end: a clock-out). A segment may carry
+ * `fields` (km, supplier, ...) and `source` for its entry. New entries take their job's cost code
+ * and the shift's truck. Returns the last entry.
  */
-export function applySegments(store, open, segments) {
+export function applySegments(store, open, segments, { keepOpen = true } = {}) {
   const cur = store.get('timeEntries', open?.id);
   if (!cur || cur.clockOut || !segments?.length) return cur;
-  const { update, create } = entriesForSegments(cur, segments, { keepOpen: true });
+  const { update, create } = entriesForSegments(cur, segments, { keepOpen });
+  if ((update.jobId ?? null) !== (cur.jobId ?? null)) update.costCodeId = costCodeFor(store, update.jobId);
   // The break moves with the segments (geo.js splitBreak): a running one is never dropped.
   let last = store.update('timeEntries', cur.id, update);
-  for (const c of create) last = store.add('timeEntries', { ...c, locStatus: cur.locStatus || null });
+  for (const c of create) last = store.add('timeEntries', { ...c, costCodeId: costCodeFor(store, c.jobId), equipmentId: cur.equipmentId || null, locStatus: cur.locStatus || null });
   return last;
 }
 
