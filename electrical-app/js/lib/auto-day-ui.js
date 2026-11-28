@@ -91,7 +91,7 @@ export function autoDayCard(ctx, employeeId, { tracker } = {}) {
     ui.clear(host).append(...[card, home, days, notify, summary, off, bar].filter(Boolean));
     if (on && tracker?.autoStatus) {
       tracker.autoStatus().then((s) => {
-        if (!s?.native) { status.textContent = `On: ${windowText(p)}.`; return; }
+        if (!s?.native) { status.textContent = 'In this browser: only while Fishtape is open on screen.'; return; }
         const always = s.authorization === 'always';
         status.textContent = `${always ? 'Location permission: Always.' : 'Location permission is not "Always": open iPhone Settings > Fishtape > Location and choose Always, or the app cannot see you leave home with it closed.'}${s.moving ? ` Driving: ${(Number(s.odoM || 0) / 1000).toFixed(1)} km so far.` : ''}`;
       }).catch(() => {});
