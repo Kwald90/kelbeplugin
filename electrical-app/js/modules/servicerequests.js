@@ -1,16 +1,23 @@
-// Service requests (#/servicerequests): the resi service-shop front door, office side. Two tabs:
-//   - Inbox: incoming kind:'service' leads (lib/service-requests.js serviceInbox), newest/most
-//     urgent first, triaged into a scheduled job (reuses the Leads won->create-job path) or declined.
+// Service requests (#/servicerequests): the resi service-shop front door, office side. Two views:
+//   - Inbox: incoming kind:'service' leads (lib/service-requests.js serviceInbox), most urgent first,
+//     grouped by urgency; tap one for the request in a sheet, then Schedule it into a job (reuses the
+//     Leads won->create-job path) or decline it. Swipe a request to schedule, call or decline.
 //   - Booking setup: claim the public booking slug, choose which service types and intake fields the
 //     form offers, edit the confirmation message, and copy the hosted link + iframe embed snippet.
 // The form's content is ordinary settings (settings.booking, synced like everything else); only the
 // slug lives server-side (routes/v1/booking.js) because it is globally unique.
-import { serviceInbox, summarizeRequest, urgencyLabel, urgencyRank, SERVICE_TYPES } from '../lib/service-requests.js';
+// Apple-style flow: docs/ux/flow-guide.md.
+import { serviceInbox, summarizeRequest, urgencyLabel, serviceTypeLabel, SERVICE_TYPES, URGENCY } from '../lib/service-requests.js';
 import { OPTIONAL_FIELDS, normalizeBooking, embedSnippet, hostedLink, slugProblem, suggestSlug } from '../lib/booking.js';
 import { setStage, openLeadSheet } from './leads.js';
+import { switchRow, controlRow } from './clients.js';
 import { api, session } from '../session.js';
 
 const URGENCY_TONE = { emergency: 'danger', urgent: 'warning', soon: 'info', flexible: 'neutral' };
+const URGENCY_TILE = { emergency: 'red', urgent: 'orange', soon: 'blue', flexible: 'gray' };
+const EXTERNAL = '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>';
+const shortUrgency = (u) => urgencyLabel(u).split(' — ')[0] || 'Flexible';
+const telOf = (p) => String(p || '').replace(/[^0-9+]/g, '');
 
 async function copyText(ui, text, label) {
   try {
@@ -22,6 +29,39 @@ async function copyText(ui, text, label) {
 }
 
 // ---------- inbox ----------
+
+const schedule = (ctx, r) => setStage(ctx, ctx.store.get('leads', r.id), 'won');
+async function decline(ctx, r) {
+  if (await ctx.ui.confirmDialog(`Decline the request from ${r.contactName || 'this customer'}?`, { okLabel: 'Decline', danger: true })) {
+    setStage(ctx, ctx.store.get('leads', r.id), 'lost');
+  }
+}
+
+/** One request in full: who, what, where and when, with Schedule as the one primary action. */
+function requestSheet(ctx, r) {
+  const { ui } = ctx;
+  const { h } = ui;
+  const phone = telOf(r.phone);
+  const s = ui.openSheet({
+    title: r.contactName || r.title || 'Service request', subtitle: summarizeRequest(r),
+    body: h('div', { class: 'crm-sheet' },
+      ui.listGroup({},
+        phone ? ui.listRow({ icon: 'phone', tone: 'green', title: r.phone, subtitle: 'Call', href: 'tel:' + phone, chevron: false }) : null,
+        r.email ? ui.listRow({ icon: 'mail', tone: 'blue', title: r.email, subtitle: 'Email', href: 'mailto:' + r.email, chevron: false }) : null,
+        r.serviceAddress ? ui.listRow({ icon: 'map-pin', tone: 'red', title: r.serviceAddress, subtitle: 'Directions in Maps', href: 'https://maps.apple.com/?q=' + encodeURIComponent(r.serviceAddress), target: '_blank', rel: 'noopener', multiline: true }) : null),
+      ui.listGroup({ className: 'crm-facts' },
+        ui.listRow({ title: 'Service', value: serviceTypeLabel(r.serviceType) }),
+        ui.listRow({ title: 'How soon', value: shortUrgency(r.urgency) }),
+        r.preferredTimes ? ui.listRow({ title: 'Preferred times', value: r.preferredTimes }) : null,
+        ui.listRow({ title: 'Received', value: r.createdAt ? ui.fmtDateTime(r.createdAt) : '—' })),
+      r.notes ? ui.listGroup({ header: 'What they said' }, h('div', { class: 'crm-message-body' }, r.notes)) : null,
+      ui.listGroup({},
+        ui.listRow({ icon: 'edit', tone: 'gray', title: 'Edit as a lead', subtitle: 'Stage, value, notes and follow-ups', onClick: () => { s.close(); openLeadSheet(ctx, ctx.store.get('leads', r.id)); } })),
+      ui.listGroup({ className: 'crm-danger' }, ui.listRow({ title: 'Decline request', danger: true, onClick: () => { s.close(); decline(ctx, r); } }))),
+    actions: [h('span', { class: 'grow' }), ui.button('Close', { variant: 'ghost', onClick: () => s.close() }),
+      ui.button('Schedule', { variant: 'primary', icon: 'briefcase', onClick: () => { s.close(); schedule(ctx, r); } })],
+  });
+}
 
 function inboxView(ctx, body) {
   const { store, ui } = ctx;
@@ -35,35 +75,30 @@ function inboxView(ctx, body) {
     }));
     return;
   }
-  body.append(ui.table({
-    columns: [
-      { key: 'title', label: 'Request', render: (r) => h('div', null,
-        h('div', { style: { fontWeight: 600 } }, r.contactName || r.title || 'Service request'),
-        h('div', { class: 'muted crm-sub' }, summarizeRequest(r))) },
-      { key: 'urgency', label: 'Urgency', sort: (r) => urgencyRank(r.urgency),
-        render: (r) => ui.badge(urgencyLabel(r.urgency).split(' — ')[0] || 'Flexible', URGENCY_TONE[r.urgency] || 'neutral') },
-      { key: 'contact', label: 'Contact', render: (r) => h('div', { class: 'muted crm-sub' }, [r.phone, r.email].filter(Boolean).join(' · ') || '—') },
-      { key: 'when', label: 'Received', sort: (r) => r.createdAt || '', render: (r) => (r.createdAt ? ui.fmtDate(r.createdAt, { month: 'short', day: 'numeric' }) : '—') },
-      { key: 'actions', label: '', render: (r) => h('div', { class: 'row' },
-        ui.button('Schedule', { variant: 'primary', icon: 'briefcase', onClick: (e) => { e.stopPropagation(); setStage(ctx, store.get('leads', r.id), 'won'); } }),
-        ui.button('Decline', { icon: 'x', onClick: async (e) => {
-          e.stopPropagation();
-          if (await ui.confirmDialog(`Decline the request from ${r.contactName || 'this customer'}?`, { okLabel: 'Decline', danger: true })) {
-            setStage(ctx, store.get('leads', r.id), 'lost');
-          }
-        } })) },
-    ],
-    rows: requests,
-    onRowClick: (r) => openLeadSheet(ctx, store.get('leads', r.id)),
-  }));
+  const row = (r) => {
+    const phone = telOf(r.phone);
+    return ui.listRow({
+      icon: 'wrench', tone: URGENCY_TILE[r.urgency] || 'gray',
+      title: r.contactName || r.title || 'Service request',
+      subtitle: [serviceTypeLabel(r.serviceType), r.serviceAddress, r.phone].filter(Boolean).join(' · '),
+      badge: r.urgency && r.urgency !== 'flexible' ? ui.badge(shortUrgency(r.urgency), URGENCY_TONE[r.urgency] || 'neutral') : null,
+      value: r.createdAt ? ui.fmtDate(r.createdAt, { month: 'short', day: 'numeric' }) : null,
+      onClick: () => requestSheet(ctx, store.get('leads', r.id) || r), dataset: { request: r.id },
+      swipe: [
+        { label: 'Schedule', icon: 'briefcase', tone: 'accent', onClick: () => schedule(ctx, r) },
+        phone ? { label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + phone; } } : null,
+        { label: 'Decline', icon: 'x', tone: 'danger', onClick: () => decline(ctx, r) },
+      ],
+    });
+  };
+  for (const u of [...URGENCY.map((x) => x.id), null]) {
+    const rows = requests.filter((r) => (u ? r.urgency === u : !URGENCY.some((x) => x.id === r.urgency)));
+    if (rows.length) body.append(ui.listGroup({ header: `${u ? shortUrgency(u) : 'Other'} · ${rows.length}` }, rows.map(row)));
+  }
+  body.append(h('p', { class: 'ios-group-footer crm-hint' }, 'Tap a request to read it and schedule it. Swipe left to schedule, call or decline.'));
 }
 
 // ---------- booking setup ----------
-
-function fieldRow(ui, label, control, hint) {
-  const { h } = ui;
-  return h('div', { class: 'field' }, h('label', null, label), control, hint ? h('div', { class: 'muted crm-sub' }, hint) : null);
-}
 
 function setupView(ctx, body) {
   const { store, ui } = ctx;
@@ -82,40 +117,38 @@ function setupView(ctx, body) {
   };
 
   // --- the public link + embed snippet (shown once a slug is live) ---
-  const linkCard = h('div', { class: 'card stack' });
+  const linkCard = h('div');
   const renderLink = () => {
     ui.clear(linkCard);
-    if (!state.loaded) { linkCard.append(h('p', { class: 'muted' }, 'Loading your booking link…')); return; }
+    if (!state.loaded) { linkCard.append(ui.listGroup({ header: 'Your booking page' }, ui.listRow({ title: 'Loading your booking link…' }))); return; }
     if (!state.slug) {
-      linkCard.append(h('p', { class: 'muted' }, 'Claim a web address below to get your booking link and embed snippet.'));
+      linkCard.append(ui.listGroup({ header: 'Your booking page' }, ui.listRow({ icon: 'link', tone: 'gray', title: 'No booking link yet', subtitle: 'Claim a web address above to get your link and embed snippet.', multiline: true })));
       return;
     }
     const url = hostedLink(location.origin, state.slug);
     const snippet = embedSnippet(location.origin, state.slug);
     linkCard.append(
-      h('h3', null, 'Your booking page'),
-      h('div', { class: 'row' },
-        ui.badge(state.enabled ? 'Live' : 'Off', state.enabled ? 'success' : 'neutral'),
-        h('span', { class: 'muted crm-sub' }, state.enabled ? 'Accepting requests' : 'Turn it on below to accept requests')),
-      fieldRow(ui, 'Hosted link (share directly)',
-        h('div', { class: 'row' }, h('input', { class: 'input', readonly: true, value: url }), ui.button('Copy', { icon: 'copy', onClick: () => copyText(ui, url, 'Link') }),
-          ui.button('Open', { icon: 'external', onClick: () => window.open(url, '_blank', 'noopener') }))),
-      fieldRow(ui, 'Embed on your website (paste this HTML)',
-        h('div', { class: 'stack' }, h('textarea', { class: 'input', readonly: true, rows: 3 }, snippet), ui.button('Copy embed code', { icon: 'copy', onClick: () => copyText(ui, snippet, 'Embed code') }))));
+      ui.listGroup({ header: 'Your booking page', footer: state.enabled ? 'Accepting requests.' : 'Turn on "Accept requests" above to take bookings.' },
+        ui.listRow({ icon: 'link', tone: state.enabled ? 'green' : 'gray', title: url, subtitle: 'Hosted link: share it directly', multiline: true, badge: ui.badge(state.enabled ? 'Live' : 'Off', state.enabled ? 'success' : 'neutral') }),
+        ui.listRow({ icon: 'copy', tone: 'blue', title: 'Copy link', onClick: () => copyText(ui, url, 'Link') }),
+        ui.listRow({ icon: EXTERNAL, tone: 'gray', title: 'Open booking page', onClick: () => window.open(url, '_blank', 'noopener') })),
+      ui.listGroup({ header: 'Embed on your website', footer: 'Paste this HTML into your website where the form should appear.' },
+        controlRow(ui, h('textarea', { class: 'input crm-code crm-grow', readonly: true, rows: 3, 'aria-label': 'Embed code' }, snippet)),
+        ui.listRow({ icon: 'copy', tone: 'blue', title: 'Copy embed code', onClick: () => copyText(ui, snippet, 'Embed code') })));
   };
 
   // --- slug claim + on/off (server-backed) ---
-  const claimCard = h('div', { class: 'card stack' });
+  const claimCard = h('div');
   const renderClaim = () => {
     ui.clear(claimCard);
     if (session.isDemo() || !session.online) {
-      claimCard.append(h('h3', null, 'Booking web address'),
-        h('p', { class: 'muted' }, 'Sign in to your company and connect to the internet to claim your public booking address.'));
+      claimCard.append(ui.listGroup({ header: 'Booking web address' },
+        ui.listRow({ icon: 'lock', tone: 'gray', title: 'Sign in and go online to claim your address', subtitle: 'Your public booking address is held on the server.', multiline: true })));
       return;
     }
     const slugInput = h('input', { class: 'input', value: state.slug || suggestSlug(s.company?.name), placeholder: 'your-shop', maxlength: 63, 'aria-label': 'Booking web address' });
-    const status = h('div', { class: 'muted crm-sub' });
-    const enableToggle = h('input', { type: 'checkbox', checked: state.enabled });
+    const status = h('div', { class: 'crm-status-line', role: 'status' });
+    const enableToggle = h('input', { type: 'checkbox', checked: state.enabled, 'aria-label': 'Accept requests' });
     const claim = async () => {
       const slug = String(slugInput.value || '').trim().toLowerCase();
       const problem = slugProblem(slug);
@@ -133,57 +166,49 @@ function setupView(ctx, body) {
             : e.message || 'Could not save. Try again.';
       }
     };
-    claimCard.append(
-      h('h3', null, 'Booking web address'),
-      fieldRow(ui, 'Address',
-        h('div', { class: 'row' }, h('span', { class: 'muted' }, '…/book/'), slugInput, ui.button('Save', { variant: 'primary', onClick: claim })),
-        'Lower-case letters, numbers and dashes. This is the public link customers use.'),
-      h('label', { class: 'row' }, enableToggle, h('span', null, 'Accept requests (turn the page on)')),
-      status);
+    claimCard.append(ui.listGroup({ header: 'Booking web address', footer: 'Lower-case letters, numbers and dashes. This is the public link customers use.' },
+      controlRow(ui, h('label', { class: 'crm-slug' }, h('span', { class: 'crm-slug-prefix' }, '…/book/'), slugInput), ui.button('Save', { variant: 'primary', onClick: claim })),
+      status,
+      switchRow(ui, { title: 'Accept requests', subtitle: 'Turn the page on', input: enableToggle })));
     enableToggle.addEventListener('change', () => { if (state.slug) claim(); });
   };
 
-  // --- what the form offers (settings) ---
-  const formCard = h('div', { class: 'card stack' });
-  const businessName = h('input', { class: 'input', value: booking.businessName, placeholder: s.company?.name || 'Your shop', maxlength: 120 });
-  businessName.addEventListener('change', () => save({ businessName: businessName.value }));
-  const intro = h('textarea', { class: 'input', rows: 2, maxlength: 600 }, booking.intro);
-  intro.addEventListener('change', () => save({ intro: intro.value }));
-  const confirmation = h('textarea', { class: 'input', rows: 2, maxlength: 600 }, booking.confirmation);
-  confirmation.addEventListener('change', () => save({ confirmation: confirmation.value }));
+  // --- what the form offers (settings); each field saves when it changes ---
+  const input = (props, onSave) => {
+    const { rows, value, ...rest } = props;
+    const el = rows ? h('textarea', { class: 'input', rows, ...rest }, value || '') : h('input', { class: 'input', value: value || '', ...rest });
+    el.addEventListener('change', () => onSave(el.value));
+    return el;
+  };
+  const labelled = (label, control) => controlRow(ui, h('label', { class: 'field crm-grow' }, h('span', null, label), control));
 
-  const typeChecks = SERVICE_TYPES.map((t) => {
-    const cb = h('input', { type: 'checkbox', checked: booking.serviceTypes.includes(t.id) });
+  const typeRows = SERVICE_TYPES.map((t) => {
+    const cb = h('input', { type: 'checkbox', checked: booking.serviceTypes.includes(t.id), 'aria-label': t.label });
     cb.addEventListener('change', () => {
       const set = new Set(booking.serviceTypes);
       if (cb.checked) set.add(t.id); else set.delete(t.id);
       save({ serviceTypes: SERVICE_TYPES.map((x) => x.id).filter((id) => set.has(id)) });
     });
-    return h('label', { class: 'row' }, cb, h('span', null, t.label));
+    return switchRow(ui, { title: t.label, input: cb });
   });
-
-  const fieldChecks = OPTIONAL_FIELDS.map((f) => {
-    const cb = h('input', { type: 'checkbox', checked: booking.fields[f.id] !== false });
+  const fieldRows = OPTIONAL_FIELDS.map((f) => {
+    const cb = h('input', { type: 'checkbox', checked: booking.fields[f.id] !== false, 'aria-label': f.label });
     cb.addEventListener('change', () => save({ fields: { ...booking.fields, [f.id]: cb.checked } }));
-    return h('label', { class: 'row' }, cb, h('span', null, f.label));
+    return switchRow(ui, { title: f.label, input: cb });
   });
 
-  const contactPhone = h('input', { class: 'input', type: 'tel', value: booking.contactPhone, placeholder: s.company?.phone || '', maxlength: 40 });
-  contactPhone.addEventListener('change', () => save({ contactPhone: contactPhone.value }));
-  const contactEmail = h('input', { class: 'input', type: 'email', value: booking.contactEmail, placeholder: s.company?.email || '', maxlength: 254 });
-  contactEmail.addEventListener('change', () => save({ contactEmail: contactEmail.value }));
+  const formCard = h('div', null,
+    ui.listGroup({ header: 'Your booking form', footer: 'Changes save as you go.' },
+      labelled('Business name on the form', input({ value: booking.businessName, placeholder: s.company?.name || 'Your shop', maxlength: 120 }, (v) => save({ businessName: v }))),
+      labelled('Intro (optional)', input({ value: booking.intro, rows: 2, maxlength: 600 }, (v) => save({ intro: v }))),
+      labelled('Confirmation message', input({ value: booking.confirmation, rows: 2, maxlength: 600 }, (v) => save({ confirmation: v })))),
+    ui.listGroup({ header: 'Service types you offer' }, typeRows),
+    ui.listGroup({ header: 'Intake fields to ask for' }, fieldRows),
+    ui.listGroup({ header: 'Contact shown on the form' },
+      labelled('Contact phone (optional)', input({ type: 'tel', value: booking.contactPhone, placeholder: s.company?.phone || '', maxlength: 40 }, (v) => save({ contactPhone: v }))),
+      labelled('Contact email (optional)', input({ type: 'email', value: booking.contactEmail, placeholder: s.company?.email || '', maxlength: 254 }, (v) => save({ contactEmail: v })))));
 
-  formCard.append(
-    h('h3', null, 'Your booking form'),
-    fieldRow(ui, 'Business name on the form', businessName),
-    fieldRow(ui, 'Intro (optional)', intro),
-    fieldRow(ui, 'Service types you offer', h('div', { class: 'stack' }, typeChecks)),
-    fieldRow(ui, 'Intake fields to ask for', h('div', { class: 'stack' }, fieldChecks)),
-    fieldRow(ui, 'Confirmation message', confirmation),
-    fieldRow(ui, 'Contact phone (optional)', contactPhone),
-    fieldRow(ui, 'Contact email (optional)', contactEmail));
-
-  body.append(h('div', { class: 'stack' }, claimCard, linkCard, formCard));
+  body.append(claimCard, linkCard, formCard);
   renderClaim();
   renderLink();
 
@@ -205,16 +230,14 @@ export default {
   group: 'sales',
   perm: 'leads',
   render(root, ctx) {
-    const { ui } = ctx;
+    const { ui, store } = ctx;
     const { h } = ui;
     let view = ctx.query.view === 'setup' ? 'setup' : 'inbox';
-    const tabsHolder = h('div');
-    const body = h('div');
-
+    const body = h('div', { class: 'crm-list' });
+    const count = () => serviceInbox(store.list('leads')).length;
+    const seg = ui.segmented([{ id: 'inbox', label: 'Inbox', count: count() }, { id: 'setup', label: 'Booking setup' }], view,
+      (v) => { view = v; history.replaceState(null, '', `#/servicerequests${v === 'setup' ? '?view=setup' : ''}`); draw(); }, { label: 'Service requests view', className: 'crm-seg' });
     const draw = () => {
-      ui.clear(tabsHolder).append(ui.tabs(
-        [{ id: 'inbox', label: 'Inbox' }, { id: 'setup', label: 'Booking setup' }], view,
-        (v) => { view = v; draw(); }));
       if (view === 'setup') setupView(ctx, body);
       else inboxView(ctx, body);
     };
@@ -222,10 +245,15 @@ export default {
     root.append(ui.page({
       title: 'Service requests',
       subtitle: 'Bookings from your public booking page, triaged into jobs',
-    }, h('div', { class: 'stack' }, tabsHolder, body)));
+      className: 'is-reading crm-page',
+    }, seg, body));
     draw();
 
     // Keep the inbox live; leave the setup form alone while it is being edited.
-    return ctx.store.on('*', (e) => { if (view === 'inbox' && ['leads', 'settings'].includes(e.coll)) inboxView(ctx, body); });
+    return store.on('*', (e) => {
+      if (!['leads', 'settings'].includes(e.coll)) return;
+      seg.querySelector('[data-id=inbox] .segment-count')?.replaceChildren(String(count()));
+      if (view === 'inbox') inboxView(ctx, body);
+    });
   },
 };

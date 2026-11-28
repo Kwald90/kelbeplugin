@@ -1,20 +1,26 @@
 // Clients (S12): list, detail with related records, add/edit/delete.
-// Release 1 (docs/releases/r1-get-paid.md 3.2, 4.6): the tax-exemption evidence card (evidence
-// only: the exemption is marked on each job it applies to), the credit card (application, limit,
+// Apple-style flow (docs/ux/flow-guide.md): the list is search, a type segment and inset grouped
+// rows (swipe to call, email or edit); a client is a status card, contact rows, one row per kind of
+// record (each its own screen with Back), the tax-exemption and credit groups, then Delete.
+// Release 1 (docs/releases/r1-get-paid.md 3.2, 4.6): the tax-exemption evidence group (evidence
+// only: the exemption is marked on each job it applies to), the credit group (application, limit,
 // terms, statement email, reminders, hold override) and a printable blank credit application.
 import { invoiceShown, docTotals } from '../lib/money.js';
 import { EXEMPT_BASES } from '../lib/exemption.js';
 import { PROVINCES, provincialTaxId, exemptNumberProblem } from '../lib/tax.js';
 import { printNode } from '../lib/doc-view.js';
-import { openLeadSheet, leadStageBadge } from './leads.js';
+import { openLeadSheet, leadStageBadge, stageLabel } from './leads.js';
 import { moduleOn } from '../lib/modules.js';
 import { BILLING_MODES } from '../lib/tm.js';
 import { lastEdited } from './drawings.js';
 import { qboBadge, lookupAction } from '../lib/qbo-ui.js';
 
 const TYPES = ['residential', 'commercial', 'industrial'];
-const TYPE_TONE = { residential: 'info', commercial: 'accent', industrial: 'neutral' };
+const TYPE_TILE = { residential: 'blue', commercial: 'orange', industrial: 'gray' };
 const CLOSED_JOB = new Set(['complete', 'invoiced']);
+const typeLabel = (t) => (t ? t[0].toUpperCase() + t.slice(1) : 'Client');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const telOf = (phone) => String(phone || '').replace(/[^0-9+]/g, '');
 
 /** The client an invoice belongs to: its own clientId, else its job's. */
 export function invoiceClientId(store, inv) {
@@ -27,6 +33,40 @@ export function clientBalanceCents(store, clientId) {
     .reduce((s, i) => s + Math.max(0, invoiceShown(store, i).balanceCents), 0);
 }
 
+// ---- small building blocks shared by the sales screens (clients, leads, sequences, service) ----
+
+/**
+ * Fields that most records don't need, behind a "More details" disclosure inside a form sheet.
+ * readForm still reads them (they stay in the form). Open when any of them already has a value.
+ */
+export function moreFields(ui, fields, { label = 'More details', open } = {}) {
+  const list = fields.filter(Boolean);
+  const filled = open ?? list.some((f) => !(f instanceof Node) && f.value != null && f.value !== '' && f.value !== false && !(Array.isArray(f.value) && !f.value.length));
+  return ui.h('details', { class: 'crm-more span-2', open: filled },
+    ui.h('summary', null, label), ui.formGrid(list));
+}
+
+/** A row with an on/off switch; the whole row toggles it (a <label>). */
+export function switchRow(ui, { title, subtitle, input }) {
+  const { h } = ui;
+  input.classList.add('switch');
+  input.setAttribute('role', 'switch');
+  return h('div', { class: 'ios-row-wrap', role: 'listitem' }, h('label', { class: 'ios-row crm-switch-row' },
+    h('span', { class: 'ios-row-body' },
+      h('span', { class: 'ios-row-text' }, h('span', { class: 'ios-row-title' }, title), subtitle ? h('span', { class: 'ios-row-sub' }, subtitle) : null),
+      input)));
+}
+
+/** A row that holds form controls (an input and a button) inside an inset group. */
+export function controlRow(ui, ...kids) {
+  return ui.h('div', { class: 'ios-row-wrap', role: 'listitem' }, ui.h('div', { class: 'crm-control-row' }, kids));
+}
+
+/** A round initials avatar, coloured by client type. */
+function avatar(ui, c) {
+  return ui.h('span', { class: ['ios-tile', 'crm-initials', `tone-${TYPE_TILE[c?.type] || 'gray'}`], 'aria-hidden': 'true' }, ui.initials(c?.name || ''));
+}
+
 export function openClientSheet({ store, ui, nav }, client = null, { onSaved, prefill = {} } = {}) {
   const c = client || prefill;
   return ui.formSheet({
@@ -34,21 +74,23 @@ export function openClientSheet({ store, ui, nav }, client = null, { onSaved, pr
     submitLabel: client ? 'Save' : 'Add client',
     fields: [
       { label: 'Name', name: 'name', value: c.name, required: true, span: true },
-      { label: 'Type', name: 'type', type: 'select', value: c.type || 'residential', options: TYPES.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) })) },
       { label: 'Phone', name: 'phone', type: 'tel', value: c.phone },
       { label: 'Email', name: 'email', type: 'email', value: c.email },
       { label: 'Address', name: 'address', value: c.address, span: true },
-      { label: 'Tags', name: 'tags', value: (c.tags || []).join(', '), hint: 'Comma separated, e.g. repeat, referral', span: true },
-      { label: 'Billing for new jobs', name: 'billingMode', type: 'select', value: c.billingMode || '', hint: 'e.g. this customer is always time & material',
-        options: [{ value: '', label: 'Company default' }, ...BILLING_MODES.map((m) => ({ value: m.value, label: `Always ${m.label.toLowerCase()}` }))] },
-      { label: 'Notes', name: 'notes', type: 'textarea', value: c.notes, span: true },
+      moreFields(ui, [
+        { label: 'Type', name: 'type', type: 'select', value: c.type || 'residential', options: TYPES.map((t) => ({ value: t, label: typeLabel(t) })) },
+        { label: 'Billing for new jobs', name: 'billingMode', type: 'select', value: c.billingMode || '', hint: 'e.g. this customer is always time & material',
+          options: [{ value: '', label: 'Company default' }, ...BILLING_MODES.map((m) => ({ value: m.value, label: `Always ${m.label.toLowerCase()}` }))] },
+        { label: 'Tags', name: 'tags', value: (c.tags || []).join(', '), hint: 'Comma separated, e.g. repeat, referral', span: true },
+        { label: 'Notes', name: 'notes', type: 'textarea', value: c.notes, span: true },
+      ], { label: 'Type, billing, tags and notes', open: Boolean(client && ((c.tags || []).length || c.notes || c.billingMode || (c.type && c.type !== 'residential'))) }),
     ],
     danger: client ? { label: 'Delete', onClick: () => deleteClient({ store, ui, nav }, client) } : null,
     onSubmit(v) {
       v.tags = String(v.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
       v.billingMode = v.billingMode === 'tm' || v.billingMode === 'fixed' ? v.billingMode : null;
       const saved = client ? store.update('clients', client.id, v) : store.add('clients', v);
-      ui.toast(client ? 'Client saved' : 'Client added', 'success');
+      ui.toast(client ? 'Client saved' : `${saved.name || 'Client'} added`, 'success');
       onSaved?.(saved);
     },
   });
@@ -63,11 +105,33 @@ async function deleteClient({ store, ui, nav }, client) {
   nav('#/clients');
 }
 
+/**
+ * Clients list: search first, a type segment (All · Residential · Commercial · Industrial), then an
+ * inset grouped list (A–Z sections once it is long). Swipe a client to call, email or edit it.
+ */
 function listView(root, ctx) {
   const { store, ui, nav } = ctx;
   const { h } = ui;
-  let q = '', type = 'all';
-  const body = h('div', { class: 'stack' });
+  let q = '', type = TYPES.includes(ctx.query.type) ? ctx.query.type : 'all';
+  const body = h('div', { class: 'crm-list' });
+  const showOwed = moduleOn(store.settings(), 'invoices');
+  const add = () => openClientSheet(ctx, null, { onSaved: (c) => nav('#/clients/' + c.id) });
+
+  const row = (c) => {
+    const phone = telOf(c.phone);
+    return ui.listRow({
+      leading: avatar(ui, c),
+      title: c.name,
+      subtitle: [c.openJobs ? plural(c.openJobs, 'open job') : null, c.phone, c.address].filter(Boolean).join(' · ') || typeLabel(c.type),
+      value: showOwed && c.balance > 0 ? h('span', { class: 'crm-owed' }, ui.fmtMoney(c.balance)) : null,
+      href: '#/clients/' + c.id, dataset: { client: c.id },
+      swipe: [
+        phone ? { label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + phone; } } : null,
+        c.email ? { label: 'Email', icon: 'mail', tone: 'info', onClick: () => { location.href = 'mailto:' + c.email; } } : null,
+        { label: 'Edit', icon: 'edit', tone: 'neutral', onClick: () => openClientSheet(ctx, store.get('clients', c.id)) },
+      ],
+    });
+  };
 
   const draw = () => {
     ui.clear(body);
@@ -80,49 +144,60 @@ function listView(root, ctx) {
         balance: clientBalanceCents(store, c.id),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    body.append(h('div', { class: 'crm-clients-table' }, ui.table({
-      columns: [
-        { key: 'name', label: 'Name', sort: (r) => r.name.toLowerCase(), render: (r) => h('div', null, h('div', { style: { fontWeight: 600 } }, r.name), r.address ? h('div', { class: 'muted crm-sub' }, r.address) : null) },
-        { key: 'type', label: 'Type', sort: (r) => r.type, render: (r) => ui.badge(r.type || '—', TYPE_TONE[r.type]) },
-        { key: 'phone', label: 'Phone', render: (r) => r.phone || '—' },
-        { key: 'email', label: 'Email', render: (r) => r.email || '—' },
-        { key: 'openJobs', label: 'Open jobs', align: 'right', sort: (r) => r.openJobs, render: (r) => String(r.openJobs) },
-        moduleOn(store.settings(), 'invoices') ? { key: 'balance', label: 'Owed', align: 'right', sort: (r) => r.balance, render: (r) => (r.balance > 0 ? h('span', { class: 'crm-owed' }, ui.fmtMoney(r.balance)) : ui.fmtMoney(0)) } : null,
-      ].filter(Boolean),
-      rows,
-      onRowClick: (r) => nav('#/clients/' + r.id),
-      empty: ui.empty({ icon: 'users', title: term || type !== 'all' ? 'No matching clients' : 'No clients yet', text: term ? 'Try a different search.' : 'Add the people and companies you work for.',
-        action: term ? null : ui.button('Add client', { variant: 'primary', icon: 'plus', onClick: () => openClientSheet(ctx) }) }),
-    })));
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'users', title: term || type !== 'all' ? 'No matching clients' : 'No clients yet',
+        text: term ? 'Try a name, a phone number, a street or a tag.' : type !== 'all' ? `No ${type} clients yet.` : 'Add the people and companies you work for.',
+        action: term ? null : ui.button('Add client', { variant: 'primary', icon: 'plus', onClick: add }) }));
+      return;
+    }
+    if (!term && rows.length > 12) {
+      const groups = new Map();
+      for (const c of rows) {
+        const k = /[a-z]/i.test(c.name[0] || '') ? c.name[0].toUpperCase() : '#';
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(c);
+      }
+      for (const [k, list] of groups) body.append(ui.listGroup({ header: k, className: 'crm-letter' }, list.map(row)));
+    } else {
+      body.append(ui.listGroup({ header: plural(rows.length, 'client') }, rows.map(row)));
+    }
+    body.append(h('p', { class: 'ios-group-footer crm-hint' }, 'Tip: swipe a client left to call, email or edit.'));
   };
 
-  const filters = h('div', { class: 'row crm-filters' },
-    ui.searchBox('Search clients', (v) => { q = v; draw(); }),
-    ui.tabs([{ id: 'all', label: 'All' }, ...TYPES.map((t) => ({ id: t, label: t[0].toUpperCase() + t.slice(1) }))], type, function onChange(id) {
-      type = id; filters.replaceChild(ui.tabs([{ id: 'all', label: 'All' }, ...TYPES.map((t) => ({ id: t, label: t[0].toUpperCase() + t.slice(1) }))], type, onChange), filters.lastChild); draw();
-    }));
-
+  const seg = ui.segmented([{ id: 'all', label: 'All' }, ...TYPES.map((t) => ({ id: t, label: typeLabel(t) }))], type,
+    (id) => { type = id; draw(); }, { label: 'Client type', className: 'crm-seg' });
   root.append(ui.page({
     title: 'Clients',
-    subtitle: `${store.count('clients')} clients`,
-    actions: [ui.button('Add client', { variant: 'primary', icon: 'plus', onClick: () => openClientSheet(ctx) })],
-  }, filters, body));
+    subtitle: plural(store.count('clients'), 'client'),
+    className: 'is-reading crm-page',
+    search: ui.searchField({ placeholder: 'Name, phone, street or tag', label: 'Search clients', onInput: (v) => { q = v; draw(); } }),
+  }, seg, body, ui.actionBar({ label: 'Add client', icon: 'plus', onClick: add })));
   draw();
   return store.on('*', (e) => { if (['clients', 'jobs', 'invoices', 'payments'].includes(e.coll)) draw(); });
 }
 
+// The kinds of records a client has; each is its own screen (#/clients/<id>?tab=<id>).
+const SECTION_META = {
+  jobs: { label: 'Jobs', icon: 'briefcase', tone: 'orange' },
+  estimates: { label: 'Estimates', icon: 'file-text', tone: 'blue' },
+  invoices: { label: 'Invoices', icon: 'receipt', tone: 'green' },
+  leads: { label: 'Leads', icon: 'funnel', tone: 'purple' },
+  drawings: { label: 'Drawings', icon: 'pen', tone: 'red' },
+};
+
 function detailView(root, ctx, id) {
   const { store, ui, nav, auth } = ctx;
-  const { h, icon } = ui;
-  let tab = ctx.query.tab || 'jobs';
+  const { h } = ui;
   const on = (m) => (ctx.on ? ctx.on(m) : moduleOn(store.settings(), m));
   const money = !auth || auth.can('invoices') || auth.can('estimates');
+  const tab = ctx.query.tab || 'overview';
 
   const draw = () => {
     ui.clear(root);
     const c = store.get('clients', id);
     if (!c) {
-      root.append(ui.page({ title: 'Client not found' }, ui.empty({ icon: 'users', title: 'This client no longer exists', action: ui.button('Back to clients', { href: '#/clients' }) })));
+      root.append(ui.page({ title: 'Client not found', back: { href: '#/clients', label: 'Clients' } },
+        ui.empty({ icon: 'users', title: 'This client no longer exists', action: ui.button('Back to clients', { href: '#/clients' }) })));
       return;
     }
     const jobs = store.list('jobs', (j) => j.clientId === id);
@@ -133,106 +208,130 @@ function detailView(root, ctx, id) {
     const drawings = store.list('drawings', (d) => d.clientId === id || (d.jobId && jobIds.has(d.jobId)), { omit: ['underlay', 'strokes', 'texts', 'rooms', 'history', 'tombstones'] });
     const owed = clientBalanceCents(store, id);
     const lifetime = invoices.filter((i) => i.status !== 'void').reduce((s, i) => s + docTotals(i).totalCents, 0);
+    const openJobs = jobs.filter((j) => !CLOSED_JOB.has(j.status)).length;
+    const phone = telOf(c.phone);
+    const records = { jobs, estimates, invoices, leads, drawings };
 
-    const contact = h('div', { class: 'card crm-contact' },
-      h('div', { class: 'row' }, h('span', { class: 'avatar crm-avatar' }, ui.initials(c.name)),
-        h('div', { class: 'grow' }, h('h3', { style: { margin: 0 } }, c.name), ui.badge(c.type || '—', TYPE_TONE[c.type]), qboBadge(ctx, 'clients', id, { record: c }))),
-      h('div', { class: 'crm-contact-lines' },
-        c.phone ? h('a', { href: 'tel:' + c.phone.replace(/[^0-9+]/g, ''), class: 'crm-line' }, icon('phone', 16), c.phone) : null,
-        c.email ? h('a', { href: 'mailto:' + c.email, class: 'crm-line' }, icon('mail', 16), c.email) : null,
-        c.address ? h('a', { href: 'https://maps.apple.com/?q=' + encodeURIComponent(c.address), target: '_blank', rel: 'noopener', class: 'crm-line' }, icon('map-pin', 16), c.address) : null,
-        !c.phone && !c.email && !c.address ? h('span', { class: 'muted' }, 'No contact details yet.') : null),
-      (c.tags || []).length ? h('div', { class: 'row' }, c.tags.map((t) => ui.badge(t))) : null,
-      c.notes ? h('p', { class: 'crm-notes' }, c.notes) : null);
+    // Sections for turned-off modules are left out; their records are kept.
+    const sections = ['jobs', on('estimates') ? 'estimates' : null, on('invoices') ? 'invoices' : null, on('leads') ? 'leads' : null, on('drawings') ? 'drawings' : null].filter(Boolean);
+    const href = (t) => `#/clients/${encodeURIComponent(id)}${t === 'overview' ? '' : `?tab=${t}`}`;
+    const newLead = () => openLeadSheet(ctx, null, { prefill: { clientId: id, contactName: c.name, email: c.email, phone: c.phone } });
 
-    const side = h('div', { class: 'stack crm-side' }, contact,
-      exemptionCard(ctx, c),
-      creditCard(ctx, c, { money: !auth || (typeof auth.seesMoney === 'function' ? auth.seesMoney() : auth.can('invoices')) }));
+    // ---- a section screen: back to the client, sibling sections in a scrollable row ----
+    if (tab !== 'overview' && sections.includes(tab)) {
+      const meta = SECTION_META[tab];
+      const content = sectionBody(tab);
+      root.append(ui.page({ title: meta.label, subtitle: c.name, back: { href: href('overview'), label: c.name }, className: 'is-reading crm-page crm-section-page' },
+        h('div', { class: 'crm-tabs-row' }, ui.tabs([{ id: 'overview', label: 'Overview' }, ...sections.map((t) => ({ id: t, label: `${SECTION_META[t].label} ${records[t].length}` }))], tab, (t) => nav(href(t)))),
+        ...content));
+      return;
+    }
 
-    const stats = h('div', { class: 'grid crm-stats' },
-      ui.stat({ label: 'Open jobs', value: String(jobs.filter((j) => !CLOSED_JOB.has(j.status)).length) }),
-      on('invoices') && money ? ui.stat({ label: 'Owed', value: ui.fmtMoney(owed), tone: owed > 0 ? 'danger' : null }) : null,
-      on('invoices') && money ? ui.stat({ label: 'Invoiced to date', value: ui.fmtMoney(lifetime, { whole: true }) }) : null);
+    function sectionBody(t) {
+      const jobLabel = (jid) => store.get('jobs', jid)?.number || null;
+      const short = (d) => (d ? ui.fmtDate(d, { month: 'short', day: 'numeric', year: 'numeric' }) : null);
+      if (t === 'jobs') {
+        const newJob = ui.actionBar({ label: 'New job', icon: 'plus', href: `#/jobs?new=1&clientId=${id}` });
+        if (!jobs.length) return [ui.empty({ icon: 'briefcase', title: 'No jobs yet', text: `Jobs for ${c.name} show up here.` }), newJob];
+        const sorted = [...jobs].sort((a, b) => (CLOSED_JOB.has(a.status) - CLOSED_JOB.has(b.status)) || String(b.startDate || '').localeCompare(String(a.startDate || '')));
+        return [ui.listGroup({ header: `${plural(jobs.length, 'job')} · ${openJobs} open` }, sorted.map((j) => ui.listRow({
+          leading: h('span', { class: ['ios-dot', `status-${j.status}`], 'aria-hidden': 'true' }),
+          title: j.title || j.number, subtitle: [j.number, String(j.status || '').replace(/-/g, ' '), j.startDate ? `Starts ${short(j.startDate)}` : null].filter(Boolean).join(' · '),
+          href: '#/jobs/' + j.id,
+        }))), newJob];
+      }
+      if (t === 'estimates') {
+        const newEst = ui.actionBar({ label: 'New estimate', icon: 'plus', href: `#/estimates/new?clientId=${id}` });
+        if (!estimates.length) return [ui.empty({ icon: 'file-text', title: 'No estimates yet', text: `Quote ${c.name} and it shows up here.` }), newEst];
+        return [ui.listGroup({ header: plural(estimates.length, 'estimate') }, estimates.map((e) => ui.listRow({
+          icon: 'file-text', tone: 'blue', title: e.title || e.number, subtitle: [e.number, e.jobId ? jobLabel(e.jobId) : null].filter(Boolean).join(' · '),
+          badge: ui.statusBadge(e.status), value: ui.fmtMoney(docTotals(e).totalCents), href: '#/estimates/' + e.id,
+        }))), newEst];
+      }
+      if (t === 'invoices') {
+        if (!invoices.length) return [ui.empty({ icon: 'receipt', title: 'No invoices yet', text: 'Invoices for this client and their jobs show up here.' })];
+        const sorted = [...invoices].sort((a, b) => String(b.dueDate || '').localeCompare(String(a.dueDate || '')));
+        return [ui.listGroup({ header: plural(invoices.length, 'invoice'), footer: owed > 0 ? `${ui.fmtMoney(owed)} owed in all.` : null }, sorted.map((i) => {
+          const shown = invoiceShown(store, i);
+          const bal = Math.max(0, shown.balanceCents);
+          return ui.listRow({
+            icon: 'receipt', tone: 'green', title: [i.number, i.jobId ? jobLabel(i.jobId) : null].filter(Boolean).join(' · '),
+            subtitle: [i.dueDate ? `Due ${short(i.dueDate)}` : null, `Total ${ui.fmtMoney(docTotals(i).totalCents)}`].filter(Boolean).join(' · '),
+            badge: ui.statusBadge(shown.status), value: bal > 0 ? ui.fmtMoney(bal) : null, href: '#/invoices/' + i.id,
+          });
+        }))];
+      }
+      if (t === 'leads') {
+        const add = ui.actionBar({ label: 'New lead', icon: 'plus', onClick: newLead });
+        if (!leads.length) return [ui.empty({ icon: 'funnel', title: 'No leads for this client', text: 'New enquiries from this client show up here.' }), add];
+        return [ui.listGroup({ header: plural(leads.length, 'lead') }, leads.map((l) => ui.listRow({
+          icon: 'funnel', tone: 'purple', title: l.title, subtitle: [stageLabel(store, l.stage), l.nextActionAt ? `Next ${short(l.nextActionAt)}` : null].filter(Boolean).join(' · '),
+          badge: leadStageBadge(ui, store, l.stage), value: ui.fmtMoney(l.valueCents, { whole: true }), onClick: () => openLeadSheet(ctx, store.get('leads', l.id)),
+        }))), add];
+      }
+      // Drawings: one drawing set per customer. The action opens it, or starts it.
+      const open = ui.actionBar({ label: `Open ${c.name}'s drawings`, icon: 'pen', href: `#/drawings/customer?clientId=${encodeURIComponent(id)}` });
+      if (!drawings.length) return [ui.empty({ icon: 'pen', title: 'No drawings yet', text: 'Open the customer\'s drawings to start their plan set. Drawings on their jobs show up here too.' }), open];
+      return [
+        ui.listGroup({}, ui.listRow({ icon: 'layers', tone: 'gray', title: 'All their drawings', value: String(drawings.length), href: `#/drawings?clientId=${encodeURIComponent(id)}` })),
+        h('div', { class: 'crm-drawings' }, drawings.map((d) => h('a', { class: 'crm-drawing', href: '#/drawings/' + d.id },
+          d.thumb ? h('img', { src: d.thumb, alt: '' }) : h('div', { class: 'crm-drawing-ph' }, ui.icon('pen', 28)),
+          h('div', { class: 'crm-drawing-name' }, d.name), h('div', { class: 'crm-drawing-sub' }, [d.jobId ? jobLabel(d.jobId) : null, lastEdited(ui, d)].filter(Boolean).join(' · '))))),
+        open];
+    }
 
-    // Tabs for turned-off modules are left out; their records are kept.
-    const tabItems = [
-      { id: 'jobs', label: `Jobs (${jobs.length})` },
-      on('estimates') ? { id: 'estimates', label: `Estimates (${estimates.length})` } : null,
-      on('invoices') ? { id: 'invoices', label: `Invoices (${invoices.length})` } : null,
-      on('leads') ? { id: 'leads', label: `Leads (${leads.length})` } : null,
-      on('drawings') ? { id: 'drawings', label: `Drawings (${drawings.length})` } : null,
-    ].filter(Boolean);
-    if (!tabItems.some((t) => t.id === tab)) tab = 'jobs';
-    const tabBody = h('div');
-    const tabsEl = h('div');
-    const drawTab = () => {
-      ui.clear(tabsEl).append(ui.tabs(tabItems, tab, (t) => { tab = t; drawTab(); }));
-      ui.clear(tabBody);
-      const jobTitle = (jid) => store.get('jobs', jid)?.number || '—';
-      if (tab === 'jobs') tabBody.append(ui.table({
-        columns: [
-          { key: 'number', label: '#', render: (r) => h('span', { class: 'mono' }, r.number) },
-          { key: 'title', label: 'Job' },
-          { key: 'status', label: 'Status', render: (r) => ui.statusBadge(r.status) },
-          { key: 'startDate', label: 'Start', sort: (r) => r.startDate || '', render: (r) => ui.fmtDate(r.startDate) },
-        ],
-        rows: jobs, onRowClick: (r) => nav('#/jobs/' + r.id),
-        empty: ui.empty({ icon: 'briefcase', title: 'No jobs yet', action: ui.button('New job', { icon: 'plus', href: `#/jobs?new=1&clientId=${id}` }) }),
-      }));
-      if (tab === 'estimates') tabBody.append(ui.table({
-        columns: [
-          { key: 'number', label: '#', render: (r) => h('span', { class: 'mono' }, r.number) },
-          { key: 'title', label: 'Title' },
-          { key: 'status', label: 'Status', render: (r) => ui.statusBadge(r.status) },
-          { key: 'total', label: 'Total', align: 'right', sort: (r) => docTotals(r).totalCents, render: (r) => ui.fmtMoney(docTotals(r).totalCents) },
-        ],
-        rows: estimates, onRowClick: (r) => nav('#/estimates/' + r.id),
-        empty: ui.empty({ icon: 'file-text', title: 'No estimates yet', action: ui.button('New estimate', { icon: 'plus', href: `#/estimates/new?clientId=${id}` }) }),
-      }));
-      if (tab === 'invoices') tabBody.append(ui.table({
-        columns: [
-          { key: 'number', label: '#', render: (r) => h('span', { class: 'mono' }, r.number) },
-          { key: 'job', label: 'Job', render: (r) => (r.jobId ? jobTitle(r.jobId) : '—') },
-          { key: 'status', label: 'Status', render: (r) => ui.statusBadge(invoiceShown(store, r).status) },
-          { key: 'dueDate', label: 'Due', sort: (r) => r.dueDate || '', render: (r) => ui.fmtDate(r.dueDate) },
-          { key: 'total', label: 'Total', align: 'right', render: (r) => ui.fmtMoney(docTotals(r).totalCents) },
-          { key: 'bal', label: 'Balance', align: 'right', sort: (r) => invoiceShown(store, r).balanceCents, render: (r) => ui.fmtMoney(Math.max(0, invoiceShown(store, r).balanceCents)) },
-        ],
-        rows: invoices, onRowClick: (r) => nav('#/invoices/' + r.id),
-        empty: ui.empty({ icon: 'receipt', title: 'No invoices yet' }),
-      }));
-      if (tab === 'leads') tabBody.append(ui.table({
-        columns: [
-          { key: 'title', label: 'Lead' },
-          { key: 'stage', label: 'Stage', render: (r) => leadStageBadge(ui, store, r.stage) },
-          { key: 'value', label: 'Value', align: 'right', render: (r) => ui.fmtMoney(r.valueCents, { whole: true }) },
-          { key: 'next', label: 'Next action', render: (r) => ui.fmtDate(r.nextActionAt) },
-        ],
-        rows: leads, onRowClick: (r) => openLeadSheet(ctx, r),
-        empty: ui.empty({ icon: 'funnel', title: 'No leads for this client', action: ui.button('New lead', { icon: 'plus', onClick: () => openLeadSheet(ctx, null, { prefill: { clientId: id, contactName: c.name, email: c.email, phone: c.phone } }) }) }),
-      }));
-      // one drawing set per customer: "Open drawings" opens it, or starts it
-      if (tab === 'drawings') tabBody.append(h('div', { class: 'row', style: { marginBottom: '12px' } },
-        ui.button(`Open ${c.name}'s drawings`, { variant: 'primary', icon: 'pen', href: `#/drawings/customer?clientId=${encodeURIComponent(id)}` }),
-        drawings.length ? ui.button('All their drawings', { icon: 'layers', href: `#/drawings?clientId=${encodeURIComponent(id)}` }) : null), drawings.length
-        ? h('div', { class: 'grid' }, drawings.map((d) => h('a', { class: 'card click crm-drawing', href: '#/drawings/' + d.id },
-          d.thumb ? h('img', { src: d.thumb, alt: '' }) : h('div', { class: 'crm-drawing-ph' }, icon('pen', 28)),
-          h('div', { style: { fontWeight: 600 } }, d.name), h('div', { class: 'muted crm-sub' }, [d.jobId ? jobTitle(d.jobId) : null, lastEdited(ui, d)].filter(Boolean).join(' · ')))))
-        : ui.empty({ icon: 'pen', title: 'No drawings yet', text: 'Open the customer\'s drawings to start their plan set. Drawings on their jobs show up here too.' }));
-    };
-    drawTab();
+    // ---- the overview ----
+    const hold = c.credit?.hold?.on ? c.credit.hold : null;
+    const showMoney = on('invoices') && money;
+    const status = hold
+      ? ui.statusCard({ tone: 'danger', icon: 'alert', eyebrow: 'Credit hold', label: 'Client status', title: HOLD_REASON[hold.reason] || 'Hold work',
+        meta: [hold.since ? `Since ${ui.fmtDate(hold.since)}` : null, showMoney && owed > 0 ? `${ui.fmtMoney(owed)} owed` : null].filter(Boolean).join(' · ') || null })
+      : showMoney && owed > 0
+        ? ui.statusCard({ tone: 'warning', icon: 'receipt', eyebrow: 'Owed', label: 'Client status', title: ui.fmtMoney(owed),
+          meta: `${plural(openJobs, 'open job')} · ${ui.fmtMoney(lifetime, { whole: true })} invoiced to date`,
+          action: sections.includes('invoices') ? ui.button('See invoices', { href: href('invoices'), size: 'lg' }) : null })
+        : ui.statusCard({ tone: 'neutral', icon: 'users', eyebrow: typeLabel(c.type), label: 'Client status', title: openJobs ? plural(openJobs, 'open job') : 'No open jobs',
+          meta: showMoney ? `${ui.fmtMoney(lifetime, { whole: true })} invoiced to date` : null });
+    status.dataset.clientStatus = hold ? 'hold' : owed > 0 ? 'owed' : 'clear';
+
+    const billing = BILLING_MODES.find((m) => m.value === c.billingMode);
+    const contact = ui.listGroup({ className: 'crm-contact' },
+      c.phone ? ui.listRow({ icon: 'phone', tone: 'green', title: c.phone, subtitle: 'Call', href: 'tel:' + phone, chevron: false }) : null,
+      c.email ? ui.listRow({ icon: 'mail', tone: 'blue', title: c.email, subtitle: 'Email', href: 'mailto:' + c.email, chevron: false }) : null,
+      c.address ? ui.listRow({ icon: 'map-pin', tone: 'red', title: c.address, subtitle: 'Directions in Maps', href: 'https://maps.apple.com/?q=' + encodeURIComponent(c.address), target: '_blank', rel: 'noopener', multiline: true }) : null,
+      !c.phone && !c.email && !c.address ? ui.listRow({ icon: 'user', tone: 'gray', title: 'No contact details yet', subtitle: 'Add a phone, email or address', onClick: () => openClientSheet(ctx, c) }) : null,
+      (c.tags || []).length ? ui.listRow({ icon: 'star', tone: 'purple', title: h('span', { class: 'crm-tags' }, c.tags.map((t) => ui.badge(t))), subtitle: 'Tags', multiline: true }) : null,
+      billing ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'Billing for new jobs', value: `Always ${billing.label.toLowerCase()}` }) : null,
+      c.notes ? ui.listRow({ icon: 'info', tone: 'gray', title: h('span', { class: 'crm-notes' }, c.notes), subtitle: 'Notes', multiline: true }) : null);
+
+    const recordsGroup = ui.listGroup({ header: 'Work with this client', className: 'crm-sections' }, sections.map((t) => {
+      const sub = t === 'jobs' ? (openJobs ? `${openJobs} open` : null)
+        : t === 'invoices' && showMoney && owed > 0 ? `${ui.fmtMoney(owed)} owed`
+          : t === 'leads' ? (() => { const n = leads.filter((l) => !['won', 'lost'].includes(l.stage)).length; return n ? `${n} open` : null; })() : null;
+      return ui.listRow({ icon: SECTION_META[t].icon, tone: SECTION_META[t].tone, title: SECTION_META[t].label, subtitle: sub, value: String(records[t].length), href: href(t), dataset: { clientSection: t } });
+    }),
+    on('estimates') ? ui.listRow({ icon: 'plus', tone: 'amber', title: 'New estimate', href: `#/estimates/new?clientId=${id}` }) : null,
+    on('leads') ? ui.listRow({ icon: 'plus', tone: 'amber', title: 'New lead', onClick: newLead }) : null);
+
+    const qbo = lookupAction(ctx, { entity: 'customers', clientId: id });
 
     root.append(ui.page({
       title: c.name,
-      subtitle: h('a', { href: '#/clients' }, '← All clients'),
-      actions: [
-        ui.button('Edit', { icon: 'edit', onClick: () => openClientSheet(ctx, c) }),
-        on('leads') ? ui.button('New lead', { icon: 'funnel', onClick: () => openLeadSheet(ctx, null, { prefill: { clientId: id, contactName: c.name, email: c.email, phone: c.phone } }) }) : null,
-        on('estimates') ? ui.button('New estimate', { icon: 'file-text', href: `#/estimates/new?clientId=${id}` }) : null,
-        lookupAction(ctx, { entity: 'customers', clientId: id }),
-        ui.button('New job', { variant: 'primary', icon: 'plus', href: `#/jobs?new=1&clientId=${id}` }),
-      ].filter(Boolean),
-    }, h('div', { class: 'crm-detail' }, side, h('div', { class: 'stack' }, stats, tabsEl, tabBody))));
+      subtitle: h('span', { class: 'crm-sub-line' }, typeLabel(c.type), qboBadge(ctx, 'clients', id, { record: c })),
+      back: { href: '#/clients', label: 'Clients' },
+      className: 'is-reading crm-page crm-client-page',
+      trailing: [ui.navButton({ text: 'Edit', label: `Edit ${c.name}`, onClick: () => openClientSheet(ctx, c) })],
+    },
+    status,
+    contact,
+    recordsGroup,
+    exemptionCard(ctx, c),
+    creditCard(ctx, c, { money: !auth || (typeof auth.seesMoney === 'function' ? auth.seesMoney() : auth.can('invoices')) }),
+    qbo ? h('div', { class: 'crm-qbo' }, qbo) : null,
+    ui.listGroup({ className: 'crm-danger' }, ui.listRow({ title: 'Delete client', danger: true, onClick: () => deleteClient(ctx, c) })),
+    ui.actionBar({ label: 'New job', icon: 'plus', href: `#/jobs?new=1&clientId=${id}` },
+      phone ? { label: '', icon: 'phone', title: `Call ${c.name}`, href: 'tel:' + phone } : null,
+      c.email ? { label: '', icon: 'mail', title: `Email ${c.name}`, href: 'mailto:' + c.email } : null)));
   };
   draw();
   return store.on('*', (e) => { if (['clients', 'jobs', 'estimates', 'invoices', 'payments', 'leads', 'drawings'].includes(e.coll)) draw(); });
@@ -258,19 +357,17 @@ export function exemptionRows(c) {
 
 function exemptionCard(ctx, c) {
   const { ui, auth } = ctx;
-  const { h } = ui;
   const canEdit = !auth || auth.can('clients');
   const rows = exemptionRows(c);
   const warn = exemptNumberProblem({ province: c.taxExemptProvince, basis: c.taxExemptBasis, number: c.taxExemptNumber });
-  return h('section', { class: 'card crm-side-card crm-tax', dataset: { exemptionCard: '1' } },
-    h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Tax exemption'),
-      canEdit ? ui.button(rows.length ? 'Edit' : 'Add', { size: 'sm', variant: 'ghost', icon: rows.length ? 'edit' : 'plus', title: 'Tax exemption evidence', onClick: () => openExemptionSheet(ctx, c) }) : null),
-    rows.length
-      ? h('dl', { class: 'crm-dl' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]))
-      : h('p', { class: 'muted crm-sub' }, 'No exemption evidence on file.'),
-    c.taxExemptCheckedAt ? h('div', { class: 'muted crm-sub' }, `Evidence checked ${ui.fmtDate(c.taxExemptCheckedAt)}`) : null,
-    warn ? h('div', { class: 'crm-warn crm-sub' }, ui.icon('info', 14), h('span', null, warn)) : null,
-    h('p', { class: 'muted crm-sub crm-tax-note' }, 'This is evidence on file. Mark the exemption on each job it applies to.'));
+  const footer = [c.taxExemptCheckedAt ? `Evidence checked ${ui.fmtDate(c.taxExemptCheckedAt)}.` : null,
+    'This is evidence on file. Mark the exemption on each job it applies to.'].filter(Boolean).join(' ');
+  const group = ui.listGroup({ header: 'Tax exemption', footer, className: 'crm-facts crm-tax' },
+    rows.length ? rows.map(([k, v]) => ui.listRow({ title: k, value: v })) : ui.listRow({ title: 'No exemption evidence on file' }),
+    warn ? ui.listRow({ icon: 'alert', tone: 'orange', title: warn, multiline: true }) : null,
+    canEdit ? ui.listRow({ icon: rows.length ? 'edit' : 'plus', tone: 'blue', title: rows.length ? 'Edit exemption evidence' : 'Add exemption evidence', onClick: () => openExemptionSheet(ctx, c) }) : null);
+  group.dataset.exemptionCard = '1';
+  return group;
 }
 
 function openExemptionSheet({ store, ui }, c) {
@@ -285,13 +382,15 @@ function openExemptionSheet({ store, ui }, c) {
       { label: 'RST or PST number', name: 'taxExemptNumber', value: c.taxExemptNumber || '', hint: 'Manitoba: 7 digits (Bulletin 004). The format is only checked as a warning.' },
       { label: 'Province', name: 'taxExemptProvince', type: 'select', value: ['MB', 'SK', 'BC'].includes(province) ? province : '',
         options: [{ value: '', label: '—' }, ...PROVINCES.filter((p) => ['MB', 'SK', 'BC'].includes(p.code)).map((p) => ({ value: p.code, label: p.name }))] },
-      { label: 'Name (person or band)', name: 'd.name', value: d.name || '', hint: 'First Nations' },
-      { label: 'Status registry number', name: 'd.registryNo', value: d.registryNo || '', hint: 'First Nations' },
-      { label: 'Band', name: 'd.band', value: d.band || '', hint: 'First Nations' },
-      { label: 'Reserve', name: 'd.reserve', value: d.reserve || '', hint: 'First Nations' },
-      { label: 'Farm-use certificate number', name: 'd.farmCertNo', value: d.farmCertNo || '' },
-      { label: 'Federal department', name: 'd.department', value: d.department || '' },
       { label: 'Evidence checked on', name: 'taxExemptCheckedAt', type: 'date', value: c.taxExemptCheckedAt || ui.today(), hint: 'When you last saw their certificate or licence' },
+      moreFields(ui, [
+        { label: 'Name (person or band)', name: 'd.name', value: d.name || '', hint: 'First Nations' },
+        { label: 'Status registry number', name: 'd.registryNo', value: d.registryNo || '', hint: 'First Nations' },
+        { label: 'Band', name: 'd.band', value: d.band || '', hint: 'First Nations' },
+        { label: 'Reserve', name: 'd.reserve', value: d.reserve || '', hint: 'First Nations' },
+        { label: 'Farm-use certificate number', name: 'd.farmCertNo', value: d.farmCertNo || '' },
+        { label: 'Federal department', name: 'd.department', value: d.department || '' },
+      ], { label: 'First Nations, farm or federal details' }),
       { label: 'Note', name: 'd.note', type: 'textarea', rows: 2, value: d.note || '', span: true },
     ],
     extra: ui.h('p', { class: 'muted crm-sub' }, 'Evidence only. An exemption applies per contract: mark it on each job (Job → Contract and payment) before invoicing without RST.'),
@@ -326,10 +425,11 @@ function creditCard(ctx, c, { money }) {
   const { h } = ui;
   const cr = c.credit || {};
   const canEdit = !auth || auth.can('invoices');
-  const hold = cr.hold?.on ? h('div', { class: 'crm-hold', dataset: { creditHold: '1' } }, ui.icon('alert', 16),
-    h('span', null, HOLD_REASON[cr.hold.reason] || 'Hold work', cr.hold.since ? ` since ${ui.fmtDate(cr.hold.since)}` : '')) : null;
-  const ov = cr.holdOverride?.mode && cr.holdOverride.mode !== 'auto' ? h('div', { class: 'muted crm-sub' },
-    `${cr.holdOverride.mode === 'hold' ? 'Held' : 'Not held'} by ${cr.holdOverride.by || 'the office'}${cr.holdOverride.until ? ` until ${ui.fmtDate(cr.holdOverride.until)}` : ''}${cr.holdOverride.reason ? `: ${cr.holdOverride.reason}` : ''}`) : null;
+  const hold = cr.hold?.on ? ui.listRow({ icon: 'alert', tone: 'red', title: HOLD_REASON[cr.hold.reason] || 'Hold work',
+    subtitle: cr.hold.since ? `Since ${ui.fmtDate(cr.hold.since)}` : null, dataset: { creditHold: '1' } }) : null;
+  const ov = cr.holdOverride?.mode && cr.holdOverride.mode !== 'auto' ? ui.listRow({ icon: 'lock', tone: 'gray', multiline: true,
+    title: `${cr.holdOverride.mode === 'hold' ? 'Held' : 'Not held'} by ${cr.holdOverride.by || 'the office'}${cr.holdOverride.until ? ` until ${ui.fmtDate(cr.holdOverride.until)}` : ''}`,
+    subtitle: cr.holdOverride.reason || null }) : null;
   const status = APPLICATION_STATUS.find((x) => x.value === (cr.applicationStatus || 'none'))?.label;
   const rows = [
     ['Application', [status, cr.applicationSentAt ? `sent ${ui.fmtDate(cr.applicationSentAt)}` : null, cr.applicationReceivedAt ? `received ${ui.fmtDate(cr.applicationReceivedAt)}` : null].filter(Boolean).join(', ')],
@@ -339,13 +439,14 @@ function creditCard(ctx, c, { money }) {
     cr.statementEmail ? ['Statements to', cr.statementEmail] : null,
     cr.remindersPaused ? ['Reminders', 'Paused'] : null,
   ].filter(Boolean);
-  return h('section', { class: 'card crm-side-card crm-credit', dataset: { creditCard: '1' } },
-    h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'Credit'),
-      canEdit ? ui.button('Edit', { size: 'sm', variant: 'ghost', icon: 'edit', title: 'Credit details', onClick: () => openCreditSheet(ctx, c, { money }) }) : null),
+  const group = ui.listGroup({ header: 'Credit', className: 'crm-facts crm-credit' },
     hold, ov,
-    h('dl', { class: 'crm-dl' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-    cr.note ? h('p', { class: 'crm-notes crm-sub' }, cr.note) : null,
-    h('div', { class: 'row' }, ui.button('Print credit application', { size: 'sm', icon: 'printer', onClick: () => printNode(creditApplicationNode(ctx, c)) })));
+    rows.map(([k, v]) => ui.listRow({ title: k, value: v })),
+    cr.note ? ui.listRow({ title: h('span', { class: 'crm-notes' }, cr.note), subtitle: 'Note', multiline: true }) : null,
+    canEdit ? ui.listRow({ icon: 'edit', tone: 'blue', title: 'Edit credit details', onClick: () => openCreditSheet(ctx, c, { money }) }) : null,
+    ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print credit application', onClick: () => printNode(creditApplicationNode(ctx, c)) }));
+  group.dataset.creditCard = '1';
+  return group;
 }
 
 /** The credit limit typed: null for a blank field (no limit), else whole cents, never negative. */
