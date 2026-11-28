@@ -464,7 +464,7 @@ function renderDetail(root, ctx, id) {
     else if (!readOnly && st === 'sent') primary = { label: 'Sign on this device', icon: 'pen', onClick: signHere, dataset: { primary: 'sign' } };
     else if (!readOnly && st === 'declined') primary = { label: 'Back to draft', icon: 'edit', onClick: () => setStatus('draft'), dataset: { primary: 'draft' } };
     else if (st === 'accepted' && linked) primary = { label: 'Open job', icon: 'briefcase', href: jobHref(linked), dataset: { primary: 'job' } };
-    else if (st === 'accepted' && !readOnly) primary = { label: 'Create job', icon: 'briefcase', onClick: createJob, dataset: { primary: 'job' } };
+    else if (!readOnly && st === 'accepted') primary = { label: 'Create job', icon: 'briefcase', onClick: createJob, dataset: { primary: 'job' } };
     const next = primary ? ui.actionBar(primary) : h('span', { class: 'mx-bar-slot', hidden: true });
     bar.replaceWith(next);
     bar = next;
