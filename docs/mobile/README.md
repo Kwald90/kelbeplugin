@@ -196,23 +196,42 @@ Capacitor's Geolocation plugin (`@capacitor/geolocation` 8.2.3). Arrivals and de
 closed come from our plugin:
 
 ```ts
+// Shift mode (without Automatic day)
 start({ shiftId, regions: [{ id, lat, lng, radiusM }] }): Promise<{ tracking, authorization }>  // refuses without a shiftId
 stop(): Promise<void>                       // clock-out; also whenever the web app finds no open shift
-events(): Promise<{ events: { at, type: 'enter'|'exit'|'significant', siteId?, lat?, lng?, accuracyM? }[] }>  // drained
-status(): Promise<{ tracking, shiftId?, authorization }>
+events(): Promise<{ events: { at, type, siteId?, lat?, lng?, accuracyM?, odoM? }[] }>  // drained, both modes
+status(): Promise<{ tracking, shiftId?, authorization, armed, onClock, moving, odoM, employeeId? }>
+// Armed mode: Automatic day (electrical-app/js/lib/auto-day-device.js)
+arm({ employeeId, home: { lat, lng, radiusM }, days, start, end, dwellMin, capHours, candidates: [{ id, kind, name, lat, lng, radiusM }], notify })
+disarm(): Promise<void>
+setClock({ onClock, kind }): Promise<void>  // a clock change tapped by hand
+requestNotifications(): Promise<{ granted }>
 ```
 
 - `FishtapeLocationMonitor` (same file) owns the `CLLocationManager` and is created in
   `AppDelegate`, because iOS relaunches the app in the background for region events before any web
-  view exists. Events wait in `UserDefaults` (at most 500) until the web app reads them.
-- Region monitoring (nearest 18 job sites; iOS allows 20) and significant location changes only: low
-  power, no continuous GPS, so no `UIBackgroundModes` entry. Needs **Always**; iOS asks While Using
-  first, then the app asks for the upgrade during an open shift.
-- Never without a shift: `start` needs a shift id, `stop` clears regions and unread events, and a
-  shift older than 18 hours stops itself at the next launch or event.
-- `Info.plist`: `NSLocationWhenInUseUsageDescription` and `NSLocationAlwaysAndWhenInUseUsageDescription`,
-  both saying "only while you are clocked in". Update the App Privacy answers (precise location,
-  linked to the user, app functionality) before the next TestFlight build.
+  view exists. Events wait in `UserDefaults` (at most 500 in shift mode, 1,000 in armed mode) until
+  the web app reads them.
+- Shift mode: region monitoring (nearest 18 job sites; iOS allows 20) and significant location
+  changes only, low power, no continuous GPS. Never without a shift: `start` needs a shift id,
+  `stop` clears regions and unread events, and a shift older than 18 hours stops itself.
+- Armed mode (a worker's Automatic day): off the clock only the `ft-home` region, acted on only on
+  their work days inside their hours. Leaving home in that window goes on the clock: then home, the
+  nearest 16 job sites and suppliers (`ft-job-*`, `ft-sup-*`, at least 4 suppliers, re-picked every
+  3 km) and significant changes. An arrival counts after `dwellMin` (or when iOS pauses updates
+  inside the circle). From a departure until an arrival it runs standard updates
+  (`kCLLocationAccuracyHundredMeters`, `distanceFilter` 100 m, `.automotiveNavigation`,
+  `pausesLocationUpdatesAutomatically`) and keeps only the km total (`odoM`); a pause somewhere else
+  sets an `ft-pause` region to start again on leaving. Arrival home (after the dwell) goes off the
+  clock. Events carry the time, type, site id and `odoM`, never coordinates. 18-hour cap. A local
+  notification per change when allowed. Home and settings in `UserDefaults` (`ft.auto.*`).
+- Needs **Always**; iOS asks While Using first, then the app asks for the upgrade. `UIBackgroundModes`
+  has `location` for the drive updates; `allowsBackgroundLocationUpdates` is on only while driving.
+- `Info.plist`: `NSLocationWhenInUseUsageDescription` and `NSLocationAlwaysAndWhenInUseUsageDescription`
+  describe the shift tracking and Automatic day (home circle on work days, home stays on the phone,
+  km totals only). Update the App Privacy answers (precise location, linked to the user, app
+  functionality) before the next TestFlight build, and expect App Review to ask why the app uses
+  background location: kilometres for paid travel on the worker's own opt-in.
 - Built for the Simulator on 2026-10-20 (`npm run build:sim`: BUILD SUCCEEDED, no warnings in our
   files). Not yet tried on a device: permission prompts, background relaunch, force-quit and reboot
   behaviour need an iPhone (VERIFY).

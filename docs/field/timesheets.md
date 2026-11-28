@@ -29,6 +29,36 @@ Threats: [threat-model.md](../security/threat-model.md) (TM-LOC).
    office, `time-approve`); **Export CSV** for payroll. Dashboard tile: hours this week by person
    (work / travel).
 
+## Automatic day (no taps)
+
+Kelvin: "the autoclock in feature should detect when you leave your house in the am so it can
+measure km as well as travel time to the site ... so its all automatic without extra pushing clock in
+etc". A worker turns it on for their own phone under Time clock > My location (after allowing
+location), sets their home ("I'm at home now", or a typed address; kept only on the device) and
+their work days and hours (default Mon–Fri 05:00–15:00). The owner can turn the option off for the
+company under Time clock > Settings, where the office also finds each supplier's address (supplier
+stops). The rules (`js/lib/auto-day.js`, tested in `tests/auto-day.test.mjs`):
+
+- Leaving home inside the window, off the clock: clocked in as paid **travel**, billed to the first
+  job site arrived at. Outside the window or on a day off, nothing happens.
+- Arriving at a job site (staying 4 minutes): **work** on that job. Leaving it: travel.
+- A supplier stop (EECOL, Gescan, Nedco, Home Depot...): the time there and the drives to and from
+  it go to the **next job** arrived at; if they get home first, to the job they were last at; if
+  there was none yet that day, to the next job that day; otherwise no job.
+- Arriving home (staying 4 minutes): clocked out at the arrival time; the drive home is billed to
+  the last job of the day. Going home for lunch clocks out (unpaid); leaving again inside the window
+  starts paid travel again.
+- A circle left and re-entered within 5 minutes (GPS blip), or entered and left within 4 minutes
+  (driving past), is ignored. A day still open 18 hours after it started is closed at the last
+  thing the phone saw and marked "check the end of your day".
+- The iOS app does all this with the app closed and applies it with the true times when the app is
+  next opened (a notification says each change); km per drive are summed on the phone (`distanceM`).
+  In a browser it works only while the app is open on screen, without km.
+- Entries are `source: 'auto'` (shown as "auto" on timesheets; "auto · edited" after the worker
+  changes one). **Your day**, under the clock, lists the day's drives, supplier stops and work with
+  km and the unpaid gaps; the worker can change a part's job or times (the touching part moves too),
+  merge it into the part before, or delete it. A tap by hand always wins over the phone.
+
 Every part is a plain time entry (`timeEntries`) with `kind: 'work' | 'travel'`, `jobId`,
 `travelFromJobId` (travel), `clockInLoc`/`clockOutLoc` (lat, lng, accuracy), `siteCheck`, `flag`,
 `approved`/`approvedAt`/`approvedBy`, so time-and-materials billing can price work and travel later.
