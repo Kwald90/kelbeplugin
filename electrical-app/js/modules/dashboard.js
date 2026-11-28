@@ -33,7 +33,7 @@ function varianceCount(costing, store) {
 
 export default {
   id: 'dashboard',
-  title: 'Today',
+  title: 'Dashboard',
   icon: 'home',
   group: 'home',
   perm: 'dashboard',
@@ -244,7 +244,7 @@ export default {
         heroClock);
 
       root.append(ui.page({
-        title: 'Today',
+        title: 'Dashboard',
         actions: [
           allowed('#/leads') ? ui.button('New lead', { icon: 'funnel', href: '#/leads?new=1' }) : null,
           allowed('#/estimates') ? ui.button('New quote', { icon: 'file-text', variant: 'primary', href: '#/estimates/new' }) : null,

@@ -1,4 +1,19 @@
-// UI kit: a tiny DOM builder plus the primitives from replica/design/components.md.
+// UI kit: a tiny DOM builder plus the Apple-style components every screen uses.
+// The rules and examples are in docs/ux/flow-guide.md; css/app.css styles them.
+//
+//   page({ title, subtitle, actions, back, trailing, search, className }, ...body)  nav bar + large title
+//   navButton({ icon, text, label, onClick, href })    compact nav-bar button
+//   listGroup({ header, footer, className }, ...rows)  inset grouped list
+//   listRow({ icon, tone, leading, title, subtitle, value, badge, href, onClick, swipe, ... })
+//   segmented(items, active, onChange, { label })      2 to 5 choices that change one screen
+//   searchField({ placeholder, onInput, value })       iOS search bar
+//   statusCard({ tone, icon, eyebrow, title, meta, since, action, secondary })  the current state
+//   actionBar(primary, ...secondary)                   the one big action in thumb reach
+//   quickActions([{ label, icon, tone, href|onClick }])  round shortcut tiles
+//   openSheet({ ..., detents, detent, subtitle })      bottom sheet (phones) / form sheet (wider)
+//   toast(message, kind, ms)                           banner from the top
+//   haptic(kind)                                       Capacitor Haptics in the iOS app, else nothing
+//   empty, button, badge, statusBadge, tabs, table, field, formSheet, confirmDialog, promptDialog
 import { icon } from './icons.js';
 import { isNativeApp, saveAndShare } from './lib/native.js';
 import { noteUse, rankOptions } from './lib/usage-rank.js';
@@ -511,15 +526,23 @@ const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: 
 const isCompact = () => { try { return matchMedia('(max-width: 760px)').matches; } catch { return false; } };
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** Leave a non-interactive copy of a closing overlay to animate out (the real one is gone at once). */
-function ghostOut(node, cls) {
+/**
+ * A closing overlay is removed at once (so code and tests never see a stale .sheet or .dialog);
+ * an empty box with its shape and colour animates away in its place. No content, no classes
+ * of the real overlay, nothing focusable.
+ */
+function ghostOut(node, kind) {
   if (reducedMotion() || !node.isConnected) return;
-  const g = node.cloneNode(true);
-  for (const x of [g, ...g.querySelectorAll('[id],[name]')]) { x.removeAttribute('id'); x.removeAttribute('name'); }
-  g.removeAttribute('role'); g.removeAttribute('aria-modal');
-  g.setAttribute('aria-hidden', 'true'); g.inert = true;
-  g.classList.add('overlay-ghost', cls);
-  node.after(g);
+  const r = node.getBoundingClientRect();
+  const cs = getComputedStyle(node);
+  const g = document.createElement('div');
+  g.className = `overlay-ghost ${kind}`;
+  g.setAttribute('aria-hidden', 'true');
+  Object.assign(g.style, {
+    left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+    background: cs.backgroundColor, borderRadius: cs.borderRadius, boxShadow: cs.boxShadow, zIndex: cs.zIndex,
+  });
+  document.body.append(g);
   setTimeout(() => g.remove(), 260);
 }
 
@@ -557,7 +580,7 @@ export function openSheet({ title, body, actions = [], wide, onClose, dialog, in
   function close() {
     if (closed) return;
     closed = true;
-    ghostOut(scrim, 'ghost-scrim'); ghostOut(panel, 'ghost-panel');
+    ghostOut(scrim, 'ghost-scrim'); ghostOut(panel, !dialog && isCompact() ? 'ghost-down' : 'ghost-pop');
     scrim.remove(); panel.remove();
     const i = openStack.indexOf(close); if (i >= 0) openStack.splice(i, 1);
     onClose?.();

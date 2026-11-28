@@ -463,12 +463,12 @@ table.table { width: 100%; border-collapse: collapse; }
 @keyframes sheet-up { from { transform: translateY(100%); } }
 @keyframes sheet-down { to { transform: translateY(100%); } }
 @keyframes fade-out { to { opacity: 0; } }
-@keyframes sheet-pop-out { to { transform: translate(-50%, -48%) scale(.97); opacity: 0; } }
 /* A closed overlay's copy fades out (ui.js ghostOut); the real one is already gone. */
-.overlay-ghost { pointer-events: none !important; }
-.overlay-ghost.scrim { animation: fade-out 200ms ease-in forwards; }
-.overlay-ghost.sheet { animation: sheet-pop-out 200ms ease-in forwards; }
-.overlay-ghost.dialog { animation: fade-out 160ms ease-in forwards; }
+.overlay-ghost { position: fixed; pointer-events: none; }
+.overlay-ghost.ghost-scrim { animation: fade-out 200ms ease-in forwards; }
+.overlay-ghost.ghost-pop { animation: ghost-pop 180ms ease-in forwards; }
+.overlay-ghost.ghost-down { animation: sheet-down 220ms ease-in forwards; }
+@keyframes ghost-pop { to { transform: scale(.97); opacity: 0; } }
 /* Phones: a bottom sheet with a grabber and detents. */
 @media (max-width: 760px) {
   .sheet {
@@ -489,7 +489,6 @@ table.table { width: 100%; border-collapse: collapse; }
   .sheet-foot { padding-left: var(--s4); padding-right: var(--s4); }
   .sheet-foot > .grow { display: none; }
   .sheet-foot > .btn { flex: 1 1 0; height: 50px; border-radius: 14px; font-size: var(--fs-callout); }
-  .overlay-ghost.sheet { animation: sheet-down 220ms ease-in forwards; }
 }
 
 /* ---------- toasts: banners from the top (ui.toast) ---------- */
@@ -513,6 +512,8 @@ table.table { width: 100%; border-collapse: collapse; }
 @keyframes toast-in { from { transform: translateY(-24px) scale(.98); opacity: 0; } }
 @keyframes toast-out { to { transform: translateY(-24px); opacity: 0; } }
 body.canvas-open .toasts { top: auto; }
+/* On the drawing canvas a banner must never catch a finger meant for the drawing. */
+body.canvas-open .toast { pointer-events: none; }
 
 /* ---------- legacy list rows (modules still on .list; new screens use ui.listGroup) ---------- */
 .list { display: flex; flex-direction: column; background: var(--surface); border: 0; border-radius: var(--r-group); overflow: hidden; }
