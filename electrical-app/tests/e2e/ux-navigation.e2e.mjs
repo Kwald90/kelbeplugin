@@ -1,4 +1,6 @@
 // Demo-only navigation smoke; no API, credentials or database dependencies.
+// Desktop: labelled sidebar. Phones: tab bar (Today, Jobs, Time, Files, More), More screen, job
+// sections, bottom sheets, top banners and the Today status card with its one big action.
 // node electrical-app/tests/e2e/ux-navigation.e2e.mjs [artifact directory]
 // CHROME_PATH can override the local Chrome binary. Screenshots stay outside the repo by default.
 import assert from 'node:assert/strict';
@@ -93,14 +95,27 @@ try {
   await wait("location.hash === '#/dashboard'");
   await page('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await page('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.mobile-primary [data-mod]')].map(a=>a.dataset.mod)"), ['dashboard', 'clients', 'jobs', 'invoices']);
-  assert.ok(await evaluate("[...document.querySelectorAll('.mobile-primary .rail-btn')].every(a=>a.getBoundingClientRect().height>=44 && a.getBoundingClientRect().width>=44)"));
+  // Phones: a bottom tab bar (Today, Jobs, Time, Files, More) for every role; the sidebar is hidden.
+  await wait("getComputedStyle(document.querySelector('.tabbar')).display !== 'none'");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.rail')).display"), 'none', 'sidebar hidden on phones');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.tabbar [data-tab]')].map(a=>a.dataset.tab)"), ['today', 'jobs', 'time', 'files', 'more']);
+  assert.ok(await evaluate("[...document.querySelectorAll('.tabbar [data-tab]')].every(a=>a.getBoundingClientRect().height>=44 && a.getBoundingClientRect().width>=44)"), '44pt tab targets');
+  assert.equal(await evaluate("document.querySelector('.tabbar [aria-current=page]').dataset.tab"), 'more', 'the dashboard is not a tab, so More is selected');
   await shot('phone-owner');
   await evaluate(`kelbe.nav('jobs/${jobId}')`);
   await wait("!!document.querySelector('[data-job-overview]')");
+  assert.equal(await evaluate("document.querySelector('.tabbar [aria-current=page]').dataset.tab"), 'jobs', 'a job keeps the Jobs tab selected');
   assert.ok(await evaluate("document.querySelector('.main').scrollWidth <= document.querySelector('.main').clientWidth"), 'phone job overview fits');
-  assert.ok(await evaluate("[...document.querySelectorAll('.ops-tabs-row .tabs button')].every(b => b.scrollWidth <= b.clientWidth)"), 'phone job tab labels fit within separate scrollable targets');
+  assert.ok(await evaluate("!!document.querySelector('.navbar-back[href=\"#/jobs\"]')"), 'job has a back button to Jobs');
+  assert.ok(await evaluate("[...document.querySelectorAll('[data-job-section]')].length >= 3 && [...document.querySelectorAll('[data-job-section]')].every(r => r.getBoundingClientRect().height >= 44)"), 'job sections are full-width rows');
+  assert.ok(await evaluate("!!document.querySelector('.action-bar [data-work-on]')"), 'the job has one big action in thumb reach');
   await shot('phone-job');
+  await click('[data-job-section=money]');
+  await wait("location.hash.endsWith('?tab=money') && !!document.querySelector('.ops-tabs-row')");
+  assert.ok(await evaluate("[...document.querySelectorAll('.ops-tabs-row .tabs button')].every(b => b.scrollWidth <= b.clientWidth)"), 'phone section tab labels fit within separate scrollable targets');
+  assert.ok(await evaluate(`document.querySelector('.navbar-back').getAttribute('href') === '#/jobs/${jobId}'`), 'a section goes back to its job');
+  await click('.navbar-back');
+  await wait("!!document.querySelector('[data-job-overview]')");
   await evaluate("kelbe.nav('onboarding')");
   await wait("!!document.querySelector('#ob-essentials-title')");
   assert.ok(await evaluate("document.querySelector('.main').scrollWidth <= document.querySelector('.main').clientWidth"), 'phone onboarding fits');
@@ -109,62 +124,101 @@ try {
   await wait("!!document.querySelector('.doc-layout')");
   assert.ok(await evaluate("document.querySelector('.main').scrollWidth <= document.querySelector('.main').clientWidth"), 'phone estimate has no horizontal overflow');
   await shot('phone-estimate');
-  await evaluate("kelbe.nav('dashboard')");
-  await wait("location.hash === '#/dashboard'");
-  await click('.nav-more');
-  await wait("!!document.querySelector('.more-navigation')");
-  await wait("document.activeElement === document.querySelector('.more-navigation a[href]')");
-  assert.equal(await evaluate("document.querySelectorAll('.more-navigation [data-mod]').length"), await evaluate("kelbe.MODULES.filter(m=>!m.hidden&&kelbe.auth.can(m.perm)&&kelbe.moduleEnabled(m.id)).length"));
+  // Jobs list: search first, segments, rows with swipe actions; New job opens a bottom sheet.
+  await click('.tabbar [data-tab=jobs]');
+  await wait("location.hash === '#/jobs' && !!document.querySelector('.jobs-list [data-job]')");
+  assert.ok(await evaluate("!!document.querySelector('.jobs-page .search-field input') && !!document.querySelector('.jobs-seg[role=radiogroup]')"), 'jobs list leads with search and segments');
+  await evaluate(`[...document.querySelector('.jobs-list [data-job="${jobId}"]').closest('.ios-row-wrap').querySelectorAll('.ios-swipe-btn')].find(b => b.textContent.includes('Work on')).click()`);
+  await wait(`!document.querySelector('.focus-chip').hidden || [...document.querySelectorAll('.jobs-list .ios-group-header h2')].some(h => h.textContent === 'Working on')`);
+  assert.ok(await evaluate("[...document.querySelectorAll('.jobs-list .ios-group-header h2')].some(h => h.textContent === 'Working on')"), 'swipe Work on pins the job');
+  assert.ok(await evaluate("document.querySelector('.toasts .toast').getBoundingClientRect().top < 120"), 'feedback arrives as a banner at the top');
+  await evaluate("kelbe.nav('jobs?new=1')");
+  await wait("!!document.querySelector('.sheet .sheet-grabber')");
+  await sleep(500); // the sheet slides up
+  assert.ok(await evaluate("(() => { const c = getComputedStyle(document.querySelector('.sheet')); const r = document.querySelector('.sheet').getBoundingClientRect(); return c.bottom === '0px' && c.left === '0px' && Math.round(r.width) === innerWidth && Math.abs(r.bottom - innerHeight) < 2; })()"), 'phone sheets come up from the bottom');
+  await shot('phone-sheet');
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await wait("!document.querySelector('.sheet:not(.overlay-ghost)')");
+  // More is a screen: search, then every destination in grouped lists.
+  await click('.tabbar .nav-more');
+  await wait("location.hash === '#/more' && !!document.querySelector('.more-navigation')");
+  assert.equal(await evaluate("document.querySelector('.tabbar [aria-current=page]').dataset.tab"), 'more');
+  assert.equal(await evaluate("document.querySelectorAll('.more-navigation [data-mod]').length"), await evaluate("kelbe.MODULES.filter(m=>!m.hidden&&kelbe.auth.can(m.perm)&&kelbe.moduleEnabled(m.id)).length"), 'every permitted module is reachable from More');
+  await evaluate("(() => { const i = document.querySelector('.more-screen .search-field input'); i.value = 'pipe bend'; i.dispatchEvent(new Event('input')); })()");
+  await wait("!!document.querySelector('.more-results a[href=\"#/bending\"]')");
+  assert.equal(await evaluate("document.querySelector('.more-groups').hidden"), true, 'search replaces the groups with results');
+  await evaluate("(() => { const i = document.querySelector('.more-screen .search-field input'); i.value = ''; i.dispatchEvent(new Event('input')); })()");
   await shot('phone-more');
   await click('.more-navigation [data-mod=calcs]');
-  await wait("location.hash === '#/calcs' && !document.querySelector('.more-navigation')");
-  assert.equal(await evaluate("document.querySelector('.nav-more').getAttribute('aria-current')"), 'page');
-  await click('.nav-more');
-  await evaluate("[...document.querySelectorAll('.more-navigation button')].find(b=>b.textContent==='Switch demo user').click()");
+  await wait("location.hash === '#/calcs'");
+  assert.equal(await evaluate("document.querySelector('.tabbar .nav-more').getAttribute('aria-current')"), 'page', 'screens reached from More keep More selected');
+  await click('.tabbar .nav-more');
+  await wait("!!document.querySelector('.more-navigation')");
+  await evaluate("[...document.querySelectorAll('.more-navigation button')].find(b=>b.textContent.includes('Switch demo user')).click()");
+  await wait("!!document.querySelector('.dialog .list-row')");
   await evaluate("[...document.querySelectorAll('.dialog .list-row')].find(r=>r.textContent.includes('Priya Shah')).click()");
   await wait("kelbe.auth.role()==='electrician'");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.mobile-primary [data-mod]')].map(a=>a.dataset.mod)"), ['today', 'jobs', 'time', 'drawings']);
-  await click('.mobile-primary [data-mod=today]');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.tabbar [data-tab]')].map(a=>a.dataset.tab)"), ['today', 'jobs', 'time', 'files', 'more']);
+  await click('.tabbar [data-tab=today]');
   await wait("location.hash === '#/today'");
-  await wait("!!document.querySelector('.field-shift')");
+  await wait("!!document.querySelector('.status-card.field-shift')");
   assert.ok(await evaluate("document.querySelector('.field-day').textContent.includes('payroll')"), 'task and payroll distinction is visible');
+  assert.ok(await evaluate("!!document.querySelector('.action-bar [data-primary=clock-in]')"), 'off the clock, the big action is Clock in');
   const timeBefore = await evaluate("JSON.stringify(kelbe.store.list('timeEntries'))");
   const started = await evaluate("(() => { const button = [...document.querySelectorAll('.wp-actions button')].find(b => b.textContent.trim() === 'Start task'); if (!button) return null; const id = button.closest('[data-task]').dataset.task; button.click(); return id; })()");
-  assert.ok(started, 'a demo task can be started');
-  await sleep(150);
-  assert.equal(await evaluate(`kelbe.store.get('workTasks', ${JSON.stringify(started)}).status`), 'in-progress', 'starting a task records its progress');
-  assert.equal(await evaluate("JSON.stringify(kelbe.store.list('timeEntries'))"), timeBefore, 'starting a task does not change payroll time records');
+  if (started) {
+    await sleep(150);
+    assert.equal(await evaluate(`kelbe.store.get('workTasks', ${JSON.stringify(started)}).status`), 'in-progress', 'starting a task records its progress');
+    assert.equal(await evaluate("JSON.stringify(kelbe.store.list('timeEntries'))"), timeBefore, 'starting a task does not change payroll time records');
+  } else {
+    // The demo plans weekdays; on a weekend Priya has no task today, which Today must say plainly.
+    assert.ok(await evaluate("document.querySelector('.today-tasks').textContent.includes('Nothing on your list today')"), 'empty task list explains itself');
+  }
   await sleep(4000); // Let task feedback clear so the review image shows the controls beneath it.
   await shot('phone-field');
+  // Clock in from the big action: the status card goes live with a timer and the action becomes Clock out.
+  await click('.action-bar [data-primary=clock-in]');
+  // First clock-in on the device asks about location (as the time clock does); decline here.
+  await wait("!!document.querySelector('[role=dialog][aria-label=\"Location while you are clocked in\"]') || document.querySelector('.status-card.field-shift')?.dataset.shift === 'work'");
+  await evaluate("[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'No thanks')?.click()");
+  await wait("document.querySelector('.status-card.field-shift')?.dataset.shift === 'work'");
+  assert.ok(await evaluate("!!document.querySelector('.status-card.tone-live .status-timer') && !!document.querySelector('.action-bar [data-primary=clock-out]')"), 'on the clock: live status card and Clock out');
+  assert.equal(await evaluate("kelbe.store.list('timeEntries', t => t.employeeId === kelbe.auth.current().id && !t.clockOut).length"), 1, 'Clock in opened one shift');
+  await shot('phone-field-clocked-in');
+  await click('.action-bar [data-primary=clock-out]');
+  await wait("!!document.querySelector('.dialog')");
+  await evaluate("[...document.querySelectorAll('.dialog .sheet-foot button')].find(b => b.textContent.trim() === 'Clock out').click()");
+  await wait("document.querySelector('.status-card.field-shift')?.dataset.shift === 'off'");
+  assert.equal(await evaluate("kelbe.store.list('timeEntries', t => t.employeeId === kelbe.auth.current().id && !t.clockOut).length"), 0, 'Clock out closed the shift');
   await evaluate(`kelbe.nav('jobs/${jobId}')`);
   await wait("!!document.querySelector('[data-job-overview]')");
   assert.ok(await evaluate("!document.querySelector('.job-exp-details summary').textContent.includes('Billing')"), 'field job details omit financial summary');
+  assert.ok(await evaluate("!document.querySelector('[data-job-section=money]')"), 'field job has no money section');
   await shot('phone-field-job');
-  await evaluate("kelbe.nav('today')");
-  await wait("!!document.querySelector('.field-shift')");
-  await click('.nav-more');
+  await evaluate("kelbe.nav('more')");
+  await wait("!!document.querySelector('.more-navigation')");
   assert.equal(await evaluate("!!document.querySelector('.more-navigation [data-mod=invoices]')"), false);
-  // Exercise a settings sync update: the shell must refresh and dismiss stale More links.
+  // Exercise a settings sync update: the shell must refresh and drop turned-off modules everywhere.
   await evaluate("kelbe.store.saveSettings({modules: {drawings: false}})");
-  await wait("!document.querySelector('.more-navigation') && !document.querySelector('.rail [data-mod=drawings]')");
-  await click('.nav-more');
-  assert.equal(await evaluate("!!document.querySelector('.more-navigation [data-mod=drawings]')"), false);
+  await wait("!!document.querySelector('.more-navigation') && !document.querySelector('.more-navigation [data-mod=drawings]') && !document.querySelector('.rail [data-mod=drawings]')");
   await evaluate("kelbe.store.saveSettings({modules: null})");
-  await wait("!!document.querySelector('.mobile-primary [data-mod=drawings]')");
-  await click('.mobile-primary [data-mod=drawings]');
+  await wait("!!document.querySelector('.more-navigation [data-mod=drawings]')");
+  await click('.more-navigation [data-mod=drawings]');
   await wait("location.hash === '#/drawings'");
   const drawing = await evaluate("kelbe.store.list('drawings')[0]?.id");
   assert.ok(drawing, 'demo contains a drawing');
   await evaluate(`kelbe.nav('drawings/${drawing}')`);
   await wait("document.body.classList.contains('canvas-open')");
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.rail')).display"), 'none');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.tabbar')).display"), 'none', 'the canvas is full screen');
   await shot('phone-canvas');
   await evaluate("kelbe.nav('today')");
   await wait("!document.body.classList.contains('canvas-open')");
-  assert.notEqual(await evaluate("getComputedStyle(document.querySelector('.rail')).display"), 'none');
-  assert.ok(!await evaluate("document.querySelector('meta[name=viewport]').content.includes('user-scalable=no')"));
+  assert.notEqual(await evaluate("getComputedStyle(document.querySelector('.tabbar')).display"), 'none', 'the tab bar comes back after the canvas');
+  // Pinch-zoom stays off on purpose (it strands the fixed UI in WKWebView, see index.html); the
+  // page fills the safe areas and offers Reset zoom if iOS zooms anyway.
+  assert.ok(await evaluate("document.querySelector('meta[name=viewport]').content.includes('viewport-fit=cover') && !!document.querySelector('.zoom-reset')"));
   assert.deepEqual(errors, [], 'no JavaScript runtime errors');
-  console.log(JSON.stringify({ passed: true, artifacts, checks: ['desktop labels and collapse persistence', 'mobile role destinations and 44px targets', 'all permitted modules reachable through More', 'More active state', 'demo role switch', 'disabled module update', 'canvas shell restoration', 'zoom enabled', 'desktop and phone job overview layout', 'phone job tab labels fit', 'field job financial summary hidden', 'onboarding essentials and quote entry', 'phone onboarding layout', 'field task start leaves payroll unchanged', 'runtime errors'] }, null, 2));
+  console.log(JSON.stringify({ passed: true, artifacts, checks: ['desktop labels and collapse persistence', 'phone tab bar for every role and 44pt targets', 'all permitted modules reachable through the More screen', 'More search', 'More and Jobs active tab', 'job back button and section screens', 'jobs search, segments and swipe Work on', 'top banner feedback', 'bottom sheet on phones', 'demo role switch', 'Clock in and out from the Today action bar', 'disabled module update', 'canvas hides and restores the tab bar', 'safe-area viewport and zoom reset', 'desktop and phone job overview layout', 'phone job tab labels fit', 'field job financial summary hidden', 'onboarding essentials and quote entry', 'phone onboarding layout', 'field task start leaves payroll unchanged', 'runtime errors'] }, null, 2));
 } finally {
   ws?.close(); chrome.kill(); server.closeAllConnections(); server.close();
 }

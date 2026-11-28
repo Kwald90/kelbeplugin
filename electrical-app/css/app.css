@@ -42,9 +42,10 @@ a { color: var(--accent); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 700; color: #fff; flex: none; }
 
 /* Page push / pop / tab switch (app.js route). Reduced motion turns these off below. */
-.main.nav-push > * { animation: page-push var(--t-push) var(--ease-ios); }
-.main.nav-pop > * { animation: page-pop var(--t-push) var(--ease-ios); }
-.main.nav-fade > * { animation: fade 160ms ease-out; }
+/* The scroll container itself moves, so the slide never counts as horizontal overflow. */
+.main.nav-push { animation: page-push var(--t-push) var(--ease-ios); }
+.main.nav-pop { animation: page-pop var(--t-push) var(--ease-ios); }
+.main.nav-fade { animation: fade 160ms ease-out; }
 @keyframes page-push { from { transform: translateX(28%); opacity: 0; } 40% { opacity: 1; } }
 @keyframes page-pop { from { transform: translateX(-18%); opacity: 0; } 50% { opacity: 1; } }
 
@@ -209,8 +210,8 @@ body.canvas-open .tabbar, .app.canvas-route .tabbar { display: none; }
 @media (max-width: 1023px) {
   .wheel-fab { right: calc(var(--s4) + env(safe-area-inset-right)); bottom: calc(var(--tabbar) + var(--s4) + env(safe-area-inset-bottom)); width: 54px; height: 54px; }
   .wheel { right: calc(var(--s4) + 27px - 150px + env(safe-area-inset-right)); bottom: calc(var(--tabbar) + var(--s4) + 27px - 150px + env(safe-area-inset-bottom)); }
-  body:has(.main .action-bar) .wheel-fab { bottom: calc(var(--tabbar) + 92px + env(safe-area-inset-bottom)); }
-  body:has(.main .action-bar) .wheel { bottom: calc(var(--tabbar) + 92px + 27px - 150px + env(safe-area-inset-bottom)); }
+  /* The screen's own big action takes the thumb spot; the + wheel steps aside. */
+  body:has(.main .action-bar) :is(.wheel-fab, .wheel, .wheel-scrim) { display: none; }
 }
 
 /* appears only while the page is pinch-zoomed; rides the visual viewport (app.js setupZoomReset) */

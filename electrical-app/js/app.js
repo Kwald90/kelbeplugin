@@ -286,7 +286,7 @@ function renderMore(root) {
     const hits = rankEntries(entries, q).slice(0, 30);
     results.append(ui.listGroup({ header: hits.length ? `${hits.length} result${hits.length === 1 ? '' : 's'}` : 'No matches' },
       hits.length ? hits.map((e) => ui.listRow({
-        icon: e.icon || 'file-text', tone: e.kind === 'option' ? 'gray' : 'amber', title: e.label, subtitle: e.hint || null, href: e.target,
+        icon: e.icon || 'file-text', tone: e.kind === 'option' ? 'gray' : 'amber', title: e.label, subtitle: e.hint || null, href: e.target.startsWith('#') ? e.target : '#/' + e.target.replace(/^\//, ''),
         badge: e.kind === 'option' ? ui.badge(e.enabled ? 'On' : 'Off', e.enabled ? 'success' : 'neutral') : (e.enabled ? null : ui.badge('Off', 'neutral')),
       })) : ui.listRow({ title: 'Try another word', subtitle: 'Search finds screens, tools and settings by name.' })));
   };

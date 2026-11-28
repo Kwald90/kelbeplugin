@@ -1,4 +1,6 @@
-// Jobs (S15): list by status, job detail with money, drawings, change orders, crew, compliance.
+// Jobs (S15): the list and the job. The reference screen for the Apple-style flow (docs/ux/flow-guide.md):
+// list (search, segments, inset grouped rows with swipe actions) -> job (status card, info list,
+// sections as their own screens) -> sheets for edits. Money, drawings, change orders, crew, compliance.
 import { docTotals, invoiceShown, invoicePaidCents, entryHours } from '../lib/money.js';
 import { emergencyCard } from '../lib/safety-emergency.js';
 import { siteCard } from '../lib/location-ui.js';
@@ -267,59 +269,95 @@ function jobForm(ctx, job, onSaved) {
   return sheet;
 }
 
+const STATUS_LABEL = { lead: 'Lead', scheduled: 'Scheduled', 'in-progress': 'In progress', 'on-hold': 'On hold', complete: 'Complete', invoiced: 'Invoiced', cancelled: 'Cancelled' };
+const statusLabel = (s) => STATUS_LABEL[s] || String(s || '').replace(/-/g, ' ');
+// The list's segments. A link with ?status=<one status> (Import, reports) still opens on that status.
+const SEGMENTS = [
+  { id: 'active', label: 'Active', has: (s) => ACTIVE.has(s) },
+  { id: 'leads', label: 'Leads', has: (s) => s === 'lead' },
+  { id: 'closed', label: 'Closed', has: (s) => ['complete', 'invoiced', 'cancelled'].includes(s) },
+  { id: 'all', label: 'All', has: () => true },
+];
+const dateRange = (ui, j) => [j.startDate, j.endDate].filter(Boolean).map((d) => ui.fmtDate(d, { month: 'short', day: 'numeric' })).join(' – ');
+
+/**
+ * Jobs list: search first, a segmented control (Active · Leads · Closed · All), then an inset
+ * grouped list. Active jobs group by status with the "Working on" job pinned on top. Swipe a row
+ * to work on it, get directions or edit it; tap it to open the job.
+ */
 function listView(root, ctx) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
   const canEdit = auth.isManager() && !ctx.readOnly;
-  let filter = ctx.query.status || 'active', q = '';
-  const body = h('div');
-  const counts = () => {
-    const all = store.list('jobs');
-    return { all: all.length, active: all.filter((j) => ACTIVE.has(j.status)).length, ...Object.fromEntries(STATUSES.map((s) => [s, all.filter((j) => j.status === s).length])) };
-  };
-  const tabItems = () => {
-    const c = counts();
-    return [{ id: 'active', label: `Active ${c.active}` }, { id: 'all', label: `All ${c.all}` },
-      ...STATUSES.map((s) => ({ id: s, label: `${s.replace(/-/g, ' ')} ${c[s]}` }))];
-  };
-  const tabHost = h('div');
-  const draw = () => {
-    ui.clear(tabHost).append(ui.tabs(tabItems(), filter, (id) => { filter = id; draw(); }));
-    const needle = q.trim().toLowerCase();
-    const rows = store.list('jobs', (j) => (filter === 'all' || (filter === 'active' ? ACTIVE.has(j.status) : j.status === filter)))
-      .filter((j) => !needle || [j.number, j.title, j.address, store.get('clients', j.clientId)?.name].join(' ').toLowerCase().includes(needle))
-      .sort((a, b) => (a.startDate || '9').localeCompare(b.startDate || '9'));
-    const cards = rows.length ? h('div', { class: 'list ops-joblist' }, rows.map((j) => h('a', { class: 'list-row click', href: '#/jobs/' + j.id, style: { color: 'inherit', textDecoration: 'none' } },
-      h('i', { class: 'ops-dot', style: { background: jobColor(j.id) } }),
-      h('div', { class: 'grow', style: { minWidth: 0 } },
-        h('div', { class: 'title' }, `${j.number} · ${j.title}`),
-        h('div', { class: 'meta' }, [store.get('clients', j.clientId)?.name, `${ui.fmtDate(j.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(j.endDate, { month: 'short', day: 'numeric' })}`].filter(Boolean).join(' · '))),
-      ui.statusBadge(j.status)))) : null;
-    ui.clear(body).append(cards || '', ui.table({
-      columns: [
-        { key: 'number', label: 'Job', render: (j) => h('span', { class: 'ops-jobnum' }, h('i', { class: 'ops-dot', style: { background: jobColor(j.id) } }), j.number), sort: (j) => j.number },
-        { key: 'title', label: 'Title', render: (j) => h('div', null, h('div', { class: 'title', style: { fontWeight: 600 } }, j.title), h('div', { class: 'muted ops-small' }, j.address || '')), sort: (j) => j.title },
-        { key: 'client', label: 'Client', render: (j) => store.get('clients', j.clientId)?.name || h('span', { class: 'muted' }, '—'), sort: (j) => store.get('clients', j.clientId)?.name || '' },
-        { key: 'dates', label: 'Dates', render: (j) => `${ui.fmtDate(j.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(j.endDate, { month: 'short', day: 'numeric' })}`, sort: (j) => j.startDate || '' },
-        { key: 'crew', label: 'Crew', render: (j) => avatars(ui, store, j.crewIds) },
-        { key: 'status', label: 'Status', render: (j) => ui.statusBadge(j.status), sort: (j) => STATUSES.indexOf(j.status) },
+  const qs = ctx.query.status;
+  let only = STATUSES.includes(qs) ? qs : null; // one exact status, from a link
+  let seg = SEGMENTS.some((s) => s.id === qs) ? qs : only ? (SEGMENTS.find((s) => s.id !== 'all' && s.has(only))?.id || 'all') : 'active';
+  let q = '';
+  const body = h('div', { class: 'jobs-list' });
+  const newJob = () => jobForm(ctx, null, (j) => nav('#/jobs/' + j.id));
+  const clientName = (j) => (j.clientId ? store.get('clients', j.clientId)?.name : '') || '';
+
+  const row = (j, focus) => {
+    const directions = j.address ? 'https://maps.apple.com/?daddr=' + encodeURIComponent(j.address) : null;
+    const focused = focus === j.id;
+    return ui.listRow({
+      leading: h('span', { class: 'ios-dot', style: { background: jobColor(j.id) }, 'aria-hidden': 'true' }),
+      title: j.title || j.number,
+      subtitle: [j.number, clientName(j), j.address].filter(Boolean).join(' · '),
+      value: dateRange(ui, j) || null,
+      badge: seg !== 'active' || q ? ui.statusBadge(j.status) : null,
+      href: '#/jobs/' + j.id, dataset: { job: j.id },
+      swipe: [
+        isOpenJob(j) ? { label: focused ? 'Stop' : 'Work on', icon: focused ? 'x' : 'briefcase', tone: 'accent', onClick: () => chooseFocus(ctx, focused ? '' : j.id) } : null,
+        directions ? { label: 'Directions', icon: 'navigation', tone: 'info', onClick: () => window.open(directions, '_blank', 'noopener') } : null,
+        canEdit ? { label: 'Edit', icon: 'edit', tone: 'neutral', onClick: () => jobForm(ctx, store.get('jobs', j.id)) } : null,
       ],
-      rows,
-      onRowClick: (j) => nav('#/jobs/' + j.id),
-      empty: ui.empty({ icon: 'briefcase', title: needle ? 'No jobs match' : 'No jobs here yet', text: needle ? 'Try a different search.' : 'Create a job to schedule crew, mark up plans and bill it.',
-        action: canEdit ? ui.button('New job', { variant: 'primary', icon: 'plus', onClick: () => jobForm(ctx, null, (j) => nav('#/jobs/' + j.id)) }) : null }),
-    }));
+    });
   };
+
+  const draw = () => {
+    const needle = q.trim().toLowerCase();
+    const has = SEGMENTS.find((s) => s.id === seg)?.has || (() => true);
+    const rows = store.list('jobs', (j) => (only ? j.status === only : has(j.status)))
+      .filter((j) => !needle || [j.number, j.title, j.address, clientName(j)].join(' ').toLowerCase().includes(needle))
+      .sort((a, b) => (a.startDate || '9').localeCompare(b.startDate || '9'));
+    const focus = jobFocus(store, auth);
+    ui.clear(body);
+    if (only) {
+      body.append(h('div', { class: 'focus-note', role: 'status' }, ui.icon('filter', 16),
+        h('span', { class: 'grow' }, 'Showing ', h('strong', null, statusLabel(only)), ' jobs'),
+        h('button', { type: 'button', class: 'btn sm ghost focus-note-all', onClick: () => { only = null; draw(); } }, 'Show all')));
+    }
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'briefcase', title: needle ? 'No jobs match' : seg === 'active' && !only ? 'No active jobs' : 'No jobs here yet',
+        text: needle ? 'Try a job number, a customer or a street.' : 'Create a job to schedule crew, mark up plans and bill it.',
+        action: canEdit && !needle ? ui.button('New job', { variant: 'primary', icon: 'plus', onClick: newJob }) : null }));
+      return;
+    }
+    if (seg === 'active' && !needle && !only) {
+      const pinned = rows.find((j) => j.id === focus);
+      if (pinned) body.append(ui.listGroup({ header: 'Working on' }, row(pinned, focus)));
+      for (const s of ['in-progress', 'scheduled', 'on-hold']) {
+        const list = rows.filter((j) => j.status === s && j.id !== pinned?.id);
+        if (list.length) body.append(ui.listGroup({ header: `${statusLabel(s)} · ${list.length}` }, list.map((j) => row(j, focus))));
+      }
+    } else {
+      body.append(ui.listGroup({ header: `${rows.length} job${rows.length === 1 ? '' : 's'}` }, rows.map((j) => row(j, focus))));
+    }
+    body.append(h('p', { class: 'ios-group-footer jobs-hint' }, 'Tip: swipe a job left to work on it or get directions.'));
+  };
+  const counts = () => { const all = store.list('jobs'); return Object.fromEntries(SEGMENTS.map((s) => [s.id, all.filter((j) => s.has(j.status)).length])); };
+  const c = counts();
+  const segEl = ui.segmented(SEGMENTS.map((s) => ({ id: s.id, label: s.label, count: c[s.id] })), seg, (id) => { seg = id; only = null; draw(); }, { label: 'Which jobs', className: 'jobs-seg' });
   root.append(ui.page({
-    title: 'Jobs', subtitle: 'Every job from first visit to final invoice',
-    actions: canEdit ? [ui.button('New job', { variant: 'primary', icon: 'plus', onClick: () => jobForm(ctx, null, (j) => nav('#/jobs/' + j.id)) })] : [],
-  },
-  h('div', { class: 'row ops-toolbar' }, tabHost, h('span', { class: 'grow' }), ui.searchBox('Search jobs', (v) => { q = v; draw(); })),
-  body));
+    title: 'Jobs', className: 'is-reading jobs-page',
+    search: ui.searchField({ placeholder: 'Jobs, customers, streets', label: 'Search jobs', onInput: (v) => { q = v; draw(); } }),
+  }, segEl, body,
+  canEdit ? ui.actionBar({ label: 'New job', icon: 'plus', onClick: newJob }) : null));
   draw();
-  if (ctx.query.new && canEdit) jobForm(ctx, null, (j) => nav('#/jobs/' + j.id));
-  const off = store.on('jobs', draw);
-  return off;
+  if (ctx.query.new && canEdit) newJob();
+  const offs = [store.on('jobs', draw), store.on('clients', draw), onJobFocus(draw)];
+  return () => offs.forEach((f) => f());
 }
 
 function moneyFor(store, job) {
@@ -362,66 +400,111 @@ function detailView(root, ctx, id) {
   let tab = ctx.query.tab || 'overview';
   const host = h('div');
 
+  // Each section of a job: its own screen (#/jobs/<id>?tab=<id>) reached from the overview's list.
+  const SECTION_META = {
+    drawings: { icon: 'pen', tone: 'orange' }, money: { icon: 'receipt', tone: 'green' }, changes: { icon: 'edit', tone: 'blue' },
+    tickets: { icon: 'pen', tone: 'purple' }, schedule: { icon: 'calendar', tone: 'red' }, time: { icon: 'clock', tone: 'amber' },
+    materials: { icon: 'truck', tone: 'teal' }, compliance: { icon: 'shield-check', tone: 'gray' }, panels: { icon: 'panel', tone: 'gray' },
+  };
+
+  /** Change the status from a sheet (complete and invoiced go through the final-billing checklist). */
+  function statusSheet(job) {
+    const s = ui.openSheet({
+      title: 'Job status', subtitle: `${job.number} · ${job.title}`,
+      body: ui.listGroup({}, STATUSES.map((st) => ui.listRow({
+        title: statusLabel(st), chevron: false, leading: h('span', { class: ['ios-dot', `status-${st}`], 'aria-hidden': 'true' }),
+        accessory: st === job.status ? ui.icon('check', 20) : null, label: st === job.status ? `${statusLabel(st)}, current` : null,
+        onClick: async () => { s.close(); if (st !== job.status) await setJobStatus(ctx, store.get('jobs', job.id), st); },
+      }))),
+    });
+  }
+
   const draw = () => {
     const job = store.get('jobs', id);
     ui.clear(host);
     if (!job) {
-      host.append(ui.page({ title: 'Job not found' }, ui.empty({ icon: 'briefcase', title: 'This job no longer exists', action: ui.button('Back to jobs', { href: '#/jobs' }) })));
+      host.append(ui.page({ title: 'Job not found', back: { href: '#/jobs', label: 'Jobs' } }, ui.empty({ icon: 'briefcase', title: 'This job no longer exists', action: ui.button('Back to jobs', { href: '#/jobs' }) })));
       return;
     }
     const client = store.get('clients', job.clientId);
     const m = moneyFor(store, job);
-    const statusSel = h('select', { class: 'input ops-status-select', 'aria-label': 'Job status', disabled: !canEdit,
-      onChange: async (e) => { const ok = await setJobStatus(ctx, store.get('jobs', job.id), e.target.value); if (!ok) draw(); } },
-    STATUSES.map((s) => h('option', { value: s, selected: s === job.status }, s.replace(/-/g, ' '))));
-    const hold = client?.credit?.hold?.on ? h('span', { class: 'ops-meta-item' }, ui.badge('Past due: hold work', 'danger')) : null;
 
-    // "Working on" (lib/job-focus.js): set the app up for this job on this device, or let it go.
-    const focused = jobFocus(store, auth) === job.id;
-    const actions = [
-      ui.button('', { icon: 'chevron-left', title: 'All jobs', href: '#/jobs' }),
-      isOpenJob(job) ? ui.button(focused ? 'Working on this job' : 'Work on this job', { icon: focused ? 'check' : 'briefcase', variant: focused ? 'secondary' : 'ghost',
-        title: focused ? 'Tap to show all jobs again' : 'Open plans, materials, logs and time on this job', onClick: () => chooseFocus(ctx, focused ? '' : job.id) }) : null,
-      canEdit ? ui.button('Edit', { icon: 'edit', onClick: () => jobForm(ctx, job) }) : null,
-      canEdit ? ui.button('', { icon: 'trash', variant: 'ghost danger', title: 'Delete job', onClick: async () => {
-        if (!(await ui.confirmDialog(`Delete ${job.number} "${job.title}"? Drawings, estimates and invoices stay but lose the link.`, { okLabel: 'Delete job' }))) return;
-        if (on('schedule')) for (const s of store.list('schedule', (x) => x.jobId === job.id)) store.remove('schedule', s.id);
-        store.remove('jobs', job.id);
-        ui.toast('Job deleted'); nav('#/jobs');
-      } }) : null,
-    ].filter(Boolean);
-
-    const meta = h('div', { class: 'ops-meta' },
-      h('span', { class: 'ops-meta-item' }, ui.icon('users', 16), client ? (on('clients') ? h('a', { href: '#/clients/' + client.id }, client.name) : h('span', null, client.name)) : h('span', { class: 'muted' }, 'No customer')),
-      job.address ? h('span', { class: 'ops-meta-item' }, ui.icon('map-pin', 16), h('a', { href: 'https://maps.apple.com/?q=' + encodeURIComponent(job.address), target: '_blank', rel: 'noopener' }, job.address)) : null,
-      h('span', { class: 'ops-meta-item' }, ui.icon('calendar', 16), `${ui.fmtDate(job.startDate)} – ${ui.fmtDate(job.endDate)}`),
-      h('span', { class: 'ops-meta-item' }, statusSel), hold,
-      h('span', { class: 'ops-meta-item' }, ui.badge(billingLabel(jobBillingMode(job)), jobBillingMode(job) === 'tm' ? 'accent' : 'neutral')),
-      h('span', { class: 'ops-meta-item' }, avatars(ui, store, job.crewIds, 6)));
-
-    // Tabs for turned-off modules are left out (their records stay).
+    // Sections for turned-off modules are left out (their records stay).
     const moneyLabel = on('estimates') && on('invoices') ? 'Estimates & invoices' : on('invoices') ? 'Invoices' : 'Estimates';
     const nReq = store.count('materialRequests', (r) => r.jobId === job.id && !['fulfilled', 'cancelled'].includes(r.status));
-    const tabsList = [
-      { id: 'overview', label: 'Overview' },
-      on('drawings') ? { id: 'drawings', label: 'Drawings' } : null,
+    const nTickets = on('tickets') ? store.count('fieldTickets', (t) => t.jobId === job.id && t.status !== 'void') : 0;
+    const nDrawings = on('drawings') ? store.count('drawings', (d) => d.jobId === job.id) : 0;
+    const sections = [
+      on('drawings') ? { id: 'drawings', label: 'Drawings', count: nDrawings } : null,
       (on('estimates') || on('invoices')) && money$ ? { id: 'money', label: moneyLabel } : null,
-      { id: 'changes', label: `Change orders${job.changeOrders?.length ? ' ' + job.changeOrders.length : ''}` },
-      on('tickets') ? { id: 'tickets', label: `Tickets${store.count('fieldTickets', (t) => t.jobId === job.id && t.status !== 'void') ? ' ' + store.count('fieldTickets', (t) => t.jobId === job.id && t.status !== 'void') : ''}` } : null,
+      { id: 'changes', label: 'Change orders', count: job.changeOrders?.length || 0 },
+      on('tickets') ? { id: 'tickets', label: 'Field tickets', count: nTickets } : null,
       on('schedule') ? { id: 'schedule', label: 'Schedule' } : null,
       on('time') ? { id: 'time', label: 'Time' } : null,
-      on('materials') ? { id: 'materials', label: `Material${nReq ? ' ' + nReq : ''}` } : null,
+      on('materials') ? { id: 'materials', label: 'Material', count: nReq } : null,
       on('compliance') ? { id: 'compliance', label: 'Compliance' } : null,
       on('panels') ? { id: 'panels', label: 'Panels' } : null,
     ].filter(Boolean);
-    if (!tabsList.some((t) => t.id === tab)) tab = 'overview';
-    const panel = h('div', { class: 'ops-tabpanel' });
-    const renderers = { overview, drawings, money, changes, tickets, schedule, time, materials, compliance, panels };
-    (renderers[tab] || overview)(panel, job, m);
+    if (tab !== 'overview' && !sections.some((t) => t.id === tab)) tab = 'overview';
+    const href = (t) => `#/jobs/${encodeURIComponent(job.id)}${t === 'overview' ? '' : `?tab=${t}`}`;
 
-    host.append(ui.page({ title: `${job.number} · ${job.title}`, actions }, meta,
-      on('safety') ? (emergencyCard(ctx, job.id, { editHref: canEdit ? `#/safety/job/${job.id}` : null }) || (canEdit ? h('a', { class: 'sf-em-add', href: `#/safety/job/${job.id}` }, '+ Add emergency info for this site') : null)) : null,
-      h('div', { class: 'ops-tabs-row' }, ui.tabs(tabsList, tab, (t) => { tab = t; draw(); })), panel));
+    // ---- a section screen: back to the job, sibling sections in a scrollable row ----
+    if (tab !== 'overview') {
+      const sec = sections.find((t) => t.id === tab);
+      const panel = h('div', { class: 'ops-tabpanel' });
+      const renderers = { drawings, money, changes, tickets, schedule, time, materials, compliance, panels };
+      renderers[tab](panel, job, m);
+      host.append(ui.page({ title: sec.label, subtitle: `${job.number} · ${job.title}`, back: { href: href('overview'), label: job.number || 'Job' }, className: 'job-section-page' },
+        h('div', { class: 'ops-tabs-row' }, ui.tabs([{ id: 'overview', label: 'Overview' }, ...sections.map((t) => ({ id: t.id, label: t.count ? `${t.label} ${t.count}` : t.label }))], tab, (t) => nav(href(t)))),
+        panel));
+      return;
+    }
+
+    // ---- the overview ----
+    const focused = jobFocus(store, auth) === job.id;
+    const hold = client?.credit?.hold?.on;
+    const mode = jobBillingMode(job);
+    const directions = job.address ? 'https://maps.apple.com/?daddr=' + encodeURIComponent(job.address) : null;
+    const phone = on('clients') && client?.phone ? String(client.phone).replace(/[^\d+]/g, '') : '';
+    const crew = (job.crewIds || []).map((cid) => store.get('employees', cid)).filter(Boolean);
+    const info = ui.listGroup({ className: 'job-info' },
+      ui.listRow({ icon: 'users', tone: 'blue', title: client ? client.name : 'No customer', subtitle: client && phone ? client.phone : null, href: client && on('clients') ? '#/clients/' + client.id : null,
+        badge: hold ? ui.badge('Past due: hold work', 'danger') : null,
+        swipe: phone ? [{ label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + phone; } }] : [] }),
+      job.address ? ui.listRow({ icon: 'map-pin', tone: 'red', title: job.address, subtitle: 'Directions in Maps', href: directions, target: '_blank', rel: 'noopener', multiline: true }) : null,
+      ui.listRow({ icon: 'calendar', tone: 'orange', title: 'Dates', value: dateRange(ui, job) || 'Not set' }),
+      ui.listRow({ icon: 'activity', tone: 'gray', title: 'Status', value: statusLabel(job.status), onClick: canEdit ? () => statusSheet(job) : null, dataset: { jobStatus: job.status } }),
+      ui.listRow({ icon: 'dollar', tone: 'green', title: 'Billing', value: billingLabel(mode) }),
+      crew.length ? ui.listRow({ icon: 'user', tone: 'purple', title: 'Crew', accessory: avatars(ui, store, job.crewIds, 5), subtitle: crew.map((p) => p.name).join(', ') }) : null);
+
+    const overviewEl = h('div');
+    overview(overviewEl, job, m);
+    const actions = isOpenJob(job) && !ctx.readOnly ? ui.actionBar(
+      { label: focused ? 'Working on this job' : 'Work on this job', icon: focused ? 'check' : 'briefcase', variant: focused ? 'tinted' : 'primary',
+        title: focused ? 'Tap to show all jobs again' : 'Open plans, materials, logs and time on this job', onClick: () => chooseFocus(ctx, focused ? '' : job.id), dataset: { workOn: focused ? 'on' : 'off' } },
+      directions ? { label: '', icon: 'navigation', title: 'Directions', href: directions } : null,
+      phone ? { label: '', icon: 'phone', title: `Call ${client.name}`, href: 'tel:' + phone } : null) : null;
+    if (actions) for (const a of actions.querySelectorAll('a[href^="https://maps"]')) { a.target = '_blank'; a.rel = 'noopener'; }
+
+    host.append(ui.page({
+      title: job.title || job.number, subtitle: [job.number, client?.name].filter(Boolean).join(' · '),
+      back: { href: '#/jobs', label: 'Jobs' }, className: 'is-reading job-page',
+      trailing: canEdit ? [ui.navButton({ text: 'Edit', label: `Edit ${job.number}`, onClick: () => jobForm(ctx, job) })] : [],
+    },
+    overviewEl.querySelector('[data-job-overview] > .status-card'),
+    info,
+    on('safety') ? (emergencyCard(ctx, job.id, { editHref: canEdit ? `#/safety/job/${job.id}` : null }) || (canEdit ? h('a', { class: 'sf-em-add', href: `#/safety/job/${job.id}` }, '+ Add emergency info for this site') : null)) : null,
+    overviewEl,
+    sections.length ? ui.listGroup({ header: 'On this job', className: 'job-sections' }, sections.map((t) => ui.listRow({
+      icon: SECTION_META[t.id].icon, tone: SECTION_META[t.id].tone, title: t.label, value: t.count ? String(t.count) : null, href: href(t.id), dataset: { jobSection: t.id },
+    }))) : null,
+    canEdit ? ui.listGroup({ className: 'job-danger' }, ui.listRow({ title: 'Delete job', danger: true, onClick: async () => {
+      if (!(await ui.confirmDialog(`Delete ${job.number} "${job.title}"? Drawings, estimates and invoices stay but lose the link.`, { okLabel: 'Delete job' }))) return;
+      if (on('schedule')) for (const s of store.list('schedule', (x) => x.jobId === job.id)) store.remove('schedule', s.id);
+      store.remove('jobs', job.id);
+      ui.toast('Job deleted'); nav('#/jobs');
+    } })) : null,
+    actions));
   };
 
   function operationalOverview(el, job) {
@@ -433,53 +516,51 @@ function detailView(root, ctx, id) {
       materials: on('materials') ? store.list('materialRequests', (r) => r.jobId === job.id) : [],
       hold: Boolean(store.get('clients', job.clientId)?.credit?.hold?.on),
     });
-    const person = (id) => store.get('employees', id)?.name || 'Unassigned';
+    const person = (pid) => store.get('employees', pid)?.name || 'Unassigned';
     const visit = summary.nextVisit;
     const nextTask = summary.upcomingTasks[0];
     const crewIds = visit?.crewIds.length ? visit.crewIds : job.crewIds || [];
     const crew = [...new Set(crewIds)].map(person);
     const next = summary.next;
-    const panel = (title, ...children) => h('section', { class: 'job-exp-section', 'aria-label': title }, h('h2', null, title), ...children);
-    const note = (text) => h('p', { class: 'job-exp-note' }, text);
-    const row = (title, text, href, tone) => h(href ? 'a' : 'div', { class: ['job-exp-row', tone], href },
-      h('span', { class: 'job-exp-row-copy' }, h('strong', null, title), h('span', null, text)),
-      href ? ui.icon('chevron-right', 16) : null);
+    // The state of the job, on top: status, the next step and the button that does it.
+    const toneOf = { warning: 'warning', danger: 'danger' };
+    const status = ui.statusCard({
+      tone: next?.tone ? toneOf[next.tone] : job.status === 'in-progress' ? 'accent' : 'neutral',
+      icon: next?.tone === 'danger' ? 'alert' : next?.tone === 'warning' ? 'alert' : 'briefcase',
+      eyebrow: `${statusLabel(job.status)} · Next step`, label: 'Next step',
+      title: next ? next.title : 'Nothing waiting on this job', meta: next ? next.detail : 'Scope, crew and visits are below.',
+      action: next?.href ? ui.button(next.label, { variant: next.tone ? 'secondary' : 'primary', href: next.href, size: 'lg' }) : null,
+      dataset: { jobNext: next ? 'yes' : 'none' },
+    });
+    status.classList.add('job-exp-next');
+    const visitLine = visit ? ui.fmtDate(visit.date, { weekday: 'long', month: 'short', day: 'numeric' })
+      : nextTask ? ui.fmtDate(nextTask.date, { weekday: 'long', month: 'short', day: 'numeric' }) : null;
     el.append(h('div', { class: 'job-exp-overview', dataset: { jobOverview: job.id } },
-      next ? h('section', { class: ['job-exp-next', next.tone], 'aria-label': 'Next step' },
-        h('div', { class: 'job-exp-next-copy' }, h('span', { class: 'job-exp-eyebrow' }, 'Next step'),
-          h('h2', null, next.title), h('p', null, next.detail)),
-        next.href ? ui.button(next.label, { variant: next.tone ? 'secondary' : 'primary', href: next.href }) : null) : null,
-      h('div', { class: 'job-exp-grid' },
-        panel('Scope of work',
-          h('div', { class: 'job-exp-scope' }, job.description || (job.kind === 'service'
-            ? 'No service details recorded. Confirm the issue and agreed work with the office before starting.'
-            : 'No scope recorded. Confirm the agreed work with the office before starting.')),
-          h('div', { class: 'job-exp-shortcuts' },
-            on('drawings') ? ui.button('Drawings', { icon: 'pen', href: `#/jobs/${job.id}?tab=drawings` }) : null,
-            on('today') ? ui.button('My day', { icon: 'check', href: '#/today' }) : null,
-            on('materials') && !ctx.readOnly ? ui.button('Request material', { icon: 'truck', href: `#/materials?new=1&jobId=${job.id}` }) : null,
-            auth.isManager() && !ctx.readOnly ? ui.button('Apply a standard', { icon: 'book', onClick: () => applyStandardSheet(ctx, job) }) : null)),
-        panel(visit ? 'Next crew visit' : nextTask ? 'Next assigned work' : 'Crew & timing',
-          visit ? h('p', { class: 'job-exp-visit-date' }, ui.fmtDate(visit.date, { weekday: 'long', month: 'short', day: 'numeric' }))
-            : nextTask ? h('p', { class: 'job-exp-visit-date' }, ui.fmtDate(nextTask.date, { weekday: 'long', month: 'short', day: 'numeric' }))
-              : note(on('schedule') ? 'No upcoming crew visit recorded.' : 'Confirm visit timing with the office.'),
-          nextTask && !visit ? note(nextTask.title) : null,
-          crew.length ? h('div', null, note(visit?.crewIds.length ? 'Scheduled crew' : 'Assigned crew'),
-            h('div', { class: 'job-exp-crew' }, crew.map((name) => h('span', null, ui.icon('user', 16), name))))
-            : note('No crew assigned to this job yet.'),
-          visit?.notes.length ? h('div', { class: 'job-exp-visit-notes' }, visit.notes.map((text) => h('p', null, text))) : null,
-          job.endDate ? note(`Target finish: ${ui.fmtDate(job.endDate)}`) : null,
-          on('schedule') ? ui.button('View schedule', { variant: 'ghost', icon: 'calendar', href: `#/jobs/${job.id}?tab=schedule` }) : null)),
-      h('div', { class: 'job-exp-grid' },
-        on('workplan') || on('today') ? panel(manager ? 'Work blockers' : 'Your work blockers',
-          summary.blockers.length ? h('div', { class: 'job-exp-list' }, summary.blockers.map((b) => row(b.title, `${person(b.employeeId)}: ${b.reason}`, b.href, 'danger')))
-            : note(manager ? 'No blocked tasks recorded for this job.' : 'None of your published tasks are blocked.')) : null,
-        on('materials') ? panel('Material needs',
-          summary.needs.length ? h('div', { class: 'job-exp-list' }, summary.needs.slice(0, 4).map((r) => row(
-            `${r.qty ?? ''} ${r.unit || ''} ${r.itemId ? store.get('items', r.itemId)?.name || r.description : r.description}`.trim(),
-            `${r.urgent ? 'Urgent · ' : ''}${MATERIAL_STATUS[r.status] || r.status}`, `#/jobs/${job.id}?tab=materials`, r.urgent ? 'warning' : null)),
-          summary.needs.length > 4 ? ui.button(`View all ${summary.needs.length} requests`, { variant: 'ghost', href: `#/jobs/${job.id}?tab=materials` }) : null)
-            : note('No open material requests for this job.')) : null)));
+      status,
+      ui.listGroup({ header: 'Scope of work', className: 'job-exp-section', label: 'Scope of work' },
+        h('div', { class: 'job-exp-scope' }, job.description || (job.kind === 'service'
+          ? 'No service details recorded. Confirm the issue and agreed work with the office before starting.'
+          : 'No scope recorded. Confirm the agreed work with the office before starting.'))),
+      h('div', { class: 'job-exp-shortcuts' }, ui.quickActions([
+        on('drawings') ? { label: 'Drawings', icon: 'pen', tone: 'orange', href: `#/jobs/${job.id}?tab=drawings` } : null,
+        on('today') ? { label: 'Today', icon: 'home', tone: 'amber', href: '#/today' } : null,
+        on('materials') && !ctx.readOnly ? { label: 'Material', icon: 'truck', tone: 'teal', href: `#/materials?new=1&jobId=${job.id}` } : null,
+        auth.isManager() && !ctx.readOnly ? { label: 'Standard', icon: 'book', tone: 'purple', onClick: () => applyStandardSheet(ctx, job) } : null,
+      ], { label: 'Job shortcuts' })),
+      ui.listGroup({ header: visit ? 'Next crew visit' : nextTask ? 'Next assigned work' : 'Crew & timing', className: 'job-exp-section', label: 'Crew and timing' },
+        ui.listRow({ icon: 'calendar', tone: 'red', title: visitLine || (on('schedule') ? 'No upcoming crew visit' : 'Confirm timing with the office'),
+          subtitle: nextTask && !visit ? nextTask.title : job.endDate ? `Target finish ${ui.fmtDate(job.endDate)}` : null, href: on('schedule') ? `#/jobs/${job.id}?tab=schedule` : null }),
+        crew.length ? ui.listRow({ icon: 'users', tone: 'purple', title: visit?.crewIds.length ? 'Scheduled crew' : 'Assigned crew', subtitle: crew.join(', '), multiline: true })
+          : ui.listRow({ icon: 'users', tone: 'gray', title: 'No crew assigned yet' }),
+        visit?.notes.length ? ui.listRow({ icon: 'info', tone: 'gray', title: 'Visit notes', subtitle: visit.notes.join('\n'), multiline: true }) : null),
+      on('workplan') || on('today') ? ui.listGroup({ header: manager ? 'Work blockers' : 'Your work blockers', className: 'job-exp-section', label: 'Blockers',
+        footer: summary.blockers.length ? null : (manager ? 'No blocked tasks recorded for this job.' : 'None of your published tasks are blocked.') },
+      summary.blockers.map((b) => ui.listRow({ icon: 'alert', tone: 'red', title: b.title, subtitle: `${person(b.employeeId)}: ${b.reason}`, href: b.href, multiline: true }))) : null,
+      on('materials') ? ui.listGroup({ header: 'Material needs', className: 'job-exp-section', label: 'Material needs', footer: summary.needs.length ? null : 'No open material requests for this job.' },
+        summary.needs.slice(0, 4).map((r) => ui.listRow({ icon: 'truck', tone: r.urgent ? 'orange' : 'teal',
+          title: `${r.qty ?? ''} ${r.unit || ''} ${r.itemId ? store.get('items', r.itemId)?.name || r.description : r.description}`.trim(),
+          subtitle: `${r.urgent ? 'Urgent · ' : ''}${MATERIAL_STATUS[r.status] || r.status}`, href: `#/jobs/${job.id}?tab=materials` })),
+        summary.needs.length > 4 ? ui.listRow({ title: `View all ${summary.needs.length} requests`, href: `#/jobs/${job.id}?tab=materials` }) : null) : null));
   }
 
   function overview(el, job, m) {
@@ -491,7 +572,7 @@ function detailView(root, ctx, id) {
     el.append(disclosure('financials', showMoney ? 'Billing, costs & contract' : 'Hours & job details', detail));
   }
 
-  // ---- hours clocked to this job (a summary; the Time tab has the full entry list) ----
+  // ---- hours clocked to this job (a summary; the Time section has the full entry list) ----
   function hoursSection(job, m) {
     const charged = job.trackLabour !== false;
     // Completed shifts and office corrections; open shifts are left out of the total.
@@ -505,52 +586,35 @@ function detailView(root, ctx, id) {
       byPerson.set(key, (byPerson.get(key) || 0) + min);
     }
     const totalMin = workMin + travelMin;
-    const section = h('section', { class: 'job-exp-section', 'aria-label': 'Hours', dataset: { jobHours: job.id } }, h('h2', null, 'Hours'));
-    const timesheetLink = h('div', { class: 'row ops-sub-actions' }, ui.button('Open timesheets', { variant: 'ghost', icon: 'clock', href: '#/time/week' }));
-    if (!totalMin) {
-      section.append(h('p', { class: 'muted' }, 'No hours clocked to this job yet.'), timesheetLink);
-      return section;
-    }
-    const split = travelMin ? ` (${fmtH(workMin)} h work · ${fmtH(travelMin)} h travel)` : '';
-    section.append(h('p', { class: 'job-exp-note' }, charged
-      ? `${fmtH(totalMin)} h clocked to this job${split}.`
-      : `${fmtH(totalMin)} h clocked${split} — tracked only, not charged to this job.`));
-    // Labour cost (office and owners only).
-    if (money$) {
-      section.append(h('p', { class: 'job-exp-note' }, charged
-        ? `Labour cost: ${ui.fmtMoney(m.labourCents, { whole: true })}`
-        : `Labour cost ${ui.fmtMoney(m.labourCents, { whole: true })} — tracked only, not charged to this job.`));
-    }
+    const split = travelMin ? `${fmtH(workMin)} h work · ${fmtH(travelMin)} h travel` : null;
     const people = [...byPerson.entries()].sort((a, b) => b[1] - a[1]);
-    if (people.length) {
-      section.append(h('div', { class: 'ops-kvs' }, people.map(([id, min]) => h('div', { class: 'ops-kv' },
-        h('span', { class: 'muted' }, store.get('employees', id)?.name || 'Unassigned'),
-        h('span', { class: 'num' }, `${fmtH(min)} h`)))));
-    }
-    section.append(timesheetLink);
-    return section;
+    const footer = !totalMin ? 'No hours clocked to this job yet.'
+      : [charged ? null : 'Tracked only, not charged to this job.', money$ ? `Labour cost ${ui.fmtMoney(m.labourCents, { whole: true })}${charged ? '' : ' (tracked only)'}.` : null].filter(Boolean).join(' ') || null;
+    const group = ui.listGroup({ header: 'Hours', className: 'job-exp-section', label: 'Hours', footer },
+      totalMin ? ui.listRow({ icon: 'clock', tone: 'amber', title: `${fmtH(totalMin)} h clocked`, subtitle: split }) : null,
+      people.map(([pid, min]) => ui.listRow({ icon: 'user', tone: 'gray', title: store.get('employees', pid)?.name || 'Unassigned', value: `${fmtH(min)} h` })),
+      on('time') ? ui.listRow({ title: 'Open timesheets', href: '#/time/week' }) : null);
+    group.dataset.jobHours = job.id;
+    return group;
   }
 
   // ---- running notes for the job (dictate with the keyboard mic) ----
   function notesSection(job) {
-    const section = h('section', { class: 'job-exp-section', 'aria-label': 'Notes', dataset: { jobNotes: job.id } }, h('h2', null, 'Notes'));
-    const list = h('div', { class: 'list job-notes' });
-    const draw = () => {
+    const list = h('div', { class: 'job-notes' });
+    const drawNotes = () => {
       ui.clear(list);
       const notes = [...(store.get('jobs', job.id)?.notes || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)));
-      if (!notes.length) { list.append(h('div', { class: 'list-row muted' }, 'No notes yet.')); return; }
-      for (const n of notes) {
+      list.append(ui.listGroup({}, notes.length ? notes.map((n) => {
         const who = store.get('employees', n.by)?.name || n.byName || '';
-        list.append(h('div', { class: 'list-row' }, h('div', { class: 'grow' },
-          h('div', { class: 'job-note-text' }, n.text),
-          h('div', { class: 'meta' }, [who, n.at ? ui.fmtDateTime(n.at) : ''].filter(Boolean).join(' · ')))));
-      }
+        return ui.listRow({ title: h('span', { class: 'job-note-text' }, n.text), subtitle: [who, n.at ? ui.fmtDateTime(n.at) : ''].filter(Boolean).join(' · '), multiline: true });
+      }) : ui.listRow({ title: 'No notes yet', subtitle: canEdit ? 'Add one below. Tap the microphone on your keyboard to dictate.' : null, multiline: true })));
     };
-    draw();
-    section.append(list);
+    drawNotes();
+    const section = h('section', { class: 'ios-group job-exp-section', 'aria-label': 'Notes', dataset: { jobNotes: job.id } },
+      h('div', { class: 'ios-group-header' }, h('h2', null, 'Notes')), list);
     if (canEdit) {
       const ta = h('textarea', { class: 'input job-note-input', rows: 2, 'aria-label': 'New note',
-        placeholder: 'Add a note — tap the microphone on your keyboard to dictate.' });
+        placeholder: 'Add a note. Tap the microphone on your keyboard to dictate.' });
       const add = ui.button('Add note', { variant: 'primary', icon: 'plus', onClick: () => {
         const text = ta.value.trim();
         if (!text) { ta.focus(); return; }
@@ -559,10 +623,10 @@ function detailView(root, ctx, id) {
         const cur = store.get('jobs', job.id);
         store.update('jobs', job.id, { notes: [...(cur?.notes || []), entry] }, { summary: `note on ${job.number}` });
         ta.value = '';
-        draw();
+        drawNotes();
         ui.toast('Note added', 'success');
       } });
-      section.append(h('div', { class: 'stack job-note-add' }, ta, h('div', { class: 'row' }, h('span', { class: 'grow' }), add)));
+      section.append(h('div', { class: 'job-note-add' }, ta, add));
     }
     return section;
   }
@@ -792,18 +856,16 @@ function detailView(root, ctx, id) {
   function materials(el, job) {
     const rows = store.list('materialRequests', (r) => r.jobId === job.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const items = new Map(store.list('items').map((i) => [i.id, i]));
-    el.append(h('div', { class: 'row ops-sub-actions' }, !ctx.readOnly ? ui.button('Request material', { variant: 'primary', icon: 'truck', href: `#/materials?new=1&jobId=${job.id}` }) : null,
-      canEdit ? ui.button('Apply a standard', { icon: 'book', onClick: () => applyStandardSheet(ctx, job) }) : null,
-      canEdit ? ui.button('All requests', { icon: 'list', href: '#/materials' }) : null));
-    el.append(ui.table({
-      columns: [
-        { key: 'when', label: 'Asked', render: (r) => ui.fmtDate(r.createdAt, { month: 'short', day: 'numeric' }) },
-        { key: 'what', label: 'Material', render: (r) => h('span', null, `${r.qty ?? ''} ${r.unit || ''} `, h('strong', null, (r.itemId && items.get(r.itemId)?.name) || r.description || 'Material'), r.urgent ? h('span', { class: 'mr-urgent' }, ' urgent') : null) },
-        { key: 'who', label: 'Who', render: (r) => store.get('employees', r.employeeId)?.name || '—' },
-        { key: 'status', label: 'Status', render: (r) => ui.statusBadge(r.status || 'requested') },
-      ],
-      rows, empty: ui.empty({ icon: 'truck', title: 'No material requests', text: 'The crew ask for material from the job or the quick wheel; the office gets one list a day.' }),
-    }));
+    el.append(ui.listGroup({},
+      !ctx.readOnly ? ui.listRow({ icon: 'plus', tone: 'teal', title: 'Request material', href: `#/materials?new=1&jobId=${job.id}` }) : null,
+      canEdit ? ui.listRow({ icon: 'book', tone: 'purple', title: 'Apply a standard', onClick: () => applyStandardSheet(ctx, job) }) : null,
+      canEdit ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All material requests', href: '#/materials' }) : null));
+    el.append(rows.length ? ui.listGroup({ header: `${rows.length} request${rows.length === 1 ? '' : 's'}` }, rows.map((r) => ui.listRow({
+      icon: 'truck', tone: r.urgent ? 'orange' : 'teal',
+      title: `${r.qty ?? ''} ${r.unit || ''} ${(r.itemId && items.get(r.itemId)?.name) || r.description || 'Material'}`.trim(),
+      subtitle: [r.urgent ? 'Urgent' : null, store.get('employees', r.employeeId)?.name, ui.fmtDate(r.createdAt, { month: 'short', day: 'numeric' })].filter(Boolean).join(' · '),
+      badge: ui.statusBadge(r.status || 'requested'),
+    }))) : ui.empty({ icon: 'truck', title: 'No material requests', text: 'The crew ask for material from the job or the quick wheel; the office gets one list a day.' }));
   }
 
   function drawings(el, job) {
@@ -822,23 +884,17 @@ function detailView(root, ctx, id) {
 
   function money(el, job, m) {
     const tm = jobBillingMode(job) === 'tm';
-    el.append(h('div', { class: 'row ops-sub-actions' },
-      !ctx.readOnly && on('estimates') ? ui.button('New estimate', { variant: tm ? 'secondary' : 'primary', icon: 'file-text', href: `#/estimates/new?jobId=${job.id}${job.clientId ? '&clientId=' + job.clientId : ''}` }) : null,
-      !ctx.readOnly && on('invoices') && tm && auth.can('invoices') ? ui.button('Build invoice from time & material', { variant: 'primary', icon: 'receipt', onClick: () => buildInvoiceSheet(job) }) : null,
-      !ctx.readOnly && on('invoices') ? ui.button('New invoice', { icon: 'receipt', href: `#/invoices/new?jobId=${job.id}` }) : null,
-      !ctx.readOnly && on('invoices') && auth.can('invoices') ? ui.button('New deposit invoice', { icon: 'dollar', href: `#/invoices/new?kind=deposit&jobId=${job.id}` }) : null));
+    el.append(ui.listGroup({ header: 'Create' },
+      !ctx.readOnly && on('invoices') && tm && auth.can('invoices') ? ui.listRow({ icon: 'receipt', tone: 'green', title: 'Build invoice from time & material', subtitle: 'Approved time and material used, not billed yet', onClick: () => buildInvoiceSheet(job) }) : null,
+      !ctx.readOnly && on('estimates') ? ui.listRow({ icon: 'file-text', tone: 'blue', title: 'New estimate', href: `#/estimates/new?jobId=${job.id}${job.clientId ? '&clientId=' + job.clientId : ''}` }) : null,
+      !ctx.readOnly && on('invoices') ? ui.listRow({ icon: 'receipt', tone: 'green', title: 'New invoice', href: `#/invoices/new?jobId=${job.id}` }) : null,
+      !ctx.readOnly && on('invoices') && auth.can('invoices') ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'New deposit invoice', href: `#/invoices/new?kind=deposit&jobId=${job.id}` }) : null));
     if (on('invoices') && auth.can('invoices')) holdbackAndDeposits(el, job);
-    if (!on('estimates')) return moneyInvoices(el, m);
-    el.append(h('h2', { class: 'section' }, 'Estimates'));
-    el.append(ui.table({
-      columns: [
-        { key: 'number', label: 'No.' }, { key: 'title', label: 'Title' },
-        { key: 'status', label: 'Status', render: (e) => ui.statusBadge(e.status) },
-        { key: 'total', label: 'Total', align: 'right', render: (e) => ui.fmtMoney(docTotals(e).totalCents) },
-      ],
-      rows: m.estimates, onRowClick: (e) => nav('#/estimates/' + e.id),
-      empty: h('p', { class: 'muted' }, 'No estimates yet.'),
-    }));
+    if (on('estimates')) {
+      el.append(ui.listGroup({ header: 'Estimates', footer: m.estimates.length ? null : 'No estimates yet.' }, m.estimates.map((e) => ui.listRow({
+        icon: 'file-text', tone: 'blue', title: e.title || e.number, subtitle: e.number, badge: ui.statusBadge(e.status), value: ui.fmtMoney(docTotals(e).totalCents), href: '#/estimates/' + e.id,
+      }))));
+    }
     if (on('invoices')) moneyInvoices(el, m);
   }
 
@@ -876,17 +932,11 @@ function detailView(root, ctx, id) {
   }
 
   function moneyInvoices(el, m) {
-    el.append(h('h2', { class: 'section' }, 'Invoices'));
-    el.append(ui.table({
-      columns: [
-        { key: 'number', label: 'No.' }, { key: 'issueDate', label: 'Issued', render: (i) => ui.fmtDate(i.issueDate) },
-        { key: 'status', label: 'Status', render: (i) => ui.statusBadge(invoiceShown(store, i).status) },
-        { key: 'total', label: 'Total', align: 'right', render: (i) => ui.fmtMoney(docTotals(i).totalCents) },
-        { key: 'bal', label: 'Balance', align: 'right', render: (i) => ui.fmtMoney(invoiceShown(store, i).balanceCents) },
-      ],
-      rows: m.invoices, onRowClick: (i) => nav('#/invoices/' + i.id),
-      empty: h('p', { class: 'muted' }, 'No invoices yet.'),
-    }));
+    el.append(ui.listGroup({ header: 'Invoices', footer: m.invoices.length ? null : 'No invoices yet.' }, m.invoices.map((i) => {
+      const shown = invoiceShown(store, i);
+      return ui.listRow({ icon: 'receipt', tone: 'green', title: i.number, subtitle: [ui.fmtDate(i.issueDate), shown.balanceCents ? `${ui.fmtMoney(shown.balanceCents)} due` : 'Paid up'].join(' · '),
+        badge: ui.statusBadge(shown.status), value: ui.fmtMoney(docTotals(i).totalCents), href: '#/invoices/' + i.id });
+    })));
   }
 
   // ---- change orders: priced and signed by the office (money roles), merged by id on the server (4.2) ----
@@ -1019,62 +1069,40 @@ function detailView(root, ctx, id) {
   }
 
   function schedule(el, job) {
-    const rows = store.list('schedule', (s) => s.jobId === job.id).sort((a, b) => a.date.localeCompare(b.date));
-    el.append(h('div', { class: 'row ops-sub-actions' }, ui.button('Open schedule board', { icon: 'calendar', href: '#/schedule' })));
-    el.append(ui.table({
-      columns: [
-        { key: 'date', label: 'Date', render: (s) => ui.fmtDate(s.date, { weekday: 'short', month: 'short', day: 'numeric' }), sort: (s) => s.date },
-        { key: 'emp', label: 'Who', render: (s) => store.get('employees', s.employeeId)?.name || '—' },
-        { key: 'hours', label: 'Hours', align: 'right', render: (s) => ui.fmtHours(s.hours) },
-        { key: 'note', label: 'Note', render: (s) => s.note || '' },
-      ],
-      rows, empty: ui.empty({ icon: 'calendar', title: 'Nobody scheduled', text: 'Assign crew on the schedule board.' }),
-    }));
+    const rows = store.list('schedule', (x) => x.jobId === job.id).sort((a, b) => a.date.localeCompare(b.date));
+    el.append(rows.length ? ui.listGroup({ header: `${rows.length} visit${rows.length === 1 ? '' : 's'}` }, rows.map((x) => ui.listRow({
+      icon: 'calendar', tone: x.date >= ui.today() ? 'red' : 'gray', title: ui.fmtDate(x.date, { weekday: 'short', month: 'short', day: 'numeric' }),
+      subtitle: [store.get('employees', x.employeeId)?.name || 'Unassigned', x.note].filter(Boolean).join(' · '), value: ui.fmtHours(x.hours),
+    }))) : ui.empty({ icon: 'calendar', title: 'Nobody scheduled', text: 'Assign crew on the schedule board.' }));
+    el.append(ui.listGroup({}, ui.listRow({ icon: 'calendar', tone: 'red', title: 'Open schedule board', href: '#/schedule' })));
   }
 
   function time(el, job) {
     const rows = store.list('timeEntries', (t) => t.jobId === job.id).sort((a, b) => b.clockIn.localeCompare(a.clockIn));
     const sum = (k) => rows.filter((t) => kindOf(t) === k).reduce((n, t) => n + entryMinutes(t), 0);
-    if (rows.length) el.append(h('p', { class: 'muted' }, `Work ${fmtH(sum('work'))} h · travel to this job ${fmtH(sum('travel'))} h`));
-    el.append(ui.table({
-      columns: [
-        { key: 'day', label: 'Day', render: (t) => ui.fmtDate(t.clockIn) },
-        { key: 'emp', label: 'Who', render: (t) => store.get('employees', t.employeeId)?.name || '—' },
-        { key: 'kind', label: 'Type', render: (t) => (kindOf(t) === 'travel' ? ui.badge('travel', 'info') : ui.badge('work', 'neutral')) },
-        { key: 'in', label: 'In – out', render: (t) => `${ui.fmtTime(t.clockIn)} – ${t.clockOut ? ui.fmtTime(t.clockOut) : 'on the clock'}` },
-        { key: 'hrs', label: 'Hours', align: 'right', render: (t) => `${fmtH(entryMinutes(t))} h` },
-        { key: 'loc', label: 'Location', render: (t) => (t.flag ? ui.badge(t.flag.reviewedAt ? `${t.flag.text} · reviewed` : t.flag.text, t.flag.reviewedAt ? 'neutral' : 'danger') : t.siteCheck?.inside ? ui.badge('at the site', 'success') : '') },
-        { key: 'ok', label: 'Approved', render: (t) => (t.approved ? ui.badge('approved', 'success') : ui.badge('pending', 'warning')) },
-      ],
-      rows, empty: ui.empty({ icon: 'clock', title: 'No time logged', text: 'Crew clock in against this job from the Time clock.' }),
-    }));
+    el.append(rows.length ? ui.listGroup({ header: `Work ${fmtH(sum('work'))} h · travel ${fmtH(sum('travel'))} h` }, rows.map((t) => ui.listRow({
+      icon: kindOf(t) === 'travel' ? 'truck' : 'clock', tone: kindOf(t) === 'travel' ? 'blue' : 'amber',
+      title: `${store.get('employees', t.employeeId)?.name || '—'} · ${ui.fmtDate(t.clockIn, { weekday: 'short', month: 'short', day: 'numeric' })}`,
+      subtitle: [`${ui.fmtTime(t.clockIn)} – ${t.clockOut ? ui.fmtTime(t.clockOut) : 'on the clock'}`, t.flag ? (t.flag.reviewedAt ? `${t.flag.text} · reviewed` : t.flag.text) : t.siteCheck?.inside ? 'at the site' : null].filter(Boolean).join(' · '),
+      badge: t.approved ? ui.badge('approved', 'success') : ui.badge('pending', 'warning'), value: `${fmtH(entryMinutes(t))} h`,
+    }))) : ui.empty({ icon: 'clock', title: 'No time logged', text: 'Crew clock in against this job from the Time clock.' }));
   }
 
   function compliance(el, job) {
     const permits = store.list('permits', (p) => p.jobId === job.id);
     const insp = store.list('inspections', (i) => i.jobId === job.id).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    el.append(h('div', { class: 'row ops-sub-actions' }, ui.button('Open compliance', { icon: 'shield-check', href: '#/compliance' })));
-    el.append(h('h2', { class: 'section' }, 'Permits'), ui.table({
-      columns: [
-        { key: 'number', label: 'Permit' }, { key: 'type', label: 'Type' }, { key: 'authority', label: 'Authority' },
-        { key: 'status', label: 'Status', render: (p) => ui.statusBadge(p.status) },
-        { key: 'exp', label: 'Expires', render: (p) => ui.fmtDate(p.expiryDate) },
-      ], rows: permits, empty: h('p', { class: 'muted' }, 'No permits recorded.'),
-    }));
-    el.append(h('h2', { class: 'section' }, 'Inspections'), ui.table({
-      columns: [
-        { key: 'date', label: 'Date', render: (i) => ui.fmtDate(i.date) }, { key: 'type', label: 'Type' },
-        { key: 'inspector', label: 'Inspector' }, { key: 'result', label: 'Result', render: (i) => ui.statusBadge(i.result) },
-      ], rows: insp, empty: h('p', { class: 'muted' }, 'No inspections recorded.'),
-    }));
+    el.append(ui.listGroup({ header: 'Permits', footer: permits.length ? null : 'No permits recorded.' }, permits.map((p) => ui.listRow({
+      icon: 'shield-check', tone: 'gray', title: p.number || p.type || 'Permit', subtitle: [p.type, p.authority, p.expiryDate ? `expires ${ui.fmtDate(p.expiryDate)}` : null].filter(Boolean).join(' · '), badge: ui.statusBadge(p.status) }))));
+    el.append(ui.listGroup({ header: 'Inspections', footer: insp.length ? null : 'No inspections recorded.' }, insp.map((i) => ui.listRow({
+      icon: 'check', tone: 'green', title: i.type || 'Inspection', subtitle: [ui.fmtDate(i.date), i.inspector].filter(Boolean).join(' · '), badge: ui.statusBadge(i.result) }))));
+    el.append(ui.listGroup({}, ui.listRow({ icon: 'shield-check', tone: 'gray', title: 'Open compliance', href: '#/compliance' })));
   }
 
   function panels(el, job) {
     const rows = store.list('panels', (p) => p.jobId === job.id);
-    el.append(h('div', { class: 'row ops-sub-actions' }, ui.button('Panel schedules', { icon: 'panel', href: `#/panels?jobId=${job.id}` })));
-    el.append(rows.length ? h('div', { class: 'list' }, rows.map((p) => h('a', { class: 'list-row click', href: `#/panels/${p.id}`, style: { color: 'inherit', textDecoration: 'none' } },
-      ui.icon('panel', 20), h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name), h('div', { class: 'meta' }, `${p.voltage} · ${p.mainAmps}A main · ${(p.circuits || []).length} circuits`)))))
+    el.append(rows.length ? ui.listGroup({}, rows.map((p) => ui.listRow({ icon: 'panel', tone: 'gray', title: p.name, subtitle: `${p.voltage} · ${p.mainAmps}A main · ${(p.circuits || []).length} circuits`, href: `#/panels/${p.id}` })))
       : ui.empty({ icon: 'panel', title: 'No panel schedules', text: 'Build the panel schedule for this job.' }));
+    el.append(ui.listGroup({}, ui.listRow({ icon: 'panel', tone: 'gray', title: 'Panel schedules', href: `#/panels?jobId=${job.id}` })));
   }
 
   root.append(host);
