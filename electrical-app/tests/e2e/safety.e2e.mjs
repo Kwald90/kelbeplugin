@@ -265,7 +265,7 @@ try {
     await fill('main input[name=hPhone]', '403-944-1110');
     await fill('main input[name=hAddress]', '1403 29 St NW, Calgary');
     await fill('main input[name=musterPoint]', 'North gate by the trailer');
-    await click('Save', 'main .page-head');
+    await click('Save', 'main'); // Save is the one action in the action bar
     await waitFor(`location.hash === ${J('#/jobs/' + job.id)} && !!document.querySelector(".sf-emergency")`, 'job page with emergency card');
     const t = await evaluate('document.querySelector(".sf-emergency").innerText');
     if (!t.includes('Foothills') || !t.includes('North gate')) throw new Error(t);
@@ -360,7 +360,7 @@ try {
     await click('Add action', '[role=dialog]');
     await waitFor('kelbe.store.list("correctiveActions").length === 1', 'action saved');
     await sleep(300);
-    await evaluate('[...document.querySelectorAll("main .list-row.click")].find((r) => r.textContent.includes("Label and cap")).click()');
+    await evaluate('[...document.querySelectorAll("main [data-action]")].find((r) => r.textContent.includes("Label and cap")).click()');
     await waitFor('!!document.querySelector("[role=dialog] .sf-photo-add")', 'action sheet open');
     await addPhoto('document.querySelector("[role=dialog] .sf-photo-add").click()');
     await waitFor('document.querySelectorAll("[role=dialog] .sf-photo img").length === 1', 'evidence photo');
@@ -369,7 +369,7 @@ try {
     await click('Mark done', '[role=dialog]');
     await waitFor('kelbe.store.list("correctiveActions")[0].status === "done"', 'done');
     await sleep(300);
-    await evaluate('[...document.querySelectorAll("main .list-row.click")].find((r) => r.textContent.includes("Label and cap")).click()');
+    await evaluate('[...document.querySelectorAll("main [data-action]")].find((r) => r.textContent.includes("Label and cap")).click()');
     await waitFor('!!document.querySelector("[role=dialog]")', 'action sheet');
     await click('Verify and close', '[role=dialog]');
     await waitFor('kelbe.store.list("correctiveActions")[0].status === "verified"', 'verified');

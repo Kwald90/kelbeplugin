@@ -67,3 +67,7 @@
 /* Pushed screens: the hidden nav-bar title reserves up to 60vw (app.css), which cuts the back label
    to "Surv…". Until the shared rule changes, keep it narrower here so "‹ Surveys" fits. */
 .fd-pushed > .navbar .navbar-title { max-width: 40vw; }
+
+/* The hidden attribute wins inside these screens: several rows (hazard details, failed-item notes,
+   "was anyone hurt") toggle it, and display rules like .stack or flex would otherwise show them. */
+:is(.fd-card, .fd-more-body, .fd-sheet, .fd-pushed, .sf-body) [hidden], .fd-group[hidden] { display: none !important; }

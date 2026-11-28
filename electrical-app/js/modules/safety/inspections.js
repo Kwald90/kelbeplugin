@@ -1,37 +1,45 @@
 // Equipment and site inspections: checklist templates, pass/fail with photos, failed items
 // raise corrective actions, recurring due dates.
+// Flow (docs/ux/flow-guide.md): recurring inspections as rows with their due state (swipe or open to
+// inspect again), recent ones below, "New inspection" in the action bar; an inspection is a pushed
+// screen with its result as a status card, the checklist as big Pass / Fail / N/A rows and
+// "Complete inspection" at the bottom.
 import { TEMPLATES, templateById, newInspection, inspectionResult, inspectionSchedule, nextDueDate, failedItems } from '../../lib/safety-inspections.js';
 import { signaturePad, signatureOf, photoStrip } from '../../lib/safety-capture.js';
-import { me, jobOptions, jobLabel, nameOf, seg, signatureView, backBtn, focusOf, listJob, listNote } from './common.js';
+import { me, jobOptions, jobLabel, nameOf, seg, signatureView, focusOf, listJob, listNote } from './common.js';
+import { group, dayLabel } from '../fielddocs/kit.js';
 
 const RESULT_TONE = { pass: 'success', fail: 'danger', 'in-progress': 'warning' };
+const RESULT_TILE = { pass: 'green', fail: 'red', 'in-progress': 'amber' };
 const STATE_TONE = { overdue: 'danger', due: 'warning', ok: 'success' };
+const STATE_TILE = { overdue: 'red', due: 'orange', ok: 'green' };
 
 export function inspectionsList(el, ctx) {
   const { store, ui } = ctx;
-  const { h } = ui;
   const t = ui.today();
   const job = listJob(ctx);
   const all = store.list('safetyInspections', (i) => !job || i.jobId === job);
   const sched = inspectionSchedule(all, t);
-  el.append(listNote(ctx) || '', h('div', { class: 'row sf-toolbar' }, h('span', { class: 'grow' }), ui.button('New inspection', { variant: 'primary', icon: 'plus', onClick: () => startInspection(ctx) })));
-  el.append(...ui.section('Recurring', sched.length ? ui.table({
-    columns: [
-      { key: 'what', label: 'Equipment / area', render: (s) => h('span', null, h('strong', null, templateById(s.templateId)?.title || s.templateId), s.assetTag ? ` · ${s.assetTag}` : '') },
-      { key: 'job', label: 'Job', render: (s) => jobLabel(store.get('jobs', s.jobId)) || '—' },
-      { key: 'last', label: 'Last', render: (s) => h('span', null, ui.fmtDate(s.lastDate), ' ', ui.badge(s.lastResult, RESULT_TONE[s.lastResult] || 'neutral')) },
-      { key: 'due', label: 'Next due', sort: (s) => s.nextDue, render: (s) => ui.badge(`${s.state === 'overdue' ? 'overdue · ' : ''}${ui.fmtDate(s.nextDue)}`, STATE_TONE[s.state]) },
-      { key: 'go', label: '', render: (s) => ui.button('Inspect', { size: 'sm', onClick: (e) => { e.stopPropagation(); startInspection(ctx, { templateId: s.templateId, assetTag: s.assetTag, jobId: s.jobId }); } }) },
-    ],
-    rows: sched, onRowClick: (s) => ctx.nav(`safety/inspections/${s.inspection.id}`),
-  }) : h('p', { class: 'muted' }, 'Completed inspections with a frequency show up here with their next due date.')));
+  const again = (s) => startInspection(ctx, { templateId: s.templateId, assetTag: s.assetTag, jobId: s.jobId });
+  el.append(listNote(ctx));
+  el.append(ui.listGroup({ header: 'Recurring', className: 'prominent fd-list sf-recurring', footer: sched.length ? 'Swipe a row to inspect it again, or open the last inspection.' : null },
+    sched.length ? sched.map((s) => ui.listRow({
+      icon: 'check', tone: STATE_TILE[s.state] || 'gray',
+      title: `${templateById(s.templateId)?.title || s.templateId}${s.assetTag ? ` · ${s.assetTag}` : ''}`,
+      subtitle: [jobLabel(store.get('jobs', s.jobId)), `last ${dayLabel(ui, s.lastDate)} · ${s.lastResult}`].filter(Boolean).join(' · '),
+      badge: ui.badge(`${s.state === 'overdue' ? 'overdue · ' : 'due '}${ui.fmtDate(s.nextDue)}`, STATE_TONE[s.state]),
+      onClick: () => ctx.nav(`safety/inspections/${s.inspection.id}`), dataset: { recurring: s.inspection.id },
+      swipe: ctx.readOnly ? [] : [{ label: 'Inspect', icon: 'check', tone: 'accent', onClick: () => again(s) }],
+    })) : ui.listRow({ icon: 'calendar', tone: 'gray', title: 'Nothing recurring yet', subtitle: 'Completed inspections with a frequency show up here with their next due date.', multiline: true })));
   const recent = all.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
-  el.append(...ui.section('Recent', recent.length ? h('div', { class: 'list' }, recent.map((i) => h('a', { class: 'list-row click', href: `#/safety/inspections/${i.id}` },
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, i.title, i.assetTag ? ` · ${i.assetTag}` : ''),
-      h('div', { class: 'meta' }, [ui.fmtDate(i.date), nameOf(store, i.inspectorId, ''), jobLabel(store.get('jobs', i.jobId))].filter(Boolean).join(' · '))),
-    failedItems(i).length ? ui.badge(`${failedItems(i).length} failed`, 'danger') : null,
-    ui.badge(i.result || 'in-progress', RESULT_TONE[i.result] || 'neutral'))))
-    : ui.empty({ icon: 'check', title: 'No inspections yet', text: 'Ladders, lifts, cords, temporary power, PPE, first-aid kits, extinguishers and the site.' })));
+  el.append(recent.length ? ui.listGroup({ header: 'Recent', className: 'fd-list' }, recent.map((i) => ui.listRow({
+    icon: 'check', tone: RESULT_TILE[i.result] || 'gray', title: `${i.title}${i.assetTag ? ` · ${i.assetTag}` : ''}`,
+    subtitle: [dayLabel(ui, i.date), nameOf(store, i.inspectorId, ''), jobLabel(store.get('jobs', i.jobId))].filter(Boolean).join(' · '),
+    badge: failedItems(i).length ? ui.badge(`${failedItems(i).length} failed`, 'danger') : ui.badge(i.result || 'in-progress', RESULT_TONE[i.result] || 'neutral'),
+    href: `#/safety/inspections/${i.id}`, dataset: { inspection: i.id },
+  })))
+    : ui.empty({ icon: 'check', title: 'No inspections yet', text: 'Ladders, lifts, cords, temporary power, PPE, first-aid kits, extinguishers and the site.' }));
+  if (!ctx.readOnly) el.append(ui.actionBar({ label: 'New inspection', icon: 'plus', onClick: () => startInspection(ctx), dataset: { primary: 'new-inspection' } }));
 }
 
 export function startInspection(ctx, preset = {}) {
@@ -58,19 +66,24 @@ export function startInspection(ctx, preset = {}) {
 export function inspectionView(root, ctx, id) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
+  const back = { href: '#/safety?tab=inspections', label: 'Safety' };
   const rec = store.get('safetyInspections', id);
-  if (!rec) { root.append(ui.page({ title: 'Inspection' }, ui.empty({ icon: 'check', title: 'Not found', action: ui.button('Safety', { href: '#/safety?tab=inspections' }) }))); return; }
+  if (!rec) { root.append(ui.page({ title: 'Inspection', back, className: 'is-reading fd-pushed' }, ui.empty({ icon: 'check', title: 'Not found', action: ui.button('Safety', { href: '#/safety?tab=inspections' }) }))); return; }
   const person = me(ctx);
   const canEdit = (auth.isManager() || rec.inspectorId === person.id) && !rec.completedAt;
   const d = structuredClone(rec);
   const job = d.jobId && store.get('jobs', d.jobId);
-  const summary = h('div', { class: 'row' });
+  // The result on top, updated as items are checked.
+  const cardHost = h('div');
   const drawSummary = () => {
-    ui.clear(summary);
-    const res = inspectionResult(d.items);
+    const res = rec.completedAt ? rec.result || inspectionResult(d.items) : inspectionResult(d.items);
     const f = d.items.filter((i) => i.result === 'fail').length, open = d.items.filter((i) => i.result === 'open').length;
-    // filter(Boolean): native append() would turn a null arg into a literal "null" text node.
-    summary.append(...[ui.badge(res, RESULT_TONE[res]), h('span', { class: 'muted' }, `${d.items.length - open} of ${d.items.length} checked`), f ? ui.badge(`${f} failed`, 'danger') : null].filter(Boolean));
+    ui.clear(cardHost).append(ui.statusCard({
+      tone: res === 'fail' ? 'danger' : res === 'pass' ? 'success' : 'warning', icon: 'check', eyebrow: rec.completedAt ? `Completed ${ui.fmtDate(rec.completedAt)}` : 'In progress',
+      title: res === 'fail' ? `${f} item${f === 1 ? '' : 's'} failed` : res === 'pass' ? 'Passed' : `${d.items.length - open} of ${d.items.length} checked`,
+      meta: [`${d.items.length - open} of ${d.items.length} checked`, f ? `${f} failed: tag it out of service` : null, d.nextDue ? `next due ${ui.fmtDate(d.nextDue)}` : null].filter(Boolean).join(' · '),
+      dataset: { inspectionResult: res },
+    }));
   };
   const items = h('div', { class: 'sf-items' }, d.items.map((it) => {
     it.photos ||= [];
@@ -86,7 +99,7 @@ export function inspectionView(root, ctx, id) {
     return row;
   }));
   drawSummary();
-  const freq = h('input', { class: 'input', type: 'number', min: 0, step: 1, value: d.frequencyDays ?? '', disabled: !canEdit, 'aria-label': 'Inspect again every (days)' });
+  const freq = h('input', { class: 'input', type: 'number', inputmode: 'numeric', min: 0, step: 1, value: d.frequencyDays ?? '', disabled: !canEdit, 'aria-label': 'Inspect again every (days)' });
   const pad = canEdit ? signaturePad({ label: `Inspector: ${person.name}` }) : null;
 
   function save(complete) {
@@ -120,14 +133,16 @@ export function inspectionView(root, ctx, id) {
   root.append(ui.page({
     title: `${d.title}${d.assetTag ? ` · ${d.assetTag}` : ''}`,
     subtitle: [ui.fmtDate(d.date), nameOf(store, d.inspectorId, ''), jobLabel(job)].filter(Boolean).join(' · '),
-    actions: [backBtn(ui, '#/safety?tab=inspections'), ui.button('Print', { icon: 'printer', onClick: () => print() })],
+    back, className: 'is-reading fd-pushed sf-inspection',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print', onClick: () => print() })],
   },
-  h('div', { class: 'card stack' }, summary, h('label', { class: 'field sf-freq' }, h('span', null, 'Inspect again every (days)'), freq)),
-  ...ui.section('Checklist', h('div', { class: 'card' }, items)),
-  !canEdit && !rec.completedAt ? h('p', { class: 'muted' }, 'In progress. Only the inspector or a manager can change it.') : null,
-  rec.completedAt ? ui.section('Signed', signatureView(ui, rec.signature, 'Inspected')) : null,
-  actions.length ? ui.section('Corrective actions', h('ul', null, actions.map((a) => h('li', null, a.title, ' · ', a.status)))) : null,
-  canEdit ? ui.section('Sign', h('div', { class: 'card stack' }, pad.el, h('div', { class: 'row sf-actions' },
-    ui.button('Save', { variant: 'ghost', onClick: () => save(false) }), h('span', { class: 'grow' }),
-    ui.button('Complete inspection', { variant: 'primary', icon: 'check', onClick: () => save(true) })))) : null));
+  cardHost,
+  group(ui, { header: 'Checklist', footer: canEdit ? 'A failed item asks what is wrong and takes up to three photos.' : null }, items),
+  group(ui, {}, h('label', { class: 'field sf-freq' }, h('span', null, 'Inspect again every (days)'), freq)),
+  !canEdit && !rec.completedAt ? h('p', { class: 'fd-hint' }, 'In progress. Only the inspector or a manager can change it.') : null,
+  rec.completedAt ? group(ui, { header: 'Signed' }, signatureView(ui, rec.signature, 'Inspected')) : null,
+  actions.length ? ui.listGroup({ header: 'Corrective actions', className: 'fd-list' }, actions.map((a) => ui.listRow({ icon: 'wrench', tone: 'orange', title: a.title, value: a.status }))) : null,
+  rec.completedAt && !ctx.readOnly ? ui.listGroup({}, ui.listRow({ icon: 'check', tone: 'blue', title: 'Inspect again', subtitle: 'Start a new inspection of the same equipment', onClick: () => startInspection(ctx, { templateId: rec.templateId, assetTag: rec.assetTag, jobId: rec.jobId }) })) : null,
+  canEdit ? group(ui, { header: 'Sign' }, pad.el) : null,
+  canEdit ? ui.actionBar({ label: 'Complete inspection', icon: 'check', onClick: () => save(true), dataset: { primary: 'complete-inspection' } }, { label: 'Save', variant: 'ghost', onClick: () => save(false) }) : null));
 }
