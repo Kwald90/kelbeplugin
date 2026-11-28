@@ -12,6 +12,7 @@ import { acceptSideEffects } from './estimates.js';
 import {
   pickEstimate, invoiceForEstimate, owing, steps, flowComplete, currentStep, progress,
 } from '../lib/getpaid.js';
+import { matches } from '../lib/money-ui.js';
 
 const jobLabel = (j) => (j ? `${j.number ? `${j.number} · ` : ''}${j.title || 'Job'}` : 'Job');
 
@@ -38,15 +39,19 @@ export default {
 
 // ---------- the chooser: jobs with a quote, closest-to-paid last ----------
 function renderList(root, ctx) {
-  const { store, ui, nav } = ctx;
+  const { store, ui } = ctx;
   const { h } = ui;
-  const host = h('div');
+  const host = h('div', { class: 'mx-list' });
+  let q = '';
 
+  const meter = (st) => h('span', { class: 'gp-meter', 'aria-hidden': 'true' }, st.map((s) => h('i', { class: s.done ? 'on' : null })));
   function draw() {
     ui.clear(host);
     const ests = store.list('estimates');
     const invoices = store.list('invoices');
     const payments = store.list('payments');
+    const money = moneyFormatter(store.settings());
+    const needle = q.trim().toLowerCase();
     const rows = store.list('jobs')
       .map((job) => {
         const estimate = pickEstimate(ests, job.id);
@@ -54,37 +59,44 @@ function renderList(root, ctx) {
         const invoice = invoiceForEstimate(invoices, estimate.id);
         const bal = owing(invoice, payments);
         const st = steps({ estimate, invoice, bal });
-        return { job, estimate, invoice, prog: progress(st), done: flowComplete(st), next: currentStep(st) };
+        return { job, estimate, invoice, bal, st, prog: progress(st), done: flowComplete(st), next: currentStep(st) };
       })
       .filter(Boolean)
+      .filter((r) => matches(needle, r.job.number, r.job.title, r.estimate.number, clientOf(store, r.job)))
       .sort((a, b) => Number(a.done) - Number(b.done) || b.prog.done - a.prog.done
         || String(b.job.number || '').localeCompare(String(a.job.number || '')));
-
-    host.append(ui.table({
-      columns: [
-        { key: 'job', label: 'Job', render: (r) => jobLabel(r.job), sort: (r) => r.job.number || '' },
-        { key: 'step', label: 'Next step', render: (r) => (r.done ? ui.badge('Paid', 'success') : ui.badge(r.next ? r.next.label : '—', 'warning')) },
-        { key: 'prog', label: 'Progress', align: 'right', render: (r) => `${r.prog.done}/${r.prog.total}`, sort: (r) => r.prog.done },
-      ],
-      rows,
-      onRowClick: (r) => nav(`#/getpaid/${r.job.id}`),
-      empty: ui.empty({
+    if (!rows.length) {
+      host.append(ui.empty({
         icon: 'dollar-sign',
-        title: 'Nothing to close yet',
-        text: 'Get paid walks a job from quote to signature to invoice to payment in one place. Start by creating an estimate on a job; it will show up here, ready to close.',
-        action: ui.button('All estimates', { href: '#/estimates' }),
-      }),
-    }));
+        title: needle ? 'No jobs match' : 'Nothing to close yet',
+        text: needle ? 'Try a job number, a customer or a title.' : 'Get paid walks a job from quote to signature to invoice to payment in one place. Start by creating an estimate on a job; it will show up here, ready to close.',
+        action: needle ? null : ui.button('All estimates', { href: '#/estimates' }),
+      }));
+      return;
+    }
+    const row = (r) => ui.listRow({
+      leading: meter(r.st),
+      title: r.job.title || r.job.number || 'Job',
+      subtitle: [r.job.number, clientOf(store, r.job), r.done ? 'paid' : r.next ? `next: ${r.next.label.toLowerCase()}` : null].filter(Boolean).join(' · '),
+      value: typeof r.bal === 'number' && r.bal > 0 ? `${money(r.bal, { whole: true })} owing` : r.done ? null : money(docTotals(r.estimate).totalCents, { whole: true }),
+      badge: r.done ? ui.badge('Paid', 'success') : null,
+      href: `#/getpaid/${r.job.id}`, dataset: { getpaid: r.job.id },
+    });
+    const open = rows.filter((r) => !r.done), paid = rows.filter((r) => r.done);
+    if (open.length) host.append(ui.listGroup({ header: `To close · ${open.length}`, footer: 'Each dot is a step: quote, approval, invoice, payment.' }, open.map(row)));
+    if (paid.length) host.append(ui.listGroup({ header: `Paid · ${paid.length}` }, paid.map(row)));
   }
 
   root.append(ui.page({
-    title: 'Get paid',
-    subtitle: 'Close the sale in one flow: quote → customer approval → invoice → payment.',
+    title: 'Get paid', subtitle: 'Quote → approval → invoice → payment', className: 'is-reading mx-page gp-page',
+    search: ui.searchField({ placeholder: 'Job, customer or quote', label: 'Search jobs to close', onInput: (v) => { q = v; draw(); } }),
   }, host));
   draw();
   const off = ['estimates', 'invoices', 'payments', 'jobs'].map((c) => store.on(c, () => { if (!document.querySelector('.sheet, .dialog')) draw(); }));
   return () => off.forEach((fn) => fn && fn());
 }
+
+const clientOf = (store, job) => (job?.clientId ? store.get('clients', job.clientId)?.name || '' : '');
 
 // ---------- the flow for one job ----------
 function renderFlow(root, ctx, jobId) {
@@ -93,6 +105,7 @@ function renderFlow(root, ctx, jobId) {
   const job = store.get('jobs', jobId);
   if (!job) { ui.toast('That job is gone.', 'error'); nav('#/getpaid'); return; }
   const host = h('div', { class: 'gp-flow' });
+  let bar = h('span', { class: 'mx-bar-slot', hidden: true });
 
   function model() {
     const estimate = pickEstimate(store.list('estimates'), jobId);
@@ -106,91 +119,67 @@ function renderFlow(root, ctx, jobId) {
     const money = moneyFormatter(store.settings());
     const { estimate, invoice, bal, st } = model();
     const byKey = Object.fromEntries(st.map((s) => [s.key, s]));
+    const now = currentStep(st);
+    const complete = flowComplete(st);
+    const n = now ? st.indexOf(now) + 1 : st.length;
 
-    const progHost = h('div', { class: 'gp-progress' },
-      st.map((s) => h('span', { class: `gp-dot gp-${s.state}`, title: s.label }, s.done ? '✓' : '')));
+    // The state on top.
+    const card = complete
+      ? ui.statusCard({ tone: 'success', icon: 'check', eyebrow: 'All four steps done', title: 'Paid in full', meta: `${invoice.number || 'The invoice'} is settled. Nice work.`, dataset: { gpPaid: '1' } })
+      : ui.statusCard({
+        tone: now?.key === 'pay' ? 'accent' : 'info', icon: { quote: 'file-text', sign: 'pen', invoice: 'receipt', pay: 'dollar' }[now?.key] || 'zap',
+        eyebrow: `Step ${n} of ${st.length}`,
+        title: { quote: 'Start a quote', sign: 'Get the customer’s approval', invoice: 'Send the invoice', pay: typeof bal === 'number' ? `${money(bal)} owing` : 'Get paid' }[now?.key] || 'Next step',
+        meta: { quote: 'Price the work from the price book or a takeoff.', sign: estimate ? `${estimate.number || 'The estimate'} · ${money(docTotals(estimate).totalCents)} with tax` : '', invoice: 'Bill the accepted quote; its lines come across.', pay: 'Take a card on the spot, or record cash or a cheque.' }[now?.key] || '',
+      });
 
-    if (flowComplete(st)) {
-      host.append(h('div', { class: 'gp-paid' },
-        h('div', { class: 'gp-paid-icon' }, '✓'),
-        h('h3', null, 'Paid in full'),
-        h('p', { class: 'muted' }, `${invoice.number || 'The invoice'} is settled. Nice work.`),
-        h('div', { class: 'row' },
-          ui.button('Open the invoice', { icon: 'receipt', href: `#/invoices/${invoice.id}` }),
-          ui.button('Open the job', { variant: 'ghost', icon: 'briefcase', href: `#/jobs/${job.id}` }))));
+    // The four steps as rows: a numbered tile, what was done, where it lives.
+    const tile = (s, i) => h('span', { class: ['ios-tile', `is-${s.state === 'todo' ? 'blocked' : s.state}`], 'aria-hidden': 'true' }, s.done ? ui.icon('check', 18) : h('span', { class: 'gp-num' }, String(i + 1)));
+    const stateWord = (s) => (s.done ? 'done' : s.state === 'now' ? 'now' : 'after the step above');
+    const stepRows = [
+      ui.listRow({ leading: tile(byKey.quote, 0), title: 'Quote', subtitle: estimate ? `${estimate.number || 'Estimate'} · ${money(docTotals(estimate).totalCents)}` : stateWord(byKey.quote), href: estimate ? `#/estimates/${estimate.id}` : null, label: `Quote, ${stateWord(byKey.quote)}` }),
+      ui.listRow({ leading: tile(byKey.sign, 1), title: 'Customer approval', label: `Customer approval, ${stateWord(byKey.sign)}`,
+        subtitle: estimate && estimate.status === 'accepted' ? `Accepted${estimate.signedName ? ` by ${estimate.signedName}` : ''}${estimate.signedAt ? ` · ${ui.fmtDate(estimate.signedAt)}` : ''}${estimate.acceptedVia === 'manual' ? ' (recorded)' : ''}` : stateWord(byKey.sign) }),
+      ui.listRow({ leading: tile(byKey.invoice, 2), title: 'Invoice', label: `Invoice, ${stateWord(byKey.invoice)}`,
+        subtitle: invoice ? `${invoice.number || 'Invoice'} · ${money(docTotals(invoice).totalCents)}${typeof bal === 'number' && bal > 0 ? ` · ${money(bal)} owing` : ''}` : stateWord(byKey.invoice), href: invoice ? `#/invoices/${invoice.id}` : null }),
+      ui.listRow({ leading: tile(byKey.pay, 3), title: 'Get paid', label: `Get paid, ${stateWord(byKey.pay)}`,
+        subtitle: invoice && typeof bal === 'number' && bal <= 0 ? 'Paid in full' : stateWord(byKey.pay) }),
+    ];
+
+    // The one big action is the current step's; the other ways to do it sit under the steps.
+    let primary = null;
+    const extra = [];
+    if (now?.key === 'quote') primary = { label: 'Start a quote', icon: 'file-text', onClick: () => nav(`#/estimates/new?jobId=${job.id}`) };
+    else if (now?.key === 'sign' && estimate) {
+      primary = { label: 'Get signature', icon: 'pen', onClick: () => getSignature(ctx, estimate, draw) };
+      extra.push(ui.listRow({ icon: 'check', tone: 'green', title: 'Approved in person / by phone', subtitle: 'Record it without a signature', onClick: () => manualAccept(ctx, estimate, draw) }));
+    } else if (now?.key === 'invoice' && estimate) primary = { label: 'Create the invoice', icon: 'receipt', onClick: () => nav(`#/invoices/new?estimateId=${estimate.id}`) };
+    else if (now?.key === 'pay' && invoice) {
+      primary = { label: 'Record cash / cheque', icon: 'dollar-sign', onClick: () => nav(`#/invoices/${invoice.id}`) };
+      extra.push(ui.listRow({ icon: 'undo', tone: 'gray', title: 'Check for a payment', subtitle: 'Card payments arrive on their own', onClick: draw }));
     }
+    const next = primary ? ui.actionBar({ ...primary, dataset: { primary: now.key } }) : h('span', { class: 'mx-bar-slot', hidden: true });
+    bar.replaceWith(next);
+    bar = next;
 
-    // Step 1 — Quote
-    host.append(stepCard(ctx, byKey.quote, 'Quote', {
-      done: estimate ? h('div', null, h('strong', null, estimate.number || 'Estimate'), ' · ',
-        money(docTotals(estimate).totalCents), ' ', ui.button('View', { size: 'sm', variant: 'ghost', href: `#/estimates/${estimate.id}` })) : null,
-      action: byKey.quote.state === 'now'
-        ? ui.button('Start a quote', { variant: 'primary', icon: 'file-text', onClick: () => nav(`#/estimates/new?jobId=${job.id}`) })
-        : null,
-    }));
-
-    // Step 2 — Customer approval (signature)
-    host.append(stepCard(ctx, byKey.sign, 'Customer approval', {
-      done: estimate && estimate.status === 'accepted'
-        ? h('div', { class: 'muted' }, `Accepted${estimate.signedName ? ` by ${estimate.signedName}` : ''}${estimate.signedAt ? ` · ${ui.fmtDate(estimate.signedAt)}` : ''}${estimate.acceptedVia === 'manual' ? ' (recorded)' : ''}`) : null,
-      action: byKey.sign.state === 'now' && estimate
-        ? h('div', { class: 'row' },
-          ui.button('Get signature', { variant: 'primary', icon: 'pen', onClick: () => getSignature(ctx, estimate, draw) }),
-          ui.button('Approved in person / by phone', { size: 'sm', variant: 'ghost', onClick: () => manualAccept(ctx, estimate, draw) }))
-        : null,
-    }));
-
-    // Step 3 — Invoice
-    host.append(stepCard(ctx, byKey.invoice, 'Invoice', {
-      done: invoice ? h('div', null, h('strong', null, invoice.number || 'Invoice'), ' · ', money(docTotals(invoice).totalCents),
-        typeof bal === 'number' && bal > 0 ? h('span', { class: 'muted' }, ` · ${money(bal)} owing`) : null, ' ',
-        ui.button('View', { size: 'sm', variant: 'ghost', href: `#/invoices/${invoice.id}` })) : null,
-      action: byKey.invoice.state === 'now' && estimate
-        ? ui.button('Create the invoice', { variant: 'primary', icon: 'receipt', onClick: () => nav(`#/invoices/new?estimateId=${estimate.id}`) })
-        : null,
-    }));
-
-    // Step 4 — Get paid
-    const payActive = byKey.pay.state === 'now' && invoice;
-    const payCard = stepCard(ctx, byKey.pay, 'Get paid', {
-      done: invoice && typeof bal === 'number' && bal <= 0 ? h('div', { class: 'muted' }, 'Paid in full.') : null,
-      action: payActive
-        ? h('div', { class: 'stack' },
-          h('div', { class: 'gp-owing' }, `${money(bal)} owing`),
-          invoiceOnlineTools(ctx, invoice, bal),
-          h('div', { class: 'row' },
-            ui.button('Record cash / cheque', { size: 'sm', icon: 'dollar-sign', onClick: () => nav(`#/invoices/${invoice.id}`) }),
-            ui.button('Refresh', { size: 'sm', variant: 'ghost', icon: 'refresh', onClick: draw })),
-          moduleOn(store.settings(), 'integrations') ? null : h('p', { class: 'muted gp-hint' }, 'Turn on Payments in Settings → Integrations to take a card on the spot; otherwise record the payment by hand.'))
-        : null,
-    });
-    host.append(payCard);
-
-    host.prepend(progHost);
+    const tools = now?.key === 'pay' && invoice ? invoiceOnlineTools(ctx, invoice, bal) : null;
+    host.append(card,
+      tools ? h('div', { class: 'inv-pay-tools' }, tools) : '',
+      ui.listGroup({ header: 'Steps', className: 'gp-steps' }, stepRows),
+      extra.length ? ui.listGroup({ header: 'Or' }, extra) : '',
+      now?.key === 'pay' && !moduleOn(store.settings(), 'integrations') ? h('p', { class: 'ios-group-footer mx-hint gp-hint' }, 'Turn on Payments in Settings → Integrations to take a card on the spot; otherwise record the payment by hand.') : '',
+      ui.listGroup({ header: 'Related' },
+        complete && invoice ? ui.listRow({ icon: 'receipt', tone: 'green', title: 'Open the invoice', href: `#/invoices/${invoice.id}` }) : null,
+        ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Open the job', value: job.number || '', href: `#/jobs/${job.id}` })));
   }
 
   root.append(ui.page({
-    title: `Get paid — ${jobLabel(job)}`,
-    subtitle: 'Walk this job from quote to payment.',
-    actions: [ui.button('All jobs to close', { variant: 'ghost', icon: 'list', href: '#/getpaid' })],
-  }, host));
+    title: job.title || job.number || 'Job', subtitle: ['Get paid', job.number, clientOf(store, job)].filter(Boolean).join(' · '),
+    back: { href: '#/getpaid', label: 'Get paid' }, className: 'is-reading mx-page gp-page',
+  }, host, bar));
   draw();
   const off = ['estimates', 'invoices', 'payments', 'signatures'].map((c) => store.on(c, () => { if (!document.querySelector('.sheet, .dialog')) draw(); }));
   return () => off.forEach((fn) => fn && fn());
-}
-
-// A step row: the state marker, the title, a done summary or the active action.
-function stepCard(ctx, step, title, { done, action }) {
-  const { ui } = ctx;
-  const { h } = ui;
-  const mark = step.done ? '✓' : (step.state === 'now' ? '●' : '○');
-  return h('div', { class: `gp-step gp-${step.state}` },
-    h('div', { class: 'gp-mark', 'aria-hidden': 'true' }, mark),
-    h('div', { class: 'gp-body' },
-      h('div', { class: 'gp-step-title' }, title,
-        step.state === 'now' ? ui.badge('Now', 'warning') : (step.done ? ui.badge('Done', 'success') : null)),
-      done || null,
-      action || (step.state === 'blocked' ? h('p', { class: 'muted gp-hint' }, 'Finish the step above first.') : null)));
 }
 
 // Capture a signature on this estimate and accept it — the same path as the Estimates screen's

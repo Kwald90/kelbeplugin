@@ -110,15 +110,6 @@ input.mx-inline[type=number] { width: 96px; text-align: right; }
 .inv-pay-tools > * + * { margin-top: var(--s2); }
 .inv-statement .doc-preview { margin: 0 0 var(--s5); }
 
-/* Get paid: progress through quote, approval, invoice, payment */
-.gp-steps .ios-tile.is-done { background: var(--success); color: var(--on-tile); }
-.gp-steps .ios-tile.is-now { background: var(--accent-fill); color: var(--on-accent); }
-.gp-steps .ios-tile.is-blocked { background: var(--fill-strong); color: var(--text-muted); }
-.gp-num { font-weight: 700; font-size: var(--fs-subhead); }
-.gp-meter { display: inline-flex; gap: 4px; flex: none; }
-.gp-meter i { width: 8px; height: 8px; border-radius: 50%; background: var(--fill-strong); }
-.gp-meter i.on { background: var(--success); }
-
 /* Sibling sections (Books, Job costing): the scrollable tab row under the title */
 .mx-tabs-row { margin: calc(-1 * var(--s2)) 0 var(--s5); overflow-x: auto; scrollbar-width: none; }
 .mx-tabs-row::-webkit-scrollbar { display: none; }
