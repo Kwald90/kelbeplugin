@@ -14,6 +14,7 @@ import * as K from '../lib/kpis.js';
 import { ICON_TODAY, linkButton, photoStrip, quickTaskSheet } from './today.js';
 import { jobFocus, onJobFocus } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { loadCss, pickerSheet, filterPill, avatar } from '../lib/planning-ui.js';
 
 const ICON_PLAN = '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2.5v3M16 2.5v3"/><path d="M7 13h4M7 17h7M14 13h3"/>';
 const ICON_SPREAD = '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 4v4M12 10v4M16 16v4"/>';
@@ -26,6 +27,7 @@ const newId = () => globalThis.crypto?.randomUUID?.() || `id-${Date.now().toStri
 const isPhone = () => globalThis.matchMedia?.('(max-width: 760px)').matches;
 const sum = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 const r2 = (v) => Math.round(v * 100) / 100;
+const STATUS_LABEL = (st) => ({ draft: 'Draft', todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done' })[st] || String(st || '').replace(/-/g, ' ');
 /** Set a CSS custom property (Object.assign on style can't). */
 const cssVar = (el, name, value) => { el.style.setProperty(name, value); return el; };
 
@@ -36,11 +38,12 @@ export default {
   group: 'work',
   perm: 'workplan',
   render(root, ctx) {
+    loadCss('css/planning.css');
     const [sub, sub2] = ctx.params;
     if (sub === 'kpis') return renderKpiPage(root, ctx);
     if (sub && sub !== 'new') {
       const plan = ctx.store.get('workPlans', sub);
-      if (!plan) { root.append(ctx.ui.page({ title: 'Work plan' }, ctx.ui.empty({ icon: ICON_PLAN, title: 'Plan not found', text: 'It may have been removed, or it has not synced to this device yet.', action: ctx.ui.button('All plans', { href: '#/workplan' }) }))); return undefined; }
+      if (!plan) { root.append(ctx.ui.page({ title: 'Work plan', back: { href: '#/workplan', label: 'Work plans' } }, ctx.ui.empty({ icon: ICON_PLAN, title: 'Plan not found', text: 'It may have been removed, or it has not synced to this device yet.', action: ctx.ui.button('All plans', { href: '#/workplan' }) }))); return undefined; }
       if (sub2 === 'meeting') return renderMeeting(root, ctx, plan);
       return renderPlan(root, ctx, plan);
     }
@@ -430,37 +433,65 @@ function renderList(root, ctx) {
   const host = h('div');
   // Opens on the "Working on" job (lib/job-focus.js); "Show all" lifts it until the focus changes.
   let showAll = false;
+  let seg = 'active';
+  let q = '';
   const listJob = () => (showAll ? '' : jobFocus(store, auth));
+  const SEGS = [
+    { id: 'active', label: 'Active', has: (p) => !p.status || p.status === 'active' || p.status === 'paused' },
+    { id: 'complete', label: 'Finished', has: (p) => p.status === 'complete' },
+    { id: 'archived', label: 'Archived', has: (p) => p.status === 'archived' },
+  ];
+  const body = h('div', { class: 'wp-plans' });
+  const segHost = h('div');
   const draw = () => {
-    const plans = store.list('workPlans', (p) => p.status !== 'archived' && (!listJob() || p.jobId === listJob())).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+    const mine = store.list('workPlans', (p) => !listJob() || p.jobId === listJob());
+    const needle = q.trim().toLowerCase();
+    const has = SEGS.find((x) => x.id === seg).has;
+    const plans = mine.filter(has)
+      .filter((p) => !needle || `${planTitle(store, p)} ${store.get('jobs', p.jobId)?.number || ''} ${store.get('jobs', p.jobId)?.title || ''}`.toLowerCase().includes(needle))
+      .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
     const t0 = today(ui);
     const allTasks = store.list('workTasks', null, { omit: ['photos'] });
-    const cards = plans.map((p) => {
+    const row = (p) => {
       const tasks = allTasks.filter((t) => t.planId === p.id);
       const job = store.get('jobs', p.jobId);
       const prog = K.jobProgress(p, tasks, { today: t0 });
       const blocked = tasks.filter((t) => t.status === 'blocked').length;
       const days = W.planDays(p);
       const pubDays = Object.keys(p.published || {}).length;
-      return h('a', { class: 'card click wp-plan-card', href: `#/workplan/${p.id}` },
-        h('div', { class: 'row' }, h('strong', { class: 'grow' }, planTitle(store, p)), blocked ? ui.badge(`${blocked} blocked`, 'danger') : null, ui.statusBadge(p.status === 'active' ? 'active' : p.status)),
-        h('div', { class: 'muted wp-small' }, [job ? job.number : null, `${ui.fmtDate(p.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(p.endDate, { month: 'short', day: 'numeric', year: 'numeric' })}`, `${days.length} working days`].filter(Boolean).join(' · ')),
-        h('div', { class: 'wp-bar big', role: 'progressbar', 'aria-valuenow': prog.pct ?? 0, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Complete' }, h('span', { style: { width: `${prog.pct || 0}%` } })),
-        h('div', { class: 'row wp-small' }, h('span', { class: 'grow' }, `${prog.pct ?? 0}% complete · ${prog.done}/${prog.taskCount} tasks`), h('span', { class: 'muted' }, `${pubDays} day${pubDays === 1 ? '' : 's'} published`)),
-        prog.forecastFinish && p.endDate && prog.forecastFinish > p.endDate ? h('div', { class: 'wp-warn wp-small' }, `At this pace: done ${ui.fmtDate(prog.forecastFinish, { month: 'short', day: 'numeric' })} (${prog.lateBy} working day${prog.lateBy === 1 ? '' : 's'} after plan)`) : null);
-    });
-    ui.clear(host).append(ui.page({
-      title: 'Work plans',
-      subtitle: 'Break a job into days, give each person their list, see how it is going',
-      actions: [
-        auth.can('kpis') ? ui.button('KPIs', { icon: 'activity', href: '#/workplan/kpis' }) : null,
-        ui.button('My day', { icon: ICON_TODAY, href: '#/today' }),
-        ui.button('New plan', { variant: 'primary', icon: 'plus', onClick: () => newPlanSheet(ctx) }),
-      ].filter(Boolean),
-    }, focusNote(ctx, listJob(), () => { showAll = true; draw(); }), plans.length ? h('div', { class: 'grid' }, cards)
-      : ui.empty({ icon: ICON_PLAN, title: 'No work plans yet', text: 'Pick a job, set its working days, split the work into tasks and publish each day\'s list to the crew.', action: ui.button('New plan', { variant: 'primary', icon: 'plus', onClick: () => newPlanSheet(ctx) }) })));
+      const late = prog.forecastFinish && p.endDate && prog.forecastFinish > p.endDate;
+      const pct = Math.round(prog.pct ?? 0);
+      return ui.listRow({
+        icon: ICON_PLAN, tone: blocked ? 'red' : late ? 'orange' : 'blue', multiline: true,
+        title: planTitle(store, p), href: `#/workplan/${p.id}`, dataset: { plan: p.id },
+        subtitle: h('span', { class: 'pl-sub' },
+          h('span', { class: 'pl-sub-line' }, [job ? job.number : null, `${ui.fmtDate(p.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(p.endDate, { month: 'short', day: 'numeric' })}`, `${days.length} days`].filter(Boolean).join(' · ')),
+          h('span', { class: 'pl-sub-line' }, `${prog.done}/${prog.taskCount} tasks · ${pubDays} day${pubDays === 1 ? '' : 's'} published`),
+          late ? h('span', { class: 'pl-sub-line pl-sub-warn' }, `At this pace: done ${ui.fmtDate(prog.forecastFinish, { month: 'short', day: 'numeric' })} (${prog.lateBy} working day${prog.lateBy === 1 ? '' : 's'} late)`) : null,
+          h('span', { class: 'pl-progress', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Complete' }, h('i', { style: { width: `${pct}%` } }))),
+        value: `${pct}%`,
+        badge: blocked ? ui.badge(`${blocked} blocked`, 'danger') : p.status === 'paused' ? ui.statusBadge('paused') : null,
+      });
+    };
+    const counts = Object.fromEntries(SEGS.map((x) => [x.id, mine.filter(x.has).length]));
+    ui.clear(segHost).append(ui.segmented(SEGS.map((x) => ({ id: x.id, label: x.label, count: counts[x.id] || null })), seg, (id) => { seg = id; draw(); }, { label: 'Which plans', className: 'pl-seg' }));
+    ui.clear(body).append(
+      focusNote(ctx, listJob(), () => { showAll = true; draw(); }) || '',
+      plans.length ? ui.listGroup({ header: `${plans.length} plan${plans.length === 1 ? '' : 's'}`, className: 'wp-plan-list' }, plans.map(row))
+        : needle ? ui.empty({ icon: 'search', title: 'No plans match', text: 'Try a job number or a plan name.' })
+          : seg !== 'active' ? ui.empty({ icon: ICON_PLAN, compact: true, title: seg === 'complete' ? 'No finished plans' : 'No archived plans', text: 'Change a plan\'s status in its Setup.' })
+            : ui.empty({ icon: ICON_PLAN, title: 'No work plans yet', text: 'Pick a job, set its working days, split the work into tasks and publish each day\'s list to the crew.' }),
+      ui.listGroup({ header: 'Also here' },
+        ui.listRow({ icon: ICON_TODAY, tone: 'amber', title: 'My day', subtitle: 'Your own task list', href: '#/today' }),
+        auth.can('kpis') ? ui.listRow({ icon: 'activity', tone: 'green', title: 'Crew KPIs', subtitle: 'Across every work plan', href: '#/workplan/kpis' }) : null));
   };
-  root.append(host);
+  root.append(ui.page({
+    title: 'Work plans',
+    subtitle: 'Split a job into days and give each person their list',
+    className: 'is-reading wp-plans-page',
+    search: ui.searchField({ placeholder: 'Plans and jobs', label: 'Search work plans', onInput: (v) => { q = v; draw(); } }),
+  }, segHost, body,
+  ui.actionBar({ label: 'New plan', icon: 'plus', onClick: () => newPlanSheet(ctx), dataset: { primary: 'new-plan' } })));
   draw();
   let pending = null;
   const later = () => { clearTimeout(pending); pending = setTimeout(draw, 60); };
@@ -568,7 +599,7 @@ function renderPlan(root, ctx, plan0) {
 
   const draw = () => {
     const plan = store.get('workPlans', plan0.id);
-    if (!plan) { ui.clear(host).append(ui.empty({ icon: ICON_PLAN, title: 'This plan was removed', action: ui.button('All plans', { href: '#/workplan' }) })); return; }
+    if (!plan) { ui.clear(host).append(ui.page({ title: 'Work plan', back: { href: '#/workplan', label: 'Work plans' } }, ui.empty({ icon: ICON_PLAN, title: 'This plan was removed', action: ui.button('All plans', { href: '#/workplan' }) }))); return; }
     kpiCleanup?.(); kpiCleanup = null;
     const job = store.get('jobs', plan.jobId);
     const days = W.planDays(plan);
@@ -579,36 +610,53 @@ function renderPlan(root, ctx, plan0) {
     const nextPub = draftsFor(tomorrow) ? tomorrow : draftsFor(t0) ? t0 : null;
     const blocked = tasks.filter((t) => t.status === 'blocked');
 
+    const prog = K.jobProgress(plan, tasks, { today: t0 });
+    const dayNo = days.filter((d) => d <= t0).length;
+    const nDrafts = nextPub ? draftsFor(nextPub) : 0;
+    const whenLabel = nextPub === t0 ? 'today' : 'tomorrow';
+    const status = ui.statusCard({
+      tone: blocked.length ? 'danger' : nextPub ? 'accent' : 'neutral', icon: blocked.length ? 'alert' : 'send', label: 'Plan status',
+      eyebrow: `${Math.round(prog.pct ?? 0)}% complete · ${dayNo > days.length ? 'finished' : dayNo ? `day ${dayNo} of ${days.length}` : `starts ${ui.fmtDate(plan.startDate, { month: 'short', day: 'numeric' })}`}`,
+      title: blocked.length ? `${blocked.length} task${blocked.length === 1 ? ' is' : 's are'} blocked` : nextPub ? `${nDrafts} task${nDrafts === 1 ? '' : 's'} ready to send for ${whenLabel}` : 'Nothing waiting to publish',
+      meta: blocked.length ? 'Tap a blocked task below to see why and move it on.' : nextPub ? 'Publishing sends each person their list for the day.' : 'Add or spread tasks; drafts stay hidden from the crew until you publish.',
+    });
+    const blockedList = blocked.length ? ui.listGroup({ header: 'Blocked', className: 'wp-alert', label: 'Blocked tasks' }, blocked.slice(0, 8).map((t) => {
+      const why = (t.blocks || []).filter((b) => !b.resolvedAt).at(-1);
+      return ui.listRow({ icon: 'alert', tone: 'red', multiline: true, title: `${store.get('employees', t.employeeId)?.name || 'Someone'}: ${t.title}`,
+        subtitle: `${why?.reason || 'No reason given'}${why?.note ? ` · ${why.note}` : ''}`, onClick: () => taskSheet(ctx, plan, store.get('workTasks', t.id)) });
+    }), blocked.length > 8 ? ui.listRow({ title: `${blocked.length - 8} more in Tasks`, onClick: () => { tab = 'tasks'; listFilter.status = 'blocked'; draw(); } }) : null) : null;
+    const segs = [{ id: 'board', label: 'Board' }, { id: 'tasks', label: 'Tasks' }, auth.can('kpis') ? { id: 'kpis', label: 'Progress' } : null, { id: 'setup', label: 'Setup' }].filter(Boolean);
     const head = ui.page({
       title: planTitle(store, plan),
       subtitle: [job ? jobLabel(job) : null, `${ui.fmtDate(plan.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(plan.endDate, { month: 'short', day: 'numeric', year: 'numeric' })}`, `${days.length} working days`, `${(plan.crewIds || []).length} crew`].filter(Boolean).join(' · '),
-      actions: [
-        ui.button('Meeting', { icon: 'users', onClick: () => nav(`#/workplan/${plan.id}/meeting`) }),
-        ui.button('Spread', { icon: ICON_SPREAD, onClick: () => spreadSheet(ctx, plan) }),
-        ui.button('Add task', { icon: 'plus', onClick: () => taskSheet(ctx, plan) }),
-        nextPub
-          ? ui.button(`Publish ${nextPub === t0 ? 'today' : 'tomorrow'}`, { variant: 'primary', icon: 'send', onClick: () => publishDayNow(ctx, plan, nextPub) })
-          : ui.button('Publish…', { variant: 'primary', icon: 'send', onClick: () => publishSheet(ctx, plan) }),
-      ],
+      back: { href: '#/workplan', label: 'Work plans' },
+      className: 'wp-plan-page',
     },
-    h('div', { class: 'row wp-tabsrow' },
-      ui.tabs([{ id: 'board', label: 'Board' }, { id: 'tasks', label: 'Tasks' }, auth.can('kpis') ? { id: 'kpis', label: 'Progress & KPIs' } : null, { id: 'setup', label: 'Setup' }].filter(Boolean), tab, (id) => { tab = id; draw(); }),
-      h('span', { class: 'grow' }),
-      nextPub ? ui.button('Other days…', { size: 'sm', variant: 'ghost', onClick: () => publishSheet(ctx, plan) }) : null),
-    blocked.length ? h('div', { class: 'wp-alert', role: 'status' }, ui.icon('alert', 16),
-      h('span', null, `${blocked.length} task${blocked.length === 1 ? ' is' : 's are'} blocked: `,
-        blocked.slice(0, 4).map((t, i) => [i ? '; ' : '', h('a', { href: '#', onClick: (e) => { e.preventDefault(); taskSheet(ctx, plan, store.get('workTasks', t.id)); } }, `${store.get('employees', t.employeeId)?.name || 'someone'}: ${t.title}`), ` (${(t.blocks || []).filter((b) => !b.resolvedAt).at(-1)?.reason || 'no reason'})`]),
-        blocked.length > 4 ? ' …' : '')) : null,
+    status,
+    h('div', { class: 'wp-shortcuts' }, ui.quickActions([
+      { label: 'Meeting', icon: 'users', tone: 'purple', onClick: () => nav(`#/workplan/${plan.id}/meeting`) },
+      { label: 'Spread', icon: ICON_SPREAD, tone: 'teal', onClick: () => spreadSheet(ctx, plan) },
+      { label: 'Add task', icon: 'plus', tone: 'blue', onClick: () => taskSheet(ctx, plan) },
+      { label: 'Publish days', icon: 'send', tone: 'amber', onClick: () => publishSheet(ctx, plan) },
+    ], { label: 'Plan actions' })),
+    blockedList,
+    ui.segmented(segs, tab, (id) => { tab = id; draw(); }, { label: 'Plan view', className: 'pl-seg wp-tabsrow' }),
     tab === 'board' ? board(plan, days, tasks) : null,
     tab === 'tasks' ? taskList(plan, days, tasks) : null,
     tab === 'setup' ? setup(plan) : null,
-    tab === 'kpis' ? h('div', { class: 'wp-kpi-host' }) : null);
+    tab === 'kpis' ? h('div', { class: 'wp-kpi-host' }) : null,
+    ui.actionBar(nextPub
+      ? { label: `Publish ${whenLabel}`, icon: 'send', onClick: () => publishDayNow(ctx, plan, nextPub), dataset: { primary: 'publish' }, title: `Send ${nDrafts} task${nDrafts === 1 ? '' : 's'} for ${ui.fmtDate(nextPub, { weekday: 'long', month: 'short', day: 'numeric' })}` }
+      : { label: 'Add task', icon: 'plus', onClick: () => taskSheet(ctx, plan), dataset: { primary: 'add-task' } }));
     // Keep the board's own scroll position across redraws (sync and edits redraw often).
     const prev = host.querySelector('.wp-board');
     const keep = prev ? { top: prev.scrollTop, left: prev.scrollLeft } : null;
+    const main = host.closest('.main');
+    const pageTop = main ? main.scrollTop : 0;
     ui.clear(host).append(head);
     const next = host.querySelector('.wp-board');
     if (keep && next) { next.scrollTop = keep.top; next.scrollLeft = keep.left; }
+    if (main && pageTop) main.scrollTop = pageTop;
     if (tab === 'kpis') kpiCleanup = renderKpis(host.querySelector('.wp-kpi-host'), ctx, { plan });
   };
 
@@ -666,14 +714,13 @@ function renderPlan(root, ctx, plan0) {
           drafts && d >= t0 ? ui.button(pub ? `Send ${drafts}` : 'Publish', { size: 'sm', variant: pub ? 'secondary' : 'primary', onClick: () => publishDayNow(ctx, plan, d) }) : null));
     };
 
-    const nav2 = h('div', { class: 'row wp-boardnav' },
-      ui.button('', { icon: 'chevron-left', title: 'Earlier days', onClick: () => { offset = Math.max(0, offset - n); draw(); } }),
-      ui.button('Today', { onClick: () => { offset = null; draw(); } }),
-      ui.button('', { icon: 'chevron-right', title: 'Later days', onClick: () => { offset += n; draw(); } }),
-      h('span', { class: 'muted wp-small' }, !shown.length ? 'No working days in this plan' : shown.length === 1 ? `Day ${offset + 1} of ${days.length}` : `Day ${offset + 1}–${offset + shown.length} of ${days.length}`),
-      h('span', { class: 'grow' }),
-      h('select', { class: 'input wp-select', 'aria-label': 'Phase', onChange: (e) => { phaseFilter = e.target.value; draw(); } },
-        h('option', { value: '' }, 'All phases'), (plan.phases || []).map((p) => h('option', { value: p.id, selected: p.id === phaseFilter }, p.name))));
+    const nav2 = h('div', { class: 'wp-boardnav' },
+      h('div', { class: 'wp-boardstep' },
+        h('button', { type: 'button', class: 'wp-step-btn', 'aria-label': 'Earlier days', title: 'Earlier days', onClick: () => { offset = Math.max(0, offset - n); draw(); } }, ui.icon('chevron-left', 22)),
+        h('button', { type: 'button', class: 'wp-step-today', onClick: () => { offset = null; draw(); } }, 'Today'),
+        h('button', { type: 'button', class: 'wp-step-btn', 'aria-label': 'Later days', title: 'Later days', onClick: () => { offset += n; draw(); } }, ui.icon('chevron-right', 22)),
+        h('span', { class: 'wp-boardrange' }, !shown.length ? 'No working days in this plan' : shown.length === 1 ? `Day ${offset + 1} of ${days.length}` : `Days ${offset + 1}–${offset + shown.length} of ${days.length}`)),
+      phasePill(plan));
 
     const grid = h('div', { class: 'wp-board', role: 'grid', 'aria-label': 'Plan board: days across, people down' },
       h('div', { class: 'wp-board-row wp-board-head', role: 'row' }, h('div', { class: 'wp-corner' }, 'Crew'), shown.map(dayHead)),
@@ -688,8 +735,20 @@ function renderPlan(root, ctx, plan0) {
       warnings.length ? h('div', { class: 'wp-warn', role: 'status' }, `Over capacity on ${warnings.length} person-day${warnings.length === 1 ? '' : 's'}: `,
         warnings.slice(0, 3).map((w) => `${store.get('employees', w.employeeId)?.name || '?'} ${ui.fmtDate(w.date, { month: 'short', day: 'numeric' })} (${w.hours} h)`).join(', '), warnings.length > 3 ? ' …' : '') : null,
       crew.length ? grid : ui.empty({ icon: 'users', title: 'No crew on this plan', text: 'Add people in Setup, then add or spread tasks.', action: ui.button('Setup', { onClick: () => { tab = 'setup'; draw(); } }) }),
-      h('p', { class: 'muted wp-small' }, 'Drag a task to another day or person, or tap it and choose Move. Dashed tasks are drafts the crew can\'t see yet.'),
+      h('p', { class: 'ios-group-footer wp-board-tip' }, 'Drag a task to another day or person, or tap it and choose Move. Dashed tasks are drafts the crew can\'t see yet.'),
     ];
+  }
+
+  /** The phase filter, shared by the board and the task list. */
+  function phasePill(plan) {
+    const ph = (plan.phases || []).find((x) => x.id === phaseFilter);
+    return filterPill(ui, { label: 'Phase', icon: 'layers', value: ph ? ph.name : 'All phases', on: Boolean(ph),
+      onClick: async () => {
+        const v = await pickerSheet(ui, { title: 'Show phase', allLabel: 'All phases', current: phaseFilter,
+          items: (plan.phases || []).map((x, i) => ({ id: x.id, title: x.name, leading: h('span', { class: 'ios-dot', style: { background: PHASE_COLORS[i % PHASE_COLORS.length] }, 'aria-hidden': 'true' }) })) });
+        if (v != null) { phaseFilter = v; draw(); }
+      },
+      onClear: () => { phaseFilter = ''; draw(); } });
   }
 
   /** Pointer drag (mouse, pen, touch) from a chip onto a board cell. */
@@ -743,28 +802,44 @@ function renderPlan(root, ctx, plan0) {
     const byDay = new Map();
     for (const t of rows) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
     const name = (id) => store.get('employees', id)?.name || 'Not assigned';
+    const who = listFilter.who === '-' ? 'Not assigned' : listFilter.who ? name(listFilter.who) : 'Everyone';
+    const pills = h('div', { class: 'pl-pills' },
+      filterPill(ui, { label: 'Person', icon: 'user', value: who, on: Boolean(listFilter.who),
+        onClick: async () => {
+          const v = await pickerSheet(ui, { title: 'Show person', allLabel: 'Everyone', current: listFilter.who,
+            items: [{ id: '-', title: 'Not assigned', icon: 'user', tone: 'gray' }, ...crew.map((p) => ({ id: p.id, title: p.name, leading: avatar(ui, p, 'sm') }))] });
+          if (v != null) { listFilter.who = v; draw(); }
+        },
+        onClear: () => { listFilter.who = ''; draw(); } }),
+      filterPill(ui, { label: 'Status', icon: 'filter', value: listFilter.status ? STATUS_LABEL(listFilter.status) : 'Any status', on: Boolean(listFilter.status),
+        onClick: async () => {
+          const v = await pickerSheet(ui, { title: 'Show status', allLabel: 'Any status', current: listFilter.status,
+            items: W.TASK_STATUSES.map((st) => ({ id: st, title: STATUS_LABEL(st), leading: h('span', { class: ['ios-dot', 'wp-st-dot', `is-${st}`], 'aria-hidden': 'true' }) })) });
+          if (v != null) { listFilter.status = v; draw(); }
+        },
+        onClear: () => { listFilter.status = ''; draw(); } }),
+      phasePill(plan));
+    const row = (t) => ui.listRow({
+      leading: h('span', { class: 'ios-dot', style: { background: phaseColor(plan, t.phaseId) }, 'aria-hidden': 'true' }),
+      title: t.title, dataset: { task: t.id },
+      subtitle: [name(t.employeeId), t.phaseName, t.qty != null ? `${t.qty} ${t.unit || ''}`.trim() : null, `${t.estHours || 0} h`, W.photosNeeded(t) ? 'photo needed' : null].filter(Boolean).join(' · '),
+      badge: ui.statusBadge(t.status),
+      onClick: () => taskSheet(ctx, plan, store.get('workTasks', t.id)),
+      swipe: [{ label: 'Move', icon: ICON_MOVE, tone: 'info', ariaLabel: `Move ${t.title}`, onClick: () => moveSheet(ctx, plan, store.get('workTasks', t.id)) }],
+    });
     return [
-      h('div', { class: 'row', style: { marginBottom: 'var(--s3)' } },
-        h('select', { class: 'input wp-select', 'aria-label': 'Person', onChange: (e) => { listFilter.who = e.target.value; draw(); } },
-          h('option', { value: '' }, 'Everyone'), h('option', { value: '-', selected: listFilter.who === '-' }, 'Not assigned'), crew.map((p) => h('option', { value: p.id, selected: listFilter.who === p.id }, p.name))),
-        h('select', { class: 'input wp-select', 'aria-label': 'Status', onChange: (e) => { listFilter.status = e.target.value; draw(); } },
-          h('option', { value: '' }, 'Any status'), W.TASK_STATUSES.map((s) => h('option', { value: s, selected: listFilter.status === s }, s))),
-        h('select', { class: 'input wp-select', 'aria-label': 'Phase', onChange: (e) => { phaseFilter = e.target.value; draw(); } },
-          h('option', { value: '' }, 'All phases'), (plan.phases || []).map((p) => h('option', { value: p.id, selected: p.id === phaseFilter }, p.name))),
-        h('span', { class: 'grow' }),
-        ui.button('CSV', { icon: 'download', size: 'sm', onClick: () => {
-          ui.download(`tasks-${planTitle(store, plan).replace(/[^\w-]+/g, '-').toLowerCase()}.csv`, K.tasksCsv(W.sortTasks(store.list('workTasks', (t) => t.planId === plan.id)), { name, job: (id) => store.get('jobs', id)?.number || '' }), 'text/csv');
-          store.log('export', `Tasks CSV for ${planTitle(store, plan)}`, 'workTasks');
-        } })),
-      rows.length ? [...byDay].map(([d, list]) => h('section', { class: 'wp-daygroup' },
-        h('h2', { class: 'section row' }, `${ui.fmtDate(d, { weekday: 'long', month: 'short', day: 'numeric' })}`, W.isDayPublished(plan, d) ? ui.badge('published', 'success') : ui.badge('draft', 'neutral'),
-          h('span', { class: 'muted wp-small' }, `${list.length} task${list.length === 1 ? '' : 's'} · ${r2(sum(list, (t) => t.estHours))} h`)),
-        h('div', { class: 'list' }, list.map((t) => h('div', { class: 'list-row click', tabindex: 0, role: 'button', dataset: { task: t.id }, onClick: () => taskSheet(ctx, plan, store.get('workTasks', t.id)), onKeydown: (e) => { if (e.key === 'Enter') taskSheet(ctx, plan, store.get('workTasks', t.id)); } },
-          h('span', { class: 'wp-dot', style: { background: phaseColor(plan, t.phaseId) }, 'aria-hidden': 'true' }),
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, t.title), h('div', { class: 'meta' }, [name(t.employeeId), t.phaseName, t.qty != null ? `${t.qty} ${t.unit || ''}`.trim() : null, `${t.estHours || 0} h`].filter(Boolean).join(' · '))),
-          W.photosNeeded(t) ? h('span', { title: 'Photo evidence required', class: 'muted' }, ui.icon(ICON_CAMERA, 16)) : null,
-          ui.statusBadge(t.status),
-          ui.button('', { size: 'sm', variant: 'ghost', icon: ICON_MOVE, title: `Move ${t.title}`, onClick: (e) => { e.stopPropagation(); moveSheet(ctx, plan, store.get('workTasks', t.id)); } })))))) : ui.empty({ icon: 'list', title: 'No tasks match', text: 'Add tasks, spread a quantity across days, or clear the filters.' }),
+      pills,
+      rows.length ? [...byDay].map(([d, list]) => ui.listGroup({
+        className: 'wp-daygroup', label: ui.fmtDate(d, { weekday: 'long', month: 'short', day: 'numeric' }),
+        header: h('span', { class: 'wp-dayhead-line' }, h('span', null, ui.fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' })),
+          W.isDayPublished(plan, d) ? ui.badge('published', 'success') : ui.badge('draft', 'neutral'),
+          h('span', { class: 'wp-dayhead-sum' }, `${list.length} task${list.length === 1 ? '' : 's'} · ${r2(sum(list, (t) => t.estHours))} h`)),
+      }, list.map(row))) : ui.empty({ icon: 'list', title: 'No tasks match', text: 'Add tasks, spread a quantity across days, or clear the filters.' }),
+      rows.length ? h('p', { class: 'ios-group-footer wp-board-tip' }, 'Swipe a task left to move it, or open it and choose Move.') : null,
+      ui.listGroup({ className: 'pl-action wp-export' }, ui.listRow({ icon: 'download', tone: 'gray', title: 'Export tasks (CSV)', chevron: false, onClick: () => {
+        ui.download(`tasks-${planTitle(store, plan).replace(/[^\w-]+/g, '-').toLowerCase()}.csv`, K.tasksCsv(W.sortTasks(store.list('workTasks', (t) => t.planId === plan.id)), { name, job: (id) => store.get('jobs', id)?.number || '' }), 'text/csv');
+        store.log('export', `Tasks CSV for ${planTitle(store, plan)}`, 'workTasks');
+      } })),
     ];
   }
 
@@ -776,68 +851,88 @@ function renderPlan(root, ctx, plan0) {
     const days = W.planDays(plan);
     const off = (plan.holidays || []).filter((d) => d >= plan.startDate && d <= plan.endDate);
     const savePlan = (patch, msg = 'Plan saved') => { store.update('workPlans', plan.id, patch); ui.toast(msg, 'success'); };
-    return h('div', { class: 'grid-2' },
-      h('div', { class: 'card stack' },
-        h('h3', null, 'Plan'),
-        h('div', { class: 'muted wp-small' }, `${days.length} working days, ${plan.skipWeekends !== false ? 'weekends off' : 'weekends worked'}${off.length ? `, ${off.length} holiday${off.length === 1 ? '' : 's'} off` : ''}. ${plan.dayHours || 8} h days.`),
-        ui.button('Edit dates and details', { icon: 'edit', onClick: () => ui.formSheet({
-          title: 'Plan details',
-          fields: [
-            { label: 'Name', name: 'name', value: plan.name || '', span: true },
-            { label: 'First day', name: 'startDate', type: 'date', value: plan.startDate, required: true },
-            { label: 'Last day', name: 'endDate', type: 'date', value: plan.endDate, required: true },
-            { label: 'Hours in a working day', name: 'dayHours', type: 'number', min: '1', max: '24', step: '0.5', value: plan.dayHours || 8 },
-            { label: 'Status', name: 'status', type: 'select', value: plan.status || 'active', options: ['active', 'paused', 'complete', 'archived'] },
-            { label: 'Skip weekends', name: 'skipWeekends', type: 'checkbox', value: plan.skipWeekends !== false },
-            { label: 'Days off (YYYY-MM-DD, one per line)', name: 'holidays', type: 'textarea', rows: 4, value: (plan.holidays || []).join('\n'), span: true },
-            { label: 'Notes', name: 'notes', type: 'textarea', rows: 2, value: plan.notes || '', span: true },
-          ],
-          onSubmit(v) {
-            if (v.endDate < v.startDate) { ui.toast('The last day is before the first', 'error'); return false; }
-            const holidays = String(v.holidays || '').split(/\s+/).filter(W.isDay).sort();
-            savePlan({ name: v.name, startDate: v.startDate, endDate: v.endDate, dayHours: Number(v.dayHours) || 8, status: v.status, skipWeekends: v.skipWeekends, holidays, notes: v.notes });
-            return undefined;
-          },
-        }) }),
-        h('h3', null, 'Crew'),
-        h('div', { class: 'ops-crew-pick' }, crewAll.map((p) => h('label', { class: 'ops-chip-check' },
-          h('input', { type: 'checkbox', checked: crew.has(p.id), onChange: (e) => { if (e.target.checked) crew.add(p.id); else crew.delete(p.id); store.update('workPlans', plan.id, { crewIds: [...crew] }); } }),
-          h('span', { class: 'avatar', style: { background: p.color || '#5f5a51' } }, ui.initials(p.name)), p.name))),
-        h('h3', null, 'Phases and areas'),
-        h('div', { class: 'list' }, (plan.phases || []).map((ph, i) => h('div', { class: 'list-row' },
-          h('span', { class: 'wp-dot', style: { background: PHASE_COLORS[i % PHASE_COLORS.length] }, 'aria-hidden': 'true' }),
-          h('span', { class: 'grow' }, ph.name),
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'edit', title: `Rename ${ph.name}`, onClick: async () => {
-            const name = await ui.promptDialog('Phase name', { title: 'Rename phase', value: ph.name, okLabel: 'Save' });
-            if (!name) return;
-            store.update('workPlans', plan.id, { phases: plan.phases.map((x) => (x.id === ph.id ? { ...x, name } : x)) });
-            for (const t of store.list('workTasks', (x) => x.planId === plan.id && x.phaseId === ph.id && x.status !== 'done')) store.update('workTasks', t.id, { phaseName: name }, { silent: true });
-          } }),
-          ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: `Remove ${ph.name}`, onClick: async () => {
-            if (store.count('workTasks', (x) => x.planId === plan.id && x.phaseId === ph.id)) return ui.toast('Move or remove its tasks first', 'error');
-            if (await ui.confirmDialog(`Remove the phase "${ph.name}"?`, { okLabel: 'Remove' })) store.update('workPlans', plan.id, { phases: plan.phases.filter((x) => x.id !== ph.id) });
-          } })))),
-        h('div', { class: 'row' }, ui.button('Add phase', { size: 'sm', icon: 'plus', onClick: async () => {
+    const editDetails = () => ui.formSheet({
+      title: 'Plan details',
+      fields: [
+        { label: 'Name', name: 'name', value: plan.name || '', span: true },
+        { label: 'First day', name: 'startDate', type: 'date', value: plan.startDate, required: true },
+        { label: 'Last day', name: 'endDate', type: 'date', value: plan.endDate, required: true },
+        { label: 'Hours in a working day', name: 'dayHours', type: 'number', min: '1', max: '24', step: '0.5', value: plan.dayHours || 8 },
+        { label: 'Status', name: 'status', type: 'select', value: plan.status || 'active', options: ['active', 'paused', 'complete', 'archived'] },
+        { label: 'Skip weekends', name: 'skipWeekends', type: 'checkbox', value: plan.skipWeekends !== false },
+        { label: 'Days off (YYYY-MM-DD, one per line)', name: 'holidays', type: 'textarea', rows: 4, value: (plan.holidays || []).join('\n'), span: true },
+        { label: 'Notes', name: 'notes', type: 'textarea', rows: 2, value: plan.notes || '', span: true },
+      ],
+      onSubmit(v) {
+        if (v.endDate < v.startDate) { ui.toast('The last day is before the first', 'error'); return false; }
+        const holidays = String(v.holidays || '').split(/\s+/).filter(W.isDay).sort();
+        savePlan({ name: v.name, startDate: v.startDate, endDate: v.endDate, dayHours: Number(v.dayHours) || 8, status: v.status, skipWeekends: v.skipWeekends, holidays, notes: v.notes });
+        return undefined;
+      },
+    });
+    const toggleCrew = (p) => {
+      if (crew.has(p.id)) crew.delete(p.id); else crew.add(p.id);
+      store.update('workPlans', plan.id, { crewIds: [...crew] });
+    };
+    const renamePhase = async (ph) => {
+      const name = await ui.promptDialog('Phase name', { title: 'Rename phase', value: ph.name, okLabel: 'Save' });
+      if (!name) return;
+      store.update('workPlans', plan.id, { phases: plan.phases.map((x) => (x.id === ph.id ? { ...x, name } : x)) });
+      for (const t of store.list('workTasks', (x) => x.planId === plan.id && x.phaseId === ph.id && x.status !== 'done')) store.update('workTasks', t.id, { phaseName: name }, { silent: true });
+    };
+    const phaseSheet = (ph) => {
+      const sh = ui.openSheet({ title: ph.name, subtitle: 'Phase or area', body: ui.listGroup({},
+        ui.listRow({ icon: 'edit', tone: 'blue', title: 'Rename', onClick: () => { sh.close(); renamePhase(ph); } }),
+        ui.listRow({ title: 'Remove phase', danger: true, onClick: () => { sh.close(); removePhase(ph); } })) });
+    };
+    const removePhase = async (ph) => {
+      if (store.count('workTasks', (x) => x.planId === plan.id && x.phaseId === ph.id)) return ui.toast('Move or remove its tasks first', 'error');
+      if (await ui.confirmDialog(`Remove the phase "${ph.name}"?`, { okLabel: 'Remove' })) store.update('workPlans', plan.id, { phases: plan.phases.filter((x) => x.id !== ph.id) });
+      return undefined;
+    };
+    const deletePlan = async () => {
+      const n = store.count('workTasks', (t) => t.planId === plan.id);
+      const started = store.count('workTasks', (t) => t.planId === plan.id && t.status !== 'draft' && t.status !== 'todo');
+      if (started) return ui.toast(`${started} task${started === 1 ? ' has' : 's have'} progress recorded. Archive the plan instead (Plan details → Status).`, 'error', 5000);
+      if (!(await ui.confirmDialog(`Delete this plan and its ${n} task${n === 1 ? '' : 's'}?`, { okLabel: 'Delete' }))) return undefined;
+      for (const t of store.list('workTasks', (x) => x.planId === plan.id)) store.remove('workTasks', t.id, { silent: true });
+      store.remove('workPlans', plan.id);
+      nav('#/workplan');
+      return undefined;
+    };
+    const statusWord = { active: 'Active', paused: 'Paused', complete: 'Complete', archived: 'Archived' };
+    return h('div', { class: 'wp-setup' },
+      ui.listGroup({ header: 'Plan', footer: plan.notes ? null : 'Tap a row to change the dates, hours, status and days off.' },
+        ui.listRow({ icon: 'edit', tone: 'blue', title: plan.name || planTitle(store, plan), subtitle: 'Name', onClick: editDetails }),
+        ui.listRow({ icon: 'calendar', tone: 'red', title: 'Dates', value: `${ui.fmtDate(plan.startDate, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(plan.endDate, { month: 'short', day: 'numeric' })}`, onClick: editDetails }),
+        ui.listRow({ icon: 'clock', tone: 'amber', title: 'Working days', subtitle: `${plan.skipWeekends !== false ? 'Weekends off' : 'Weekends worked'}${off.length ? ` · ${off.length} holiday${off.length === 1 ? '' : 's'} off` : ''}`, value: `${days.length} × ${plan.dayHours || 8} h`, onClick: editDetails }),
+        ui.listRow({ icon: 'activity', tone: 'gray', title: 'Status', value: statusWord[plan.status || 'active'] || plan.status, onClick: editDetails }),
+        plan.notes ? ui.listRow({ icon: 'info', tone: 'gray', title: 'Notes', subtitle: plan.notes, multiline: true, onClick: editDetails }) : null),
+      ui.listGroup({ header: `Crew · ${crew.size}`, footer: 'Tap a person to add them to the plan or take them off it.' },
+        crewAll.length ? crewAll.map((p) => ui.listRow({
+          leading: avatar(ui, p, 'sm'), title: p.name, subtitle: p.role || null, chevron: false,
+          accessory: crew.has(p.id) ? ui.icon('check', 20) : null, label: `${p.name}${crew.has(p.id) ? ', on the plan' : ''}`,
+          onClick: () => toggleCrew(p),
+        })) : ui.listRow({ title: 'No active employees yet', href: '#/employees' })),
+      ui.listGroup({ header: 'Phases and areas', footer: 'Tap a phase to rename or remove it. The number is its tasks.' },
+        (plan.phases || []).map((ph, i) => ui.listRow({
+          leading: h('span', { class: 'ios-dot', style: { background: PHASE_COLORS[i % PHASE_COLORS.length] }, 'aria-hidden': 'true' }),
+          title: ph.name, value: String(store.count('workTasks', (x) => x.planId === plan.id && x.phaseId === ph.id) || ''), onClick: () => phaseSheet(ph),
+          swipe: [{ label: 'Remove', icon: 'trash', tone: 'danger', ariaLabel: `Remove ${ph.name}`, onClick: () => removePhase(ph) }],
+        })),
+        ui.listRow({ icon: 'plus', tone: 'green', title: 'Add phase', chevron: false, onClick: async () => {
           const name = await ui.promptDialog('Phase or area', { title: 'Add phase', okLabel: 'Add' });
           if (name) store.update('workPlans', plan.id, { phases: [...(plan.phases || []), { id: newId(), name, order: (plan.phases || []).length }] });
         } })),
-        h('div', { class: 'row', style: { marginTop: 'var(--s4)' } }, ui.button('Delete plan', { variant: 'ghost danger', icon: 'trash', onClick: async () => {
-          const n = store.count('workTasks', (t) => t.planId === plan.id);
-          const started = store.count('workTasks', (t) => t.planId === plan.id && t.status !== 'draft' && t.status !== 'todo');
-          if (started) return ui.toast(`${started} task${started === 1 ? ' has' : 's have'} progress recorded. Archive the plan instead (Edit details → Status).`, 'error', 5000);
-          if (!(await ui.confirmDialog(`Delete this plan and its ${n} task${n === 1 ? '' : 's'}?`, { okLabel: 'Delete' }))) return;
-          for (const t of store.list('workTasks', (x) => x.planId === plan.id)) store.remove('workTasks', t.id, { silent: true });
-          store.remove('workPlans', plan.id);
-          nav('#/workplan');
-        } }))),
-      h('div', { class: 'card stack' },
-        h('h3', null, 'Task templates'),
-        h('p', { class: 'muted wp-small', style: { margin: 0 } }, 'Save tasks you plan often (with their unit, rate and photo rule) and pick them when adding or spreading.'),
-        templates.length ? h('div', { class: 'list' }, templates.map((t) => h('div', { class: 'list-row' },
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name || t.title), h('div', { class: 'meta' }, [t.unit, t.ratePerHour ? `${t.ratePerHour} ${t.unit || ''}/h` : null, t.estHours ? `${t.estHours} h` : null, t.requiresPhoto ? 'photo required' : null].filter(Boolean).join(' · '))),
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'edit', title: `Edit ${t.name}`, onClick: () => templateSheet(ctx, t) }),
-          ui.button('', { size: 'sm', variant: 'ghost danger', icon: 'trash', title: `Delete ${t.name}`, onClick: () => store.remove('taskTemplates', t.id) })))) : h('p', { class: 'muted' }, 'No templates yet.'),
-        h('div', { class: 'row' }, ui.button('New template', { size: 'sm', icon: 'plus', onClick: () => templateSheet(ctx, null) }))));
+      ui.listGroup({ header: 'Task templates', footer: 'Tasks you plan often, with their unit, rate and photo rule. Pick them when adding or spreading.' },
+        templates.map((t) => ui.listRow({
+          icon: 'copy', tone: 'purple', title: t.name || t.title,
+          subtitle: [t.unit, t.ratePerHour ? `${t.ratePerHour} ${t.unit || ''}/h` : null, t.estHours ? `${t.estHours} h` : null, t.requiresPhoto ? 'photo required' : null].filter(Boolean).join(' · ') || null,
+          onClick: () => templateSheet(ctx, t),
+          swipe: [{ label: 'Delete', icon: 'trash', tone: 'danger', ariaLabel: `Delete ${t.name || t.title}`, onClick: async () => { if (await ui.confirmDialog(`Delete the template "${t.name || t.title}"?`, { okLabel: 'Delete' })) store.remove('taskTemplates', t.id); } }],
+        })),
+        ui.listRow({ icon: 'plus', tone: 'green', title: 'New template', chevron: false, onClick: () => templateSheet(ctx, null) })),
+      ui.listGroup({ className: 'pl-danger' }, ui.listRow({ title: 'Delete plan', danger: true, onClick: deletePlan })));
   }
 
   root.append(host);
@@ -865,6 +960,7 @@ function templateSheet(ctx, tpl) {
       { label: 'Photos needed', name: 'minPhotos', type: 'number', min: '1', max: String(W.MAX_PHOTOS), value: tpl?.minPhotos || 1 },
       { label: 'Details', name: 'description', type: 'textarea', rows: 3, value: tpl?.description || '', span: true },
     ],
+    danger: tpl ? { label: 'Delete', onClick: () => { store.remove('taskTemplates', tpl.id); ui.toast('Template deleted', 'success'); } } : null,
     onSubmit(v) {
       const data = { ...v, title: v.title || v.name, minPhotos: Math.max(1, Math.min(W.MAX_PHOTOS, Number(v.minPhotos) || 1)) };
       if (tpl) store.update('taskTemplates', tpl.id, data); else store.add('taskTemplates', { ...data, uses: 0 });
@@ -956,7 +1052,7 @@ function renderMeeting(root, ctx, plan0) {
   const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.sheet, .dialog')) close(); };
   document.addEventListener('keydown', onKey);
   const offs = ['workTasks', 'workPlans', 'huddles', 'employees'].map((c) => store.on(c, later));
-  root.append(ui.page({ title: 'Morning meeting' }, h('p', { class: 'muted' }, 'The meeting is open full screen.')));
+  root.append(ui.page({ title: 'Morning meeting', back: { href: `#/workplan/${plan.id}`, label: 'Plan' } }, h('p', { class: 'muted' }, 'The meeting is open full screen.')));
   return () => { clearTimeout(pending); offs.forEach((f) => f()); document.removeEventListener('keydown', onKey); overlay.remove(); };
 }
 
@@ -965,9 +1061,9 @@ function renderMeeting(root, ctx, plan0) {
 function renderKpiPage(root, ctx) {
   const { ui, auth } = ctx;
   const { h } = ui;
-  if (!auth.can('kpis')) { root.append(ui.page({ title: 'KPIs' }, ui.empty({ icon: 'lock', title: 'No access', text: 'KPIs are for owners, admins, the office and foremen.' }))); return undefined; }
+  if (!auth.can('kpis')) { root.append(ui.page({ title: 'KPIs', back: { href: '#/workplan', label: 'Work plans' } }, ui.empty({ icon: 'lock', title: 'No access', text: 'KPIs are for owners, admins, the office and foremen.' }))); return undefined; }
   const host = h('div');
-  root.append(ui.page({ title: 'Crew KPIs', subtitle: 'Across every work plan', actions: [ui.button('Work plans', { icon: ICON_PLAN, href: '#/workplan' })] }, host));
+  root.append(ui.page({ title: 'Crew KPIs', subtitle: 'Across every work plan', back: { href: '#/workplan', label: 'Work plans' }, className: 'wp-kpi-page' }, host));
   return renderKpis(host, ctx, {});
 }
 
@@ -1019,20 +1115,34 @@ export function renderKpis(host, ctx, { plan = null } = {}) {
       ui.download(`tasks-${range.from}-to-${range.to}.csv`, K.tasksCsv(W.sortTasks(K.inRange(all, range.from, range.to)), { name, job: (id) => store.get('jobs', id)?.number || '' }), 'text/csv');
       store.log('export', `Task CSV ${range.from} to ${range.to}`, 'workTasks');
     };
+    const short = { week: 'Week', '2w': '2 weeks', 30: '30 days', plan: 'Plan' };
+    const workerRow = (w) => ui.listRow({
+      leading: w.employeeId ? avatar(ui, store.get('employees', w.employeeId) || { name: name(w.employeeId) }, 'sm') : h('span', { class: 'ios-tile tone-gray', 'aria-hidden': 'true' }, ui.icon('users', 18)),
+      title: w.employeeId ? name(w.employeeId) : 'Crew total', multiline: true,
+      subtitle: [`On time ${v(w.onTimePct, '%')}`, `${w.plannedHoursDone} / ${w.actualHours} h planned / actual`,
+        ...w.byType.map((b) => `${v(b.perHour)} ${b.unit || b.type}/h`),
+        w.blockedTasks ? `blocked ${w.blockedHours} h` : null,
+        w.evidenceRequired ? `photos ${v(w.evidencePct, '%')} of ${w.evidenceRequired}` : null,
+        w.reopened ? `reopened ${w.reopened}` : null].filter(Boolean).join(' · '),
+      value: `${w.completed}/${w.assigned}`,
+    });
     h(ui.clear(body), null,
       h('div', { class: 'wp-note-card', role: 'note' }, ui.icon('info', 16), h('span', null, KPI_NOTE)),
       prog ? jobPanel(ui, p, prog) : null,
       h('h2', { class: 'section' }, 'Crew'),
+      ui.segmented(presets.map((x) => ({ id: x.id, label: short[x.id] || x.label })), range.id, (id) => { range = { ...presets.find((x) => x.id === id) }; draw(); }, { label: 'Date range', className: 'pl-seg wp-kpi-seg' }),
       h('div', { class: 'row wp-kpi-controls' },
-        ui.tabs(presets.map((x) => ({ id: x.id, label: x.label })), range.id, (id) => { range = { ...presets.find((x) => x.id === id) }; draw(); }),
         h('label', { class: 'field wp-inline' }, h('span', null, 'From'), h('input', { type: 'date', value: range.from, onChange: (e) => { if (W.isDay(e.target.value)) { range = { id: 'custom', from: e.target.value, to: range.to }; draw(); } } })),
         h('label', { class: 'field wp-inline' }, h('span', null, 'To'), h('input', { type: 'date', value: range.to, onChange: (e) => { if (W.isDay(e.target.value)) { range = { id: 'custom', from: range.from, to: e.target.value }; draw(); } } })),
         p ? h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: crewOnly, onChange: (e) => { crewOnly = e.target.checked; draw(); } }), h('span', null, 'Plan crew only')) : null,
         h('span', { class: 'grow' }),
         ui.button('KPIs CSV', { size: 'sm', icon: 'download', onClick: exportKpis }),
         ui.button('Tasks CSV', { size: 'sm', icon: 'download', onClick: exportTasks })),
-      k.workers.length ? ui.table({ columns, rows: [...k.workers, { ...k.crew, employeeId: null }] }) : ui.empty({ icon: 'activity', title: 'No published tasks in this range', text: 'KPIs appear once tasks are published and worked.' }),
-      k.crew.blockReasons.length ? [h('h2', { class: 'section' }, 'Why work was blocked'), h('div', { class: 'list' }, k.crew.blockReasons.map((r) => h('div', { class: 'list-row' }, h('span', { class: 'grow' }, r.reason), h('span', { class: 'muted' }, `${r.count} time${r.count === 1 ? '' : 's'} · ${r.hours} h`))))] : null);
+      k.workers.length ? [
+        h('div', { class: 'wp-kpi-table' }, ui.table({ columns, rows: [...k.workers, { ...k.crew, employeeId: null }] })),
+        ui.listGroup({ className: 'wp-kpi-list', header: 'Done / assigned', label: 'Crew KPIs' }, [...k.workers, { ...k.crew, employeeId: null }].map(workerRow)),
+      ] : ui.empty({ icon: 'activity', title: 'No published tasks in this range', text: 'KPIs appear once tasks are published and worked.' }),
+      k.crew.blockReasons.length ? ui.listGroup({ header: 'Why work was blocked' }, k.crew.blockReasons.map((r) => ui.listRow({ icon: 'alert', tone: 'red', title: r.reason, value: `${r.count}× · ${r.hours} h` }))) : null);
   };
   host.append(body);
   draw();
@@ -1044,20 +1154,21 @@ export function renderKpis(host, ctx, { plan = null } = {}) {
 function jobPanel(ui, plan, prog) {
   const { h } = ui;
   const ahead = prog.aheadBy;
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'wp-progress' },
     h('h2', { class: 'section' }, 'Job progress'),
-    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' } },
+    h('div', { class: 'grid wp-stats' },
       ui.stat({ label: 'Complete', value: `${prog.pct ?? 0}%`, hint: `${prog.earnedHours} of ${prog.totalHours} planned hours` }),
       ui.stat({ label: 'Against plan', value: `${ahead >= 0 ? '+' : ''}${ahead} h`, hint: `${prog.plannedToDate} h planned to date`, tone: ahead < 0 ? 'danger' : 'success' }),
       ui.stat({ label: 'Forecast finish', value: prog.forecastFinish ? ui.fmtDate(prog.forecastFinish, { month: 'short', day: 'numeric' }) : '—', hint: prog.forecastFinish ? (prog.lateBy ? `${prog.lateBy} working day${prog.lateBy === 1 ? '' : 's'} after plan` : 'on or before plan') : 'not enough done yet', tone: prog.lateBy ? 'danger' : null }),
       ui.stat({ label: 'Planned finish', value: ui.fmtDate(prog.plannedFinish, { month: 'short', day: 'numeric' }), hint: `${prog.elapsedDays} of ${prog.workingDays} working days gone` })),
-    h('div', { class: 'grid-2' },
-      h('div', { class: 'card' }, h('h3', null, 'By phase'),
-        h('div', { class: 'stack' }, prog.phases.map((ph) => h('div', { class: 'wp-phase' },
-          h('div', { class: 'row' }, h('span', { class: 'wp-dot', style: { background: ph.id ? PHASE_COLORS[(plan.phases || []).findIndex((x) => x.id === ph.id) % PHASE_COLORS.length] || 'var(--border-input)' : 'var(--border-input)' }, 'aria-hidden': 'true' }), h('span', { class: 'grow' }, ph.name), h('span', { class: 'num' }, `${ph.pct ?? 0}%`)),
-          h('div', { class: 'wp-bar', role: 'progressbar', 'aria-valuenow': ph.pct ?? 0, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${ph.name} complete` }, h('span', { style: { width: `${ph.pct || 0}%` } })),
-          h('div', { class: 'muted wp-small' }, `${ph.done}/${ph.taskCount} tasks · ${ph.earnedHours}/${ph.totalHours} h`))))),
-      h('div', { class: 'card' }, h('h3', null, 'Burn-up: planned vs done (hours)'), burnupChart(ui, prog.burnup))));
+    h('div', { class: 'grid-2 wp-progress-cols' },
+      ui.listGroup({ header: 'By phase' }, prog.phases.map((ph) => ui.listRow({
+        leading: h('span', { class: 'ios-dot', style: { background: ph.id ? PHASE_COLORS[(plan.phases || []).findIndex((x) => x.id === ph.id) % PHASE_COLORS.length] || 'var(--border-input)' : 'var(--border-input)' }, 'aria-hidden': 'true' }),
+        title: ph.name, value: `${ph.pct ?? 0}%`, multiline: true,
+        subtitle: h('span', { class: 'pl-sub' }, h('span', { class: 'pl-sub-line' }, `${ph.done}/${ph.taskCount} tasks · ${ph.earnedHours}/${ph.totalHours} h`),
+          h('span', { class: 'pl-progress wp-phase', role: 'progressbar', 'aria-valuenow': ph.pct ?? 0, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${ph.name} complete` }, h('i', { style: { width: `${ph.pct || 0}%` } }))),
+      }))),
+      ui.listGroup({ header: 'Burn-up: planned vs done (hours)' }, h('div', { class: 'wp-chart-cell' }, burnupChart(ui, prog.burnup)))));
 }
 
 /** Cumulative planned vs earned hours per working day, as an inline SVG. */

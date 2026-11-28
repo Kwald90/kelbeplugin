@@ -269,7 +269,7 @@ try {
   });
 
   await step('spread 400 boxes over 10 days for the crew (capacity checked)', async () => {
-    await fore.click('Spread', 'main .page-head');
+    await fore.click('Spread', 'main .wp-shortcuts');
     await fore.waitFor('!!document.querySelector("[role=dialog] input[name=totalQty]")', 'spread sheet');
     await fore.fill('[role=dialog] input[name=title]', 'Mount device boxes');
     await fore.fill('[role=dialog] input[name=taskType]', 'Boxes');
@@ -288,7 +288,7 @@ try {
   });
 
   await step('add a photo-required task for Wes today', async () => {
-    await fore.click('Add task', 'main .page-head');
+    await fore.click('Add task', 'main .wp-shortcuts');
     await fore.waitFor('!!document.querySelector("[role=dialog] input[name=title]")', 'task sheet');
     await fore.fill('[role=dialog] input[name=title]', 'Bond the panel and photograph it');
     await fore.evaluate('(() => { const l = [...document.querySelectorAll("[role=dialog] .ops-chip-check")].find((x) => x.textContent.includes("Wes Wire")); l.querySelector("input").click(); return true; })()');
@@ -332,7 +332,7 @@ try {
     await fore.click('Tasks', 'main');
     await fore.waitFor('!!document.querySelector(".wp-daygroup")', 'task list');
     const target = { id: draggedId };
-    await fore.evaluate(`(() => { const b = document.querySelector('.wp-daygroup .list-row[data-task="${draggedId}"] button[title^="Move"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
+    await fore.evaluate(`(() => { const b = document.querySelector('.wp-daygroup [data-task="${draggedId}"]').closest('.ios-row-wrap').querySelector('.ios-swipe-btn[aria-label^="Move"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
     await fore.waitFor('!!document.querySelector("[role=dialog] select[name=employeeId]")', 'move sheet');
     const day2 = (await fore.evaluate(`[...document.querySelectorAll('[role=dialog] select[name=date] option')].map((o) => o.value)`)).find((d) => d > today);
     await fore.fill('[role=dialog] select[name=employeeId]', 'emp-wes');
@@ -344,10 +344,10 @@ try {
   });
 
   await step('publish tomorrow the day before, then today in the morning', async () => {
-    await fore.waitFor('[...document.querySelectorAll("main .page-head button")].some((b) => b.textContent.trim() === "Publish tomorrow")', 'Publish tomorrow button');
-    await fore.click('Publish tomorrow', 'main .page-head');
-    await fore.waitFor('[...document.querySelectorAll("main .page-head button")].some((b) => b.textContent.trim() === "Publish today")', 'Publish today button');
-    await fore.click('Publish today', 'main .page-head');
+    await fore.waitFor('[...document.querySelectorAll("main .action-bar button")].some((b) => b.textContent.trim() === "Publish tomorrow")', 'Publish tomorrow button');
+    await fore.click('Publish tomorrow', 'main .action-bar');
+    await fore.waitFor('[...document.querySelectorAll("main .action-bar button")].some((b) => b.textContent.trim() === "Publish today")', 'Publish today button');
+    await fore.click('Publish today', 'main .action-bar');
     await synced(fore);
     const out = await serverTasks("data->>'status' <> 'draft'");
     const days = [...new Set(out.map((t) => t.date))].sort();
@@ -358,7 +358,7 @@ try {
   });
 
   await step('daily meeting mode: full screen by worker, "Got it" logged, a task added live', async () => {
-    await fore.click('Meeting', 'main .page-head');
+    await fore.click('Meeting', 'main .wp-shortcuts');
     await fore.waitFor('!!document.querySelector(".wp-meeting [data-emp=emp-wes]")', 'meeting cards');
     await fore.shot('04-meeting');
     await fore.click('Got it', '.wp-meeting [data-emp=emp-wes]');
@@ -456,7 +456,7 @@ try {
   });
 
   await step('KPIs update: done, on time, hours, boxes per hour, evidence, blocked; CSV export', async () => {
-    await fore.click('Progress & KPIs', 'main');
+    await fore.click('Progress', 'main');
     await fore.waitFor('!!document.querySelector(".wp-kpi-host table")', 'KPI table');
     const row = await fore.evaluate('[...document.querySelectorAll(".wp-kpi-host table tbody tr")].find((r) => r.innerText.includes("Wes Wire"))?.innerText');
     if (!row || !/2\/\d+/.test(row) || !row.includes('100% of 1') || !row.includes('boxes/h')) throw new Error('Wes row: ' + row);
