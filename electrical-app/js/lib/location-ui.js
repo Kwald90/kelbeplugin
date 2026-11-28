@@ -1,7 +1,7 @@
-// Screens and sheets for location while clocked in: the notice and consent dialog, the job-site
-// editor (map, address lookup, pin, radius), My location (a worker's own points), the owner's
-// location and payroll settings, and the opt-in live crew map. The time clock (modules/time.js)
-// and the job screen (modules/jobs.js) use these.
+// Screens and sheets for location while clocked in: the notice and consent sheet, the job-site
+// editor (map, address lookup, pin, radius), My location (a worker's own answer and points, as
+// inset grouped lists), the owner's location and payroll settings, and the opt-in live crew map.
+// The time clock (modules/time.js) and the job screen (modules/jobs.js) use these.
 import { locationSettings, locationState, consentRecord, currentConsent, policyTextFor, policyFacts, defaultPolicyText, clampRetention } from './location-policy.js';
 import { siteOf, clampRadius, fmtDistance, nearestSites, sitesOf } from './geo.js';
 import { geocodeAddress } from './geocode.js';
@@ -17,6 +17,7 @@ export function policyBlock(ctx) {
   const { h } = ui;
   const settings = store.settings();
   return h('div', { class: 'loc-policy' }, paragraphs(h, policyTextFor(settings)),
+    h('h3', { class: 'loc-facts-head' }, 'How it is set up now'),
     h('ul', { class: 'loc-facts' }, policyFacts(settings).map((f) => h('li', null, f))));
 }
 
@@ -38,9 +39,13 @@ export function ensureConsent(ctx, employeeId) {
       resolve(choice);
       s.close();
     };
+    // The whole notice stays on screen (never folded away): it is what the worker agrees to.
     const s = ui.openSheet({
-      title: 'Location while you are clocked in', dialog: true,
-      body: h('div', { class: 'stack loc-consent' }, policyBlock(ctx)),
+      title: 'Location while you are clocked in', subtitle: 'Read this before you answer', detent: 'large',
+      body: h('div', { class: 'stack loc-consent' },
+        h('div', { class: 'loc-consent-hero' }, h('span', { class: 'ios-tile lg tone-blue', 'aria-hidden': 'true' }, ui.icon('map-pin', 26)),
+          h('p', null, 'Fishtape can fill in your timesheet from where you are. Here is what your company records, when, and who sees it. You can still clock in if you say no.')),
+        policyBlock(ctx)),
       actions: [
         ui.button('No thanks', { variant: 'ghost', onClick: () => answer('declined') }),
         ui.button('Allow while clocked in', { variant: 'primary', icon: 'check', onClick: () => answer('granted') }),
@@ -119,7 +124,7 @@ export function siteCard(ctx, job, { canEdit = false } = {}) {
 
 const SOURCE = { 'clock-in': 'Clocked in', 'clock-out': 'Clocked out', travel: 'Started travel', arrive: 'Arrived', check: 'Check while clocked in', enter: 'Arrived at a site (background)', exit: 'Left a site (background)', significant: 'Moved (background)' };
 
-/** A worker's own location history and consent. Only their own points ever reach this device. */
+/** A worker's own location answer and history. Only their own points ever reach this device. */
 export function myLocation(ctx, employeeId) {
   const { store, ui } = ctx;
   const { h } = ui;
@@ -136,27 +141,27 @@ export function myLocation(ctx, employeeId) {
   const dayPoints = latestDay ? byDay.get(latestDay) : [];
   const near = (p) => { const n = nearestSites(p, sites)[0]; if (!n) return ''; const j = jobs.get(n.site.id); return n.inside ? `at ${j?.number || 'a job'}` : `${fmtDistance(n.distanceM)} from ${j?.number || 'a job'}`; };
   const stateText = { off: 'Your company has location turned off.', ask: "You haven't answered yet. You'll be asked the next time you clock in.", granted: 'Allowed while you are clocked in.', declined: 'Not allowed. Your time is recorded without location.' }[state];
-  return h('div', { class: 'stack' },
-    h('div', { class: 'card stack' },
-      h('div', { class: 'row' }, h('strong', { class: 'grow' }, 'Your answer'), ui.badge(state === 'granted' ? 'allowed' : state === 'declined' ? 'declined' : state === 'off' ? 'off' : 'not asked', state === 'granted' ? 'success' : 'neutral')),
-      h('p', { style: { margin: 0 } }, stateText, consent?.at ? h('span', { class: 'muted' }, ` (${ui.fmtDateTime(consent.at)})`) : null),
-      state === 'off' || !employeeId ? null : h('div', { class: 'row' },
-        state !== 'granted' ? ui.button('Allow while clocked in', { variant: 'primary', size: 'sm', onClick: () => { saveConsent(ctx, employeeId, 'granted'); ui.toast('Location allowed while you are clocked in', 'success'); } }) : null,
-        state !== 'declined' ? ui.button('Stop using my location', { variant: 'ghost', size: 'sm', onClick: () => { saveConsent(ctx, employeeId, 'declined'); ui.toast('Location turned off for you'); } }) : null),
-      h('details', { class: 'loc-details' }, h('summary', null, "Read the company's location policy"), policyBlock(ctx))),
-    h('h2', { class: 'section' }, 'Your location records'),
-    h('p', { class: 'muted', style: { marginTop: 0 } }, `Only you can see these. They are deleted after ${ls.retentionDays} days; your time entries stay.`),
+  const badge = ui.badge(state === 'granted' ? 'allowed' : state === 'declined' ? 'declined' : state === 'off' ? 'off' : 'not asked', state === 'granted' ? 'success' : 'neutral');
+  const readPolicy = () => ui.openSheet({ title: "The company's location policy", detent: 'large', body: h('div', { class: 'stack loc-consent' }, policyBlock(ctx)) });
+  const canAnswer = state !== 'off' && employeeId;
+  return h('div', { class: 'loc-mine' },
+    ui.listGroup({ header: 'Location while clocked in', className: 'loc-answer', footer: consent?.at ? `You answered ${ui.fmtDateTime(consent.at)}.` : null },
+      ui.listRow({ icon: 'map-pin', tone: state === 'granted' ? 'green' : 'gray', title: 'Your answer', subtitle: stateText, badge, multiline: true, dataset: { locState: state } }),
+      canAnswer && state !== 'granted' ? ui.listRow({ icon: 'check', tone: 'blue', title: 'Allow while clocked in', chevron: false, onClick: () => { saveConsent(ctx, employeeId, 'granted'); ui.toast('Location allowed while you are clocked in', 'success'); } }) : null,
+      canAnswer && state !== 'declined' ? ui.listRow({ icon: 'eye-off', tone: 'gray', title: 'Stop using my location', chevron: false, onClick: () => { saveConsent(ctx, employeeId, 'declined'); ui.toast('Location turned off for you'); } }) : null,
+      ui.listRow({ icon: 'file-text', tone: 'gray', title: "Read the company's location policy", onClick: readPolicy })),
+    h('section', { class: 'ios-group prominent loc-records', 'aria-label': 'Your location records' },
+      h('div', { class: 'ios-group-header' }, h('h2', null, 'Your location records')),
+      h('p', { class: 'ios-group-footer loc-records-note' }, `Only you can see these. They are deleted after ${ls.retentionDays} days; your time entries stay.`)),
     // Map tiles only around job sites, so a tile request never shows where you were off site — but
     // only when there ARE pinned sites to anchor to. With none, that gate would fetch nothing and
     // leave a blank map, so fall back to normal tiles around your own points (your own data, your
     // own device; tiles go to OSM with no referrer).
-    dayPoints.length ? miniMap({ h, height: 220, label: 'Map of your location records', center: centerOf(dayPoints), zoom: fitZoom(dayPoints), tilesNear: sites.length ? sites : null,
-      markers: dayPoints.map((p, i) => ({ lat: p.lat, lng: p.lng, kind: 'point', label: String(dayPoints.length - i), title: ui.fmtTime(p.at) })) }).el : null,
-    points.length ? [...byDay].map(([day, list]) => h('div', { class: 'stack loc-day' },
-      h('h3', { class: 'loc-dayhead' }, ui.fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' })),
-      h('div', { class: 'list' }, list.map((p) => h('div', { class: 'list-row' },
-        h('span', { class: 'num loc-time' }, ui.fmtTime(p.at)),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, SOURCE[p.source] || p.source || 'Location'), h('div', { class: 'meta' }, [near(p), p.accuracyM != null ? `±${p.accuracyM} m` : null].filter(Boolean).join(' · '))))))))
+    dayPoints.length ? h('div', { class: 'loc-map' }, miniMap({ h, height: 220, label: 'Map of your location records', center: centerOf(dayPoints), zoom: fitZoom(dayPoints), tilesNear: sites.length ? sites : null,
+      markers: dayPoints.map((p, i) => ({ lat: p.lat, lng: p.lng, kind: 'point', label: String(dayPoints.length - i), title: ui.fmtTime(p.at) })) }).el) : null,
+    points.length ? [...byDay].map(([day, list]) => ui.listGroup({ header: ui.fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' }), className: 'loc-day' },
+      list.map((p) => ui.listRow({ leading: h('span', { class: 'num loc-time' }, ui.fmtTime(p.at)), title: SOURCE[p.source] || p.source || 'Location',
+        subtitle: [near(p), p.accuracyM != null ? `±${p.accuracyM} m` : null].filter(Boolean).join(' · ') || null }))))
       : ui.empty({ icon: 'map-pin', title: 'No location records', text: state === 'granted' ? 'Records appear here when you clock in, travel and clock out.' : 'Nothing has been recorded about where you are.' }));
 }
 
@@ -171,9 +176,10 @@ export function settingsForm(ctx) {
   const pay = settings.payroll || {};
   const province = settings.company?.province || 'ON';
   const text = h('textarea', { class: 'input loc-policy-text', name: 'policyText', rows: 12, 'aria-label': 'Location policy text' }, ls.policyText || defaultPolicyText(settings.company?.name));
-  const form = h('form', { class: 'stack', onSubmit: (e) => { e.preventDefault(); submit(); } },
-    h('div', { class: 'card stack' },
-      h('h3', { style: { margin: 0 } }, 'Location while clocked in'),
+  const group = (title, ...kids) => h('section', { class: 'ios-group loc-settings', 'aria-label': title },
+    h('div', { class: 'ios-group-header' }, h('h2', null, title)), h('div', { class: 'ios-list loc-settings-body stack' }, kids));
+  const form = h('form', { class: 'loc-settings-form', onSubmit: (e) => { e.preventDefault(); submit(); } },
+    group('Location while clocked in',
       ui.field({ label: 'Use location on the time clock', name: 'enabled', type: 'checkbox', value: ls.enabled, span: true }),
       h('label', { class: 'field' }, h('span', null, 'Policy shown to each worker before their first clock-in'), text,
         h('span', { class: 'hint' }, 'Workers are asked again whenever you change this text, the live map, Automatic day or the retention period.')),
@@ -185,8 +191,7 @@ export function settingsForm(ctx) {
       ui.field({ label: 'Live crew map while clocked in (managers see each person\'s latest location)', name: 'liveCrewMap', type: 'checkbox', value: ls.liveCrewMap, span: true }),
       ui.field({ label: 'Workers may turn on Automatic day on their own phone (clocked in when they leave home on a work day, out when they get home)', name: 'autoDay', type: 'checkbox', value: ls.autoDay, span: true }),
       h('p', { class: 'muted loc-small', style: { margin: 0 } }, 'Off by default. Turning it on is a bigger privacy step: workers are told and asked again, and every view of the map is logged.')),
-    h('div', { class: 'card stack' },
-      h('h3', { style: { margin: 0 } }, 'Timesheets and payroll'),
+    group('Timesheets and payroll',
       ui.formGrid([
         { label: 'Overtime rule', name: 'otRule', type: 'select', value: pay.otRule || province, options: OT_RULE_CHOICES.map((c) => ({ value: c.id, label: c.label + (c.id === province ? ' (your province)' : '') })) },
         { label: 'Payroll week starts', name: 'weekStartsOn', type: 'select', value: String(pay.weekStartsOn ?? 1), options: [{ value: '1', label: 'Monday' }, { value: '0', label: 'Sunday' }] },
@@ -194,7 +199,7 @@ export function settingsForm(ctx) {
       ]),
       h('p', { class: 'muted loc-small', style: { margin: 0 } }, ruleText(otRule(pay.otRule || province))),
       otRule(pay.otRule || province).note ? h('p', { class: 'muted loc-small', style: { margin: 0 } }, otRule(pay.otRule || province).note) : null),
-    h('div', { class: 'row' }, h('span', { class: 'grow' }), ui.button('Save settings', { variant: 'primary', icon: 'check', type: 'submit' })));
+    ui.actionBar(ui.button('Save settings', { variant: 'primary', icon: 'check', type: 'submit', size: 'xl' })));
   function submit() {
     const v = ui.readForm(form);
     const next = {
@@ -224,13 +229,12 @@ export function crewMap(ctx) {
     const pts = crew.map((c) => ({ ...c, person: people.get(c.employeeId) }));
     const all = [...pts, ...sites];
     ui.clear(host).append(
-      h('p', { class: 'muted', style: { margin: 0 } }, `Latest location of each person clocked in now (last 12 hours). Nobody off the clock is shown. Views are logged.`),
+      h('p', { class: 'muted loc-map-note' }, `Latest location of each person clocked in now (last 12 hours). Nobody off the clock is shown. Views are logged.`),
       miniMap({ h, height: 320, label: 'Crew map', center: centerOf(all), zoom: fitZoom(all, 360, 320), tilesNear: sites.length ? sites : null,
         markers: [...sites.map((s) => ({ lat: s.lat, lng: s.lng, kind: 'site', title: jobs.get(s.id)?.number })), ...pts.map((p) => ({ lat: p.lat, lng: p.lng, kind: 'crew', label: ui.initials(p.person?.name), title: p.person?.name }))] }).el,
-      pts.length ? h('div', { class: 'list' }, pts.map((p) => h('div', { class: 'list-row' },
-        h('span', { class: 'avatar', style: { background: p.person?.color || '#5f5a51' } }, ui.initials(p.person?.name)),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, p.person?.name || 'Someone'), h('div', { class: 'meta' }, `${p.kind === 'travel' ? 'Travelling' : 'Working'}${jobs.get(p.jobId) ? ` · ${jobs.get(p.jobId).number}` : ''} · ${ui.fmtTime(p.at)}${p.accuracyM != null ? ` · ±${p.accuracyM} m` : ''}`)))))
-        : h('p', { class: 'muted' }, 'Nobody clocked in has a recent location.'));
+      ui.listGroup({ header: `On the clock · ${pts.length}`, footer: pts.length ? null : 'Nobody clocked in has a recent location.' }, pts.map((p) => ui.listRow({
+        leading: h('span', { class: 'avatar', style: { background: p.person?.color || '#5f5a51' } }, ui.initials(p.person?.name)),
+        title: p.person?.name || 'Someone', subtitle: `${p.kind === 'travel' ? 'Travelling' : 'Working'}${jobs.get(p.jobId) ? ` · ${jobs.get(p.jobId).number}` : ''} · ${ui.fmtTime(p.at)}${p.accuracyM != null ? ` · ±${p.accuracyM} m` : ''}` }))));
   };
   if (store.synced && app?.api) {
     app.api.get('/api/v1/location/live').then((r) => paint(r.crew || [])).catch((e) => { ui.clear(host).append(h('p', { class: 'muted' }, e.message || 'The crew map is not available.')); });

@@ -1,10 +1,13 @@
-// "Your day": one worker's day as a timeline of work, drives and supplier stops, with the km of
-// each drive and the gaps off the clock (an unpaid lunch at home). Automatic day fills it in by
-// itself (lib/auto-day.js); here the worker fixes anything: the job of a part, its times, merging
-// it into the part before, or deleting it. Entries made by the phone are marked "auto", and the
-// ones the worker changed "edited", for the foreman. Approved or locked entries are not changed here.
+// "Your day": one worker's day as a vertical timeline of drives (with km), supplier stops, work at
+// job sites and the unpaid gaps off the clock (a lunch at home). Automatic day fills it in by itself
+// (lib/auto-day.js); here the worker fixes anything. Tap a part: a sheet shows its job, times, km and
+// who recorded it, and lets the worker change the job (a picker sheet), change the times (the touching
+// part moves too), merge it into the part before, or delete it. Entries made by the phone are marked
+// "auto", and the ones the worker changed "edited", for the foreman. Approved or locked entries show
+// the same sheet read-only. The time clock (#/time) and Today both draw it.
 //
 //   renderDayTimeline(ctx, host, { date: 'YYYY-MM-DD', employeeId?, onDate?(date) })
+//   pickJobSheet(ctx, { title, jobs, current, allowNone, noneLabel, suggested }) -> Promise<id | '' | null>
 import { entryMinutes, kindOf, isCorrection } from './timesheet.js';
 import { costCodeFor } from './clock.js';
 import { locksFrom, isLocked, zoneFor } from './closing.js';
@@ -103,7 +106,44 @@ export function mergeIntoPrevious(entries, id) {
   };
 }
 
-/** Draw the timeline into `host` (cleared first). */
+/**
+ * Pick a job in a sheet: a search field when the list is long, the place the phone says you are on
+ * top, then the jobs (most-used first, as the caller ranked them). Resolves to a job id, '' for
+ * "no job", or null when closed without a choice. Rows carry data-pick="<id>".
+ */
+export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], current = null, allowNone = true, noneLabel = 'No job', noneSub = null, suggested = null } = {}) {
+  const { ui } = ctx;
+  const { h } = ui;
+  return new Promise((resolve) => {
+    let picked = null;
+    const list = h('div', { class: 'clk-pick' });
+    const label = (j) => [j.number, j.title].filter(Boolean).join(' · ');
+    const check = (id) => (current === id ? ui.icon('check', 18) : null);
+    const done = (id) => { picked = id; ui.haptic('selection'); sheet.close(); };
+    const row = (j, sub) => ui.listRow({ icon: 'briefcase', tone: 'orange', title: label(j), subtitle: sub || j.address || null, onClick: () => done(j.id), accessory: check(j.id), chevron: false, dataset: { pick: j.id } });
+    const here = suggested?.jobId ? jobs.find((j) => j.id === suggested.jobId) : null;
+    const paint = (q = '') => {
+      const n = q.trim().toLowerCase();
+      const rows = jobs.filter((j) => j.id !== here?.id || n).filter((j) => !n || `${label(j)} ${j.address || ''}`.toLowerCase().includes(n));
+      ui.clear(list).append(
+        here && !n ? ui.listGroup({ header: 'Where you are' }, row(here, suggested.text || 'You are at this job site')) : null,
+        ui.listGroup({ header: here && !n ? 'Other jobs' : null },
+          allowNone && !n ? ui.listRow({ icon: 'x', tone: 'gray', title: noneLabel, subtitle: noneSub, onClick: () => done(''), accessory: check(''), chevron: false, dataset: { pick: '' } }) : null,
+          rows.map((j) => row(j)),
+          !rows.length && n ? ui.listRow({ title: 'No open job matches', subtitle: 'Try a job number, name or street' }) : null));
+    };
+    paint();
+    const long = jobs.length > 6;
+    const sheet = ui.openSheet({
+      title, subtitle, detent: long ? 'large' : undefined,
+      body: h('div', { class: 'stack' }, long ? ui.searchField({ placeholder: 'Find a job', onInput: paint }) : null, list),
+      initialFocus: long ? 'input[type=search]' : null,
+      onClose: () => resolve(picked),
+    });
+  });
+}
+
+/** Draw the timeline into `host` (cleared first). On Today (no `onDate`) an empty day hides the host. */
 export function renderDayTimeline(ctx, host, { date, employeeId, onDate } = {}) {
   const { store, ui, auth } = ctx;
   const { h } = ui;
@@ -116,13 +156,15 @@ export function renderDayTimeline(ctx, host, { date, employeeId, onDate } = {}) 
   const rows = dayRows(mine(), day);
   const entries = rows.filter((r) => r.type === 'entry').map((r) => r.entry);
   const totals = dayTotals(entries);
-  const jobName = (id) => { const j = id ? store.get('jobs', id) : null; return j ? `${j.number} · ${j.title}` : null; };
+  const job = (id) => (id ? store.get('jobs', id) : null);
+  const jobName = (id) => { const j = job(id); return j ? `${j.number} · ${j.title}` : null; };
   const suppliers = new Map(supplierSites(store).map((s) => [s.id, s.name]));
   const supplierName = (id) => suppliers.get(id) || store.get('vendors', id)?.name || 'Supplier';
   const editable = (e) => (e.employeeId === auth.current().id || mgr) && !e.approved && !isLocked(locks, 'timeEntries', e, { zone });
   const jobs = store.list('jobs', (j) => ['lead', 'scheduled', 'in-progress', 'on-hold'].includes(j.status) || entries.some((e) => e.jobId === j.id))
     .sort((a, b) => String(a.number).localeCompare(String(b.number)));
   const edited = (e) => (e.source === 'auto' ? { autoEdited: true } : {});
+  const dayLabel = day === ui.today() ? 'Today' : ui.fmtDate(day, { weekday: 'short', month: 'short', day: 'numeric' });
 
   const setJob = (e, jobId) => {
     store.update('timeEntries', e.id, { jobId: jobId || null, costCodeId: costCodeFor(store, jobId || null), autoPending: false, ...edited(e) }, { summary: 'changed the job in Your day' });
@@ -159,48 +201,103 @@ export function renderDayTimeline(ctx, host, { date, employeeId, onDate } = {}) 
     ui.toast('Deleted', 'success');
   };
 
+  // What a part is, in words and as a coloured node on the line.
   const what = (e) => (e.supplierId ? `At ${supplierName(e.supplierId)}` : kindOf(e) === 'travel' ? 'Drive' : 'Work');
-  const icon = (e) => (e.supplierId ? 'box' : kindOf(e) === 'travel' ? 'truck' : 'wrench');
-  const row = (e, i) => {
+  const look = (e) => (e.supplierId ? { icon: 'box', tone: 'purple' } : kindOf(e) === 'travel' ? { icon: 'truck', tone: 'blue' } : { icon: 'wrench', tone: 'green' });
+  const span = (e) => `${ui.fmtTime(e.clockIn)} – ${e.clockOut ? ui.fmtTime(e.clockOut) : 'now'}`;
+  const forJob = (e) => {
+    const j = job(e.jobId);
+    if (j) return e.supplierId ? `For ${j.number} · ${j.title}` : j.title;
+    return e.autoPending ? 'Goes to your next job' : 'No job';
+  };
+  const title = (e) => {
+    const j = job(e.jobId);
+    if (e.supplierId) return what(e);
+    if (kindOf(e) === 'travel') return j ? `Drive to ${j.number}` : e.autoPending ? 'Drive to your next job' : 'Drive';
+    return j ? `Work at ${j.number}` : 'Work';
+  };
+  const tags = (e) => [
+    Number.isFinite(e.distanceM) ? h('span', { class: 'day-km num' }, fmtKm(e.distanceM)) : null,
+    e.source === 'auto' ? ui.badge('auto', 'info') : null,
+    e.autoEdited ? ui.badge('edited', 'neutral') : null,
+    e.approved ? ui.badge('approved', 'success') : null,
+    e.autoCheck === 'no-end' ? ui.badge('check the end', 'warning') : null,
+  ].filter(Boolean);
+
+  /** One part, in a sheet: its facts and, when it can change, the ways to fix it. */
+  const partSheet = (e, i) => {
     const can = editable(e);
     const prev = entries[i - 1];
-    const label = `${what(e)} ${ui.fmtTime(e.clockIn)}`;
-    const jobSel = can ? h('select', { class: 'input day-job', 'aria-label': `Job for ${label}`, onChange: (ev) => setJob(e, ev.target.value) },
-      h('option', { value: '', selected: !e.jobId }, e.autoPending ? 'Goes to your next job' : 'No job'),
-      jobs.map((j) => h('option', { value: j.id, selected: j.id === e.jobId }, `${j.number} · ${j.title}`))) : null;
-    return h('li', { class: ['day-row', kindOf(e) === 'travel' ? 'travel' : 'work', e.clockOut ? null : 'open', e.autoCheck ? 'check' : null], dataset: { entry: e.id } },
-      h('span', { class: 'day-icon', 'aria-hidden': 'true' }, ui.icon(icon(e), 18)),
-      h('div', { class: 'day-main' },
-        h('div', { class: 'day-head' },
-          h('strong', null, what(e)),
-          h('span', { class: 'num muted' }, `${ui.fmtTime(e.clockIn)} – ${e.clockOut ? ui.fmtTime(e.clockOut) : 'now'} · ${fmtDuration(entryMinutes(e))}`),
-          Number.isFinite(e.distanceM) ? h('span', { class: 'num day-km' }, fmtKm(e.distanceM)) : null,
-          e.source === 'auto' ? ui.badge('auto', 'info') : null,
-          e.autoEdited ? ui.badge('edited', 'neutral') : null,
-          e.approved ? ui.badge('approved', 'success') : null),
-        can ? jobSel : h('div', { class: 'muted' }, jobName(e.jobId) || (e.autoPending ? 'Goes to your next job' : 'No job')),
-        e.autoCheck === 'no-end' ? h('p', { class: 'day-warn' }, ui.icon('alert', 14), ' The phone never saw you get home. Check when this ended.') : null,
-        can ? h('div', { class: 'row day-actions' },
-          ui.button('Times', { size: 'sm', variant: 'ghost', icon: 'clock', onClick: () => timesSheet(e) }),
-          prev && prev.clockOut === e.clockIn && editable(prev) ? ui.button('Merge with the part before', { size: 'sm', variant: 'ghost', icon: 'chevron-up', onClick: () => merge(e) }) : null,
-          e.clockOut ? ui.button('Delete', { size: 'sm', variant: 'ghost danger', icon: 'trash', onClick: () => remove(e) }) : null) : null));
+    const canMerge = can && prev && prev.clockOut === e.clockIn && editable(prev);
+    const j = job(e.jobId);
+    const recorded = e.source === 'auto' ? (e.autoEdited ? 'Your phone · you changed it' : 'Your phone (Automatic day)') : 'Clocked by hand';
+    const why = e.approved ? 'Approved: ask the office if something is wrong.' : can ? null : 'Locked for payroll: ask the office to add a correction.';
+    const s = ui.openSheet({
+      title: what(e), subtitle: `${dayLabel} · ${span(e)} · ${fmtDuration(entryMinutes(e))}`,
+      body: h('div', { class: 'stack day-sheet' },
+        e.autoCheck === 'no-end' ? h('p', { class: 'day-warn' }, ui.icon('alert', 16), h('span', null, 'The phone never saw you get home. Check when this part ended.')) : null,
+        ui.listGroup({ footer: why },
+          ui.listRow({ icon: 'briefcase', tone: 'orange', title: e.supplierId ? 'Billed to' : 'Job', value: j ? j.number : e.autoPending ? 'Next job' : 'None', subtitle: j ? j.title : e.autoPending ? 'Goes to the next job you reach' : null,
+            onClick: can ? async () => {
+              s.close();
+              const id = await pickJobSheet(ctx, { title: e.supplierId ? 'Bill this stop to' : kindOf(e) === 'travel' ? 'Bill this drive to' : 'Which job?', jobs, current: e.jobId || '', noneLabel: e.autoPending ? 'Goes to your next job' : 'No job' });
+              if (id != null && id !== (e.jobId || '')) setJob(e, id);
+            } : null, dataset: { partAction: 'job' } }),
+          ui.listRow({ icon: 'clock', tone: 'blue', title: 'Times', subtitle: `${span(e)} · ${fmtDuration(entryMinutes(e))}`, value: can ? 'Change' : null, onClick: can ? () => { s.close(); timesSheet(e); } : null, dataset: { partAction: 'times' } }),
+          Number.isFinite(e.distanceM) ? ui.listRow({ icon: 'navigation', tone: 'teal', title: 'Distance', value: fmtKm(e.distanceM) }) : null,
+          Number(e.breakMins) ? ui.listRow({ icon: 'coffee', tone: 'gray', title: 'Break', value: fmtDuration(e.breakMins) }) : null,
+          ui.listRow({ icon: e.source === 'auto' ? 'zap' : 'user', tone: e.source === 'auto' ? 'amber' : 'gray', title: 'Recorded by', subtitle: recorded }),
+          e.approved ? ui.listRow({ icon: 'check', tone: 'green', title: 'Approved', value: e.approvedAt ? ui.fmtDate(e.approvedAt, { month: 'short', day: 'numeric' }) : null }) : null),
+        canMerge || (can && e.clockOut) ? ui.listGroup({ footer: canMerge ? `Merging joins it to the ${what(prev).toLowerCase()} from ${ui.fmtTime(prev.clockIn)}, as one part.` : null },
+          canMerge ? ui.listRow({ icon: 'chevron-up', tone: 'gray', title: 'Merge with the part before', onClick: () => { s.close(); merge(e); }, chevron: false, dataset: { partAction: 'merge' } }) : null,
+          can && e.clockOut ? ui.listRow({ title: 'Delete this part', danger: true, onClick: () => { s.close(); remove(e); }, dataset: { partAction: 'delete' } }) : null) : null),
+    });
+  };
+
+  const part = (e, i) => {
+    const { icon, tone } = look(e);
+    const t = tags(e);
+    return h('li', { class: ['day-row', kindOf(e) === 'travel' ? 'travel' : 'work', e.supplierId ? 'supplier' : null, e.clockOut ? null : 'open', e.autoCheck ? 'check' : null], dataset: { entry: e.id } },
+      h('button', { type: 'button', class: 'day-part', onClick: () => partSheet(e, i) },
+        h('span', { class: ['day-node', `tone-${tone}`], 'aria-hidden': 'true' }, ui.icon(icon, 16)),
+        h('span', { class: 'day-main' },
+          h('span', { class: 'day-title' }, title(e)),
+          h('span', { class: 'day-sub num' }, span(e)),
+          h('span', { class: 'day-job' }, forJob(e)),
+          t.length ? h('span', { class: 'day-tags' }, t) : null),
+        h('span', { class: 'day-value num' }, e.clockOut ? fmtDuration(entryMinutes(e)) : h('span', { class: 'day-now' }, 'now')),
+        h('span', { class: 'day-chev', 'aria-hidden': 'true' }, ui.icon('chevron-right', 16))));
   };
   const gap = (g) => h('li', { class: 'day-row gap' },
-    h('span', { class: 'day-icon', 'aria-hidden': 'true' }, ui.icon('home', 18)),
-    h('div', { class: 'day-main' }, h('div', { class: 'day-head' }, h('span', { class: 'muted' }, 'Off the clock'),
-      h('span', { class: 'num muted' }, `${ui.fmtTime(g.start)} – ${ui.fmtTime(g.end)} · ${fmtDuration((Date.parse(g.end) - Date.parse(g.start)) / MIN)}`))));
+    h('div', { class: 'day-part' },
+      h('span', { class: 'day-node', 'aria-hidden': 'true' }, ui.icon('home', 14)),
+      h('span', { class: 'day-main' },
+        h('span', { class: 'day-title' }, 'Off the clock'),
+        h('span', { class: 'day-sub' }, `${ui.fmtTime(g.start)} – ${ui.fmtTime(g.end)} · unpaid`)),
+      h('span', { class: 'day-value num' }, fmtDuration((Date.parse(g.end) - Date.parse(g.start)) / MIN))));
+  const last = entries.at(-1);
+  const end = last ? h('li', { class: 'day-end', 'aria-hidden': 'true' },
+    h('span', { class: 'day-end-dot' }), h('span', null, last.clockOut ? `Clocked out ${ui.fmtTime(last.clockOut)}` : 'Still on the clock')) : null;
 
+  const nav = onDate ? h('div', { class: 'day-nav' },
+    ui.button('', { size: 'sm', variant: 'ghost', icon: 'chevron-left', title: 'Day before', onClick: () => onDate(shiftDay(day, -1)) }),
+    h('span', { class: 'day-date' }, dayLabel),
+    ui.button('', { size: 'sm', variant: 'ghost', icon: 'chevron-right', title: 'Day after', disabled: day >= ui.today(), onClick: () => onDate(shiftDay(day, 1)) })) : null;
+  const stat = (label, value, cls) => h('div', { class: ['day-stat', cls] }, h('span', { class: 'day-stat-label' }, label), h('span', { class: 'day-stat-value num' }, value));
+
+  if (!entries.length && !onDate) { ui.clear(host).hidden = true; return host; }
   let n = 0;
-  ui.clear(host).append(h('section', { class: 'card day-timeline', 'aria-label': 'Your day' },
-    h('div', { class: 'row day-top' },
-      h('h2', { class: 'grow', style: { margin: 0 } }, 'Your day'),
-      onDate ? ui.button('', { size: 'sm', variant: 'ghost', icon: 'chevron-left', title: 'Day before', onClick: () => onDate(shiftDay(day, -1)) }) : null,
-      h('span', { class: 'day-date' }, day === ui.today() ? 'Today' : ui.fmtDate(day, { weekday: 'short', month: 'short', day: 'numeric' })),
-      onDate && day < ui.today() ? ui.button('', { size: 'sm', variant: 'ghost', icon: 'chevron-right', title: 'Day after', onClick: () => onDate(shiftDay(day, 1)) }) : null),
-    entries.length ? h('p', { class: 'muted day-totals', style: { margin: 0 } },
-      `Work ${fmtDuration(totals.work)} · Travel ${fmtDuration(totals.travel)}${totals.distanceM ? ` · ${fmtKm(totals.distanceM)}` : ''}`) : null,
-    entries.length
-      ? h('ol', { class: 'day-list' }, rows.map((r) => (r.type === 'gap' ? gap(r) : row(r.entry, n++))))
-      : h('p', { class: 'muted', style: { margin: 0 } }, 'Nothing recorded on this day.')));
+  host.hidden = false;
+  ui.clear(host).append(h('section', { class: 'ios-group prominent day-timeline', 'aria-label': 'Your day' },
+    h('div', { class: 'ios-group-header day-top' }, h('h2', null, 'Your day'), nav),
+    h('div', { class: 'ios-list day-card' },
+      entries.length ? h('div', { class: 'day-totals', role: 'group', 'aria-label': 'Totals for the day' },
+        stat('Work', fmtDuration(totals.work), 'work'),
+        stat('Travel', fmtDuration(totals.travel), 'travel'),
+        stat('Driven', totals.distanceM ? fmtKm(totals.distanceM) : '—', 'km')) : null,
+      entries.length
+        ? h('ol', { class: 'day-list' }, rows.map((r) => (r.type === 'gap' ? gap(r) : part(r.entry, n++))), end)
+        : h('p', { class: 'day-empty' }, day === ui.today() ? 'Nothing recorded today. Your drives, stops and work show here as the day goes.' : `Nothing recorded on ${dayLabel}.`)),
+    entries.some(editable) ? h('p', { class: 'ios-group-footer' }, 'Tap a part to change its job or times, merge it with the part before, or delete it.') : null));
   return host;
 }
