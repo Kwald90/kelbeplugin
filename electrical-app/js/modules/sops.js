@@ -2,11 +2,14 @@
 // job-standard fields filled in is a region-specific "job standard" (docs/releases/job-standards.md):
 // a work-type playbook that bundles a material list, breakers & panel, wire/connection specs and a
 // task list, and that the office can apply to a job. Existing safety SOPs are untouched.
+// Apple-style (docs/ux/flow-guide.md): library = search + segments + inset rows by category; a SOP is
+// read step by step with "I've read it" in the action bar; the editor saves from the action bar.
 import { ROLES } from '../auth.js';
 import { PROVINCES, provinceName } from '../lib/tax.js';
 import { BREAKER_TYPES, breakerTypeLabel, listBreakerTemplates, listPanelTemplates } from '../lib/panel-templates.js';
 import { isStandard, filterStandards, visibleRequirements, standardProvinces, standardAuthority } from '../lib/job-standards.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
+import { loadCss, pickerSheet } from '../lib/planning-ui.js';
 
 // The document revision. The server owns a record's `version` (its row counter), so SOPs use
 // `revision`; acknowledgements made before that change still carry `version`.
@@ -48,6 +51,7 @@ export default {
   group: 'field',
   perm: 'sops',
   render(root, ctx) {
+    loadCss('css/planning.css');
     const { params } = ctx;
     if (params[0] === 'new') return editor(root, ctx, null);
     if (params[0] && params[1] === 'edit') return editor(root, ctx, ctx.store.get('sops', params[0]));
@@ -62,79 +66,84 @@ function library(root, ctx) {
   let q = '';
   let view = ctx.query.view === 'standards' ? 'standards' : 'procedures';
   let region = companyProvince(store);
-  const body = h('div', { class: 'stack' });
+  const body = h('div', { class: 'sop-library' });
+  const segHost = h('div');
+  const canWrite = auth.isManager() && !ctx.readOnly;
 
-  const procedureCards = (me) => {
+  const readBadge = (mine, iAcked) => (mine ? (iAcked ? ui.badge('Read', 'success') : ui.badge('To read', 'warning')) : null);
+
+  const procedureRow = (s, me) => {
+    const p = ackProgress(store, s);
+    const mine = (s.requiredRoles || []).includes(me.role) || !(s.requiredRoles || []).length;
+    return ui.listRow({
+      icon: 'book', tone: s.category === 'Safety' ? 'red' : 'orange', title: s.title, href: `#/sops/${s.id}`, dataset: { sop: s.id },
+      subtitle: `v${sopRev(s)} · ${(s.steps || []).length} steps · ${p.done} of ${p.total} acknowledged`,
+      badge: readBadge(mine, p.ids.has(me.id)),
+    });
+  };
+
+  const standardRow = (s, me) => {
+    const p = ackProgress(store, s);
+    return ui.listRow({
+      icon: 'layers', tone: 'purple', title: s.jobType || s.title, href: `#/sops/${s.id}`, dataset: { sop: s.id }, multiline: true,
+      subtitle: [regionLabel(s), s.scale, `${(s.materials || []).length} materials · ${(s.breakers || []).length} breakers · ${(s.tasks || []).length} tasks`].filter(Boolean).join(' · '),
+      badge: readBadge(true, p.ids.has(me.id)),
+    });
+  };
+
+  const procedures = (me) => {
     const sops = store.list('sops').filter((s) => !isStandard(s))
       .filter((s) => !q || `${s.title} ${s.category} ${(s.steps || []).map((x) => x.text).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
     if (!sops.length) {
-      body.append(ui.empty({ icon: 'book', title: q ? 'No SOPs match' : 'No SOPs yet', text: 'Write down how your crew does things, step by step.',
-        action: auth.isManager() ? ui.button('New SOP', { variant: 'primary', icon: 'plus', onClick: () => nav('sops/new') }) : null }));
+      body.append(ui.empty({ icon: 'book', title: q ? 'No SOPs match' : 'No SOPs yet', text: q ? 'Try a word from the title or a step.' : 'Write down how your crew does things, step by step.',
+        action: canWrite && !q ? ui.button('New SOP', { variant: 'primary', icon: 'plus', onClick: () => nav('sops/new') }) : null }));
       return;
     }
     const groups = {};
     for (const s of sops) (groups[s.category || 'General'] ||= []).push(s);
     for (const cat of Object.keys(groups).sort()) {
-      body.append(h('h2', { class: 'section' }, cat));
       // The ones this person opens most lead each category; the rest by title.
-      body.append(h('div', { class: 'grid' }, rankByUse('sops', groups[cat].sort((a, b) => a.title.localeCompare(b.title))).map((s) => sopCard(s, me))));
+      body.append(ui.listGroup({ header: `${cat} · ${groups[cat].length}` }, rankByUse('sops', groups[cat].sort((a, b) => a.title.localeCompare(b.title))).map((s) => procedureRow(s, me))));
     }
   };
 
-  const sopCard = (s, me) => {
-    const p = ackProgress(store, s);
-    const mine = (s.requiredRoles || []).includes(me.role) || !(s.requiredRoles || []).length;
-    const iAcked = p.ids.has(me.id);
-    return h('a', { class: 'card click sop-card', href: `#/sops/${s.id}` },
-      h('div', { class: 'row' }, ui.badge(`v${sopRev(s)}`, 'neutral'), h('span', { class: 'muted' }, `${(s.steps || []).length} steps`),
-        h('span', { class: 'grow' }), mine ? (iAcked ? ui.badge('Read', 'success') : ui.badge('To read', 'warning')) : null),
-      h('h3', null, s.title),
-      h('div', { class: 'meta muted' }, `${p.done} of ${p.total} acknowledged`),
-      h('div', { class: 'progress' }, h('i', { style: { width: `${p.total ? (p.done / p.total) * 100 : 0}%` } })));
-  };
-
-  const standardCard = (s, me) => {
-    const p = ackProgress(store, s);
-    const iAcked = p.ids.has(me.id);
-    const counts = [`${(s.materials || []).length} materials`, `${(s.breakers || []).length} breakers`, `${(s.tasks || []).length} tasks`];
-    return h('a', { class: 'card click sop-card', href: `#/sops/${s.id}` },
-      h('div', { class: 'row' }, ui.badge(`v${sopRev(s)}`, 'neutral'), s.scale ? ui.badge(s.scale, 'accent') : null,
-        h('span', { class: 'grow' }), iAcked ? ui.badge('Read', 'success') : ui.badge('To read', 'warning')),
-      h('h3', null, s.jobType || s.title),
-      h('div', { class: 'meta muted' }, ui.icon('map-pin', 14), ' ', regionLabel(s)),
-      h('div', { class: 'meta muted' }, counts.join(' · ')));
-  };
-
-  const standardCards = (me) => {
+  const standards = (me) => {
+    const provincesInUse = [...new Set(store.list('sops').filter(isStandard).flatMap(standardProvinces))].sort();
+    const home = companyProvince(store);
+    const options = [{ id: home, title: `${provinceName(home)} (your province)` }, { id: 'all', title: 'All regions' },
+      ...provincesInUse.filter((p) => p !== home).map((p) => ({ id: p, title: provinceName(p) }))];
+    const current = options.find((o) => String(o.id) === String(region));
+    body.append(ui.listGroup({}, ui.listRow({ icon: 'map-pin', tone: 'red', title: 'Region', value: current ? current.title : region, onClick: async () => {
+      const v = await pickerSheet(ui, { title: 'Show standards for', current: region, items: options.map((o) => ({ ...o, icon: 'map-pin', tone: 'red' })) });
+      if (v) { region = v; draw(); }
+    } })));
     const rows = filterStandards(store.list('sops'), { province: region === 'all' ? null : region, q });
     if (!rows.length) {
       body.append(ui.empty({ icon: 'book', title: q ? 'No job standards match' : 'No job standards yet',
         text: 'A job standard is a work-type playbook: material list, breakers, specs and tasks for an RTM hookup, hot tub, panel change, and so on. Look up your job, have your material list, good to go.',
-        action: auth.isManager() ? ui.button('New job standard', { variant: 'primary', icon: 'plus', onClick: () => nav('sops/new?standard=1') }) : null }));
+        action: canWrite && !q ? ui.button('New job standard', { variant: 'primary', icon: 'plus', onClick: () => nav('sops/new?standard=1') }) : null }));
       return;
     }
-    const provincesInUse = [...new Set(store.list('sops').filter(isStandard).flatMap(standardProvinces))].sort();
-    const options = [{ value: companyProvince(store), label: `${provinceName(companyProvince(store))} (your province)` },
-      { value: 'all', label: 'All regions' }, ...provincesInUse.filter((p) => p !== companyProvince(store)).map((p) => ({ value: p, label: provinceName(p) }))];
-    const regionSel = h('select', { class: 'input', 'aria-label': 'Region', onChange: (e) => { region = e.target.value; draw(); } },
-      options.map((o) => h('option', { value: o.value, selected: String(o.value) === String(region) }, o.label)));
-    body.append(h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } }, h('span', { class: 'muted' }, 'Region'), regionSel));
-    body.append(h('div', { class: 'grid' }, rankByUse('sops', rows).map((s) => standardCard(s, me))));
+    body.append(ui.listGroup({ header: `${rows.length} standard${rows.length === 1 ? '' : 's'}` }, rankByUse('sops', rows).map((s) => standardRow(s, me))));
   };
 
   const draw = () => {
     ui.clear(body);
     const me = auth.current();
-    body.append(ui.tabs([{ id: 'procedures', label: 'Procedures' }, { id: 'standards', label: 'Job standards' }], view, (id) => { view = id; draw(); }));
-    if (view === 'standards') standardCards(me);
-    else procedureCards(me);
+    const all = store.list('sops');
+    const nStd = all.filter(isStandard).length;
+    ui.clear(segHost).append(ui.segmented([{ id: 'procedures', label: 'Procedures', count: all.length - nStd }, { id: 'standards', label: 'Job standards', count: nStd }], view, (id) => { view = id; draw(); }, { label: 'Which SOPs', className: 'pl-seg' }));
+    if (view === 'standards') standards(me);
+    else procedures(me);
+    const label = bar.querySelector('.btn span:last-child');
+    if (label) label.textContent = view === 'standards' ? 'New job standard' : 'New SOP';
   };
 
+  const bar = canWrite ? ui.actionBar({ label: 'New SOP', icon: 'plus', onClick: () => nav(view === 'standards' ? 'sops/new?standard=1' : 'sops/new') }) : h('span');
   root.append(ui.page({
-    title: 'SOPs', subtitle: 'How we do things, step by step',
-    actions: [ui.searchBox('Search SOPs and standards', (v) => { q = v; draw(); }),
-      auth.isManager() ? ui.button('New SOP', { variant: 'primary', icon: 'plus', onClick: () => nav(view === 'standards' ? 'sops/new?standard=1' : 'sops/new') }) : null].filter(Boolean),
-  }, body));
+    title: 'SOPs', subtitle: 'How we do things, step by step', className: 'is-reading sop-page',
+    search: ui.searchField({ placeholder: 'SOPs, steps and standards', label: 'Search SOPs and standards', onInput: (v) => { q = v; draw(); } }),
+  }, segHost, body, bar));
   draw();
   return store.on('sops', draw);
 }
@@ -142,45 +151,33 @@ function library(root, ctx) {
 /** The crew-safe standard sections (region requirements, specs, breakers & panel, materials, tasks). */
 function standardSections(ctx, sop) {
   const { store, ui, auth } = ctx;
-  const { h } = ui;
   const showMoney = auth.seesMoney();
   const out = [];
   const reqs = visibleRequirements(sop, { province: companyProvince(store) });
   if (reqs.length) {
-    out.push(h('div', { class: 'card', style: { borderLeft: '4px solid var(--warning, #b8860b)' } },
-      h('h3', null, ui.icon('info', 16), ' Region requirements'),
-      h('ul', { class: 'sop-reqs' }, reqs.map((r) => h('li', null,
-        r.province || r.authority ? h('strong', null, [r.province, r.authority].filter(Boolean).join(' · ') + ': ') : null, r.text)))));
+    out.push(ui.listGroup({ header: 'Region requirements', className: 'sop-reqs-group' }, reqs.map((r) => ui.listRow({
+      icon: 'alert', tone: 'orange', multiline: true, title: r.text, subtitle: [r.province, r.authority].filter(Boolean).join(' · ') || 'Everywhere' }))));
   }
   if ((sop.specs || []).length) {
-    out.push(...ui.section('Specs', h('div', { class: 'list' }, sop.specs.filter((s) => s.label || s.value).map((s) => h('div', { class: 'list-row' },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, s.label || ''), h('div', { class: 'meta muted' }, s.value || '')))))));
+    out.push(ui.listGroup({ header: 'Specs' }, sop.specs.filter((s) => s.label || s.value).map((s) => ui.listRow({ title: s.label || '', subtitle: s.value || null, multiline: true }))));
   }
   if ((sop.breakers || []).length || sop.panelTemplateId) {
     const preset = sop.panelTemplateId ? listPanelTemplates(store.settings()).find((p) => p.id === sop.panelTemplateId) : null;
-    out.push(...ui.section('Breakers & panel',
-      preset ? h('p', { class: 'muted' }, `Panel: ${preset.label}`) : null,
-      h('div', { class: 'list' }, (sop.breakers || []).map((b) => h('div', { class: 'list-row' },
-        ui.badge(breakerTypeLabel(b.breakerType), 'neutral'),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, `${b.qty || 1} × ${b.poles || 1}P ${b.amps ? b.amps + 'A' : ''}`.trim()),
-          b.note ? h('div', { class: 'meta muted' }, b.note) : null))))));
+    out.push(ui.listGroup({ header: 'Breakers & panel' },
+      preset ? ui.listRow({ icon: 'panel', tone: 'gray', title: 'Panel', value: preset.label }) : null,
+      (sop.breakers || []).map((b) => ui.listRow({ icon: 'zap', tone: 'amber', title: `${b.qty || 1} × ${b.poles || 1}P ${b.amps ? b.amps + 'A' : ''}`.trim(), subtitle: b.note || null, badge: ui.badge(breakerTypeLabel(b.breakerType), 'neutral') }))));
   }
   if ((sop.materials || []).length) {
     const items = new Map(store.list('items').map((i) => [i.id, i]));
-    out.push(...ui.section('Materials',
-      h('div', { class: 'list' }, sop.materials.map((m) => {
-        const item = m.itemId ? items.get(m.itemId) : null;
-        const cost = showMoney && item && Number.isFinite(Number(item.costCents)) ? ui.fmtMoney(Math.round(item.costCents * (Number(m.qty) || 0))) : null;
-        return h('div', { class: 'list-row' },
-          h('div', { class: 'grow' }, h('div', { class: 'title' }, `${m.qty ?? ''} ${m.unit || ''} ${m.name || item?.name || 'Material'}`.trim()),
-            m.note ? h('div', { class: 'meta muted' }, m.note) : null),
-          cost ? h('span', { class: 'num muted' }, cost) : null);
-      }))));
+    out.push(ui.listGroup({ header: 'Materials' }, sop.materials.map((m) => {
+      const item = m.itemId ? items.get(m.itemId) : null;
+      const cost = showMoney && item && Number.isFinite(Number(item.costCents)) ? ui.fmtMoney(Math.round(item.costCents * (Number(m.qty) || 0))) : null;
+      return ui.listRow({ icon: 'box', tone: 'teal', title: `${m.qty ?? ''} ${m.unit || ''} ${m.name || item?.name || 'Material'}`.trim(), subtitle: m.note || null, value: cost });
+    })));
   }
   if ((sop.tasks || []).length) {
-    out.push(...ui.section('Task list', h('div', { class: 'list' }, sop.tasks.filter((t) => t.title).map((t) => h('div', { class: 'list-row' },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, t.title),
-        h('div', { class: 'meta muted' }, [t.phaseName, t.estHours ? `${t.estHours} h` : null, t.requiresPhoto ? 'photo' : null].filter(Boolean).join(' · '))))))));
+    out.push(ui.listGroup({ header: 'Task list' }, sop.tasks.filter((t) => t.title).map((t) => ui.listRow({
+      icon: 'check', tone: 'blue', title: t.title, subtitle: [t.phaseName, t.estHours ? `${t.estHours} h` : null, t.requiresPhoto ? 'photo' : null].filter(Boolean).join(' · ') || null }))));
   }
   return out;
 }
@@ -189,7 +186,8 @@ function reader(root, ctx, id) {
   const { store, ui, auth, nav } = ctx;
   const { h } = ui;
   const sop = store.get('sops', id);
-  if (!sop) { root.append(ui.page({ title: 'SOP' }, ui.empty({ icon: 'book', title: 'SOP not found', action: ui.button('Back to SOPs', { href: '#/sops' }) }))); return; }
+  const back = { href: '#/sops', label: 'SOPs' };
+  if (!sop) { root.append(ui.page({ title: 'SOP', back }, ui.empty({ icon: 'book', title: 'SOP not found', action: ui.button('Back to SOPs', { href: '#/sops' }) }))); return; }
   const standard = isStandard(sop);
   const me = auth.current();
   const p = ackProgress(store, sop);
@@ -207,48 +205,56 @@ function reader(root, ctx, id) {
     }, h('span', { class: 'sop-num' }, String(i + 1)), h('span', { class: 'sop-text' }, s.text), h('span', { class: 'sop-tick' }, ui.icon('check', 22))));
     return li;
   }));
-  const ackBtn = ui.button(iAcked ? `You acknowledged v${sopRev(sop)}` : `I've read and understood v${sopRev(sop)}`, {
-    variant: iAcked ? 'secondary' : 'primary', size: 'lg', icon: iAcked ? 'check' : null, disabled: true,
-    onClick: () => {
-      const cur = store.get('sops', id);
-      if ((cur.acks || []).some((a) => a.employeeId === me.id && ackRev(a) === sopRev(cur))) return;
-      store.update('sops', id, { acks: [...(cur.acks || []), { employeeId: me.id, revision: sopRev(cur), at: new Date().toISOString() }] }, { summary: `${me.name} acknowledged ${cur.title} v${sopRev(cur)}` });
-      ui.toast('Acknowledged', 'success');
-      ctx.route();
-    },
-  });
+  const ack = () => {
+    const cur = store.get('sops', id);
+    if ((cur.acks || []).some((a) => a.employeeId === me.id && ackRev(a) === sopRev(cur))) return;
+    store.update('sops', id, { acks: [...(cur.acks || []), { employeeId: me.id, revision: sopRev(cur), at: new Date().toISOString() }] }, { summary: `${me.name} acknowledged ${cur.title} v${sopRev(cur)}` });
+    ui.toast('Acknowledged', 'success');
+    ctx.route();
+  };
+  const bar = ui.actionBar({ label: iAcked ? `You acknowledged v${sopRev(sop)}` : `I've read and understood v${sopRev(sop)}`, icon: 'check',
+    variant: iAcked ? 'tinted' : 'primary', disabled: true, onClick: ack, dataset: { primary: 'acknowledge' } });
+  const ackBtn = bar.querySelector('.btn.xl');
+  ackBtn.classList.add('sop-ack');
   if (!iAcked && !(sop.steps || []).length) ackBtn.disabled = !me.id;
 
   const ackAt = Object.fromEntries(ackedCurrent(sop).map((a) => [a.employeeId, a.at]));
-  const who = h('div', { class: 'list' }, p.people.length ? p.people.map((e) => h('div', { class: 'list-row' },
-    h('span', { class: 'avatar', style: { background: e.color || '#5f5a51' } }, ui.initials(e.name)),
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, e.name), h('div', { class: 'meta' }, ROLES[e.role]?.label || e.role)),
-    p.ids.has(e.id) ? h('span', { class: 'row' }, ui.badge('Acknowledged', 'success'), h('span', { class: 'meta muted' }, ui.fmtDate(ackAt[e.id]))) : ui.badge('Not yet', 'warning'))) : h('div', { class: 'list-row muted' }, 'No one is assigned this SOP.'));
+  const who = ui.listGroup({ header: `Acknowledgements for v${sopRev(sop)} · ${p.done}/${p.total}`, className: 'no-print' },
+    p.people.length ? p.people.map((e) => ui.listRow({
+      leading: h('span', { class: 'avatar avatar-sm', style: { background: e.color || '#5f5a51' }, 'aria-hidden': 'true' }, ui.initials(e.name)),
+      title: e.name, subtitle: ROLES[e.role]?.label || e.role,
+      badge: p.ids.has(e.id) ? ui.badge('Acknowledged', 'success') : ui.badge('Not yet', 'warning'),
+      value: p.ids.has(e.id) ? ui.fmtDate(ackAt[e.id]) : null,
+    })) : ui.listRow({ title: 'No one is assigned this SOP.' }));
 
+  const canWrite = auth.isManager() && !ctx.readOnly;
   root.append(ui.page({
-    title: sop.jobType || sop.title,
+    title: sop.jobType || sop.title, back, className: 'is-reading sop-page',
     subtitle: standard
       ? `Job standard · ${regionLabel(sop)} · version ${sopRev(sop)}`
       : `${sop.category || 'General'} · version ${sopRev(sop)} · ${(sop.requiredRoles || []).map((r) => ROLES[r]?.label || r).join(', ') || 'Everyone'}`,
-    actions: [
-      ui.button('All SOPs', { variant: 'ghost', icon: 'chevron-left', href: '#/sops' }),
-      ui.button('Print', { icon: 'printer', onClick: () => print() }),
-      auth.isManager() ? ui.button('Edit', { icon: 'edit', onClick: () => nav(`sops/${id}/edit`) }) : null,
+    trailing: [
+      ui.navButton({ icon: 'printer', label: 'Print', onClick: () => print() }),
+      canWrite ? ui.navButton({ text: 'Edit', label: `Edit ${sop.jobType || sop.title}`, onClick: () => nav(`sops/${id}/edit`) }) : null,
     ].filter(Boolean),
   },
-  standard ? h('div', { class: 'stack' }, ...standardSections(ctx, sop)) : null,
-  (sop.steps || []).length ? h('h2', { class: 'section' }, 'Steps') : null,
-  h('p', { class: 'muted no-print' }, iAcked ? 'You have acknowledged this version.' : 'Tap each step as you read it, then acknowledge at the bottom.'),
+  standard ? standardSections(ctx, sop) : null,
+  (sop.steps || []).length ? ui.listGroup({ header: `Steps · ${(sop.steps || []).length}`, className: 'sop-steps-group' }) : null,
+  (sop.steps || []).length ? h('p', { class: 'ios-group-footer sop-reader-hint no-print' }, iAcked ? 'You have acknowledged this version.' : 'Tap each step as you read it, then acknowledge at the bottom.') : null,
   steps,
-  h('div', { class: 'row no-print', style: { margin: '24px 0' } }, ackBtn),
-  h('div', { class: 'no-print' }, ...ui.section(`Acknowledgements for v${sopRev(sop)} (${p.done}/${p.total})`, who))));
+  who,
+  bar));
+  // The header sits above the step buttons (they are their own cards).
+  const head = root.querySelector('.sop-steps-group');
+  if (head) head.querySelector('.ios-list').remove();
 }
 
 function editor(root, ctx, sop) {
   const { store, ui, auth, nav } = ctx;
   const { h } = ui;
-  if (!auth.isManager()) { root.append(ui.page({ title: 'Edit SOP' }, ui.empty({ icon: 'lock', title: 'Managers only' }))); return; }
-  if (ctx.params[0] !== 'new' && !sop) { root.append(ui.page({ title: 'Edit SOP' }, ui.empty({ icon: 'book', title: 'SOP not found' }))); return; }
+  const back = sop ? { href: `#/sops/${sop.id}`, label: sop.jobType || sop.title } : { href: '#/sops', label: 'SOPs' };
+  if (!auth.isManager()) { root.append(ui.page({ title: 'Edit SOP', back }, ui.empty({ icon: 'lock', title: 'Managers only' }))); return; }
+  if (ctx.params[0] !== 'new' && !sop) { root.append(ui.page({ title: 'Edit SOP', back: { href: '#/sops', label: 'SOPs' } }, ui.empty({ icon: 'book', title: 'SOP not found' }))); return; }
   const startStandard = sop ? isStandard(sop) : ctx.query.standard === '1';
   const draft = sop ? structuredClone(sop) : {
     title: '', category: startStandard ? 'Job standards' : 'Safety', revision: 1,
@@ -477,10 +483,9 @@ function editor(root, ctx, sop) {
 
   root.append(ui.page({
     title: sop ? `Edit: ${sop.jobType || sop.title}` : (startStandard ? 'New job standard' : 'New SOP'),
-    actions: [
-      sop ? ui.button('Delete', { variant: 'ghost danger', icon: 'trash', onClick: async () => { if (await ui.confirmDialog(`Delete "${sop.jobType || sop.title}"?`, { okLabel: 'Delete' })) { store.remove('sops', sop.id); nav('sops'); } } }) : null,
-      ui.button('Cancel', { variant: 'ghost', onClick: () => nav(sop ? `sops/${sop.id}` : 'sops') }),
-      ui.button(sop ? 'Save' : 'Create', { variant: 'primary', icon: 'save', onClick: save }),
-    ].filter(Boolean),
-  }, form));
+    back, className: 'is-reading sop-editor',
+    trailing: [ui.navButton({ text: 'Cancel', label: 'Cancel without saving', onClick: () => nav(sop ? `sops/${sop.id}` : 'sops') })],
+  }, form,
+  sop ? ui.listGroup({ className: 'pl-danger' }, ui.listRow({ title: sop && isStandard(sop) ? 'Delete job standard' : 'Delete SOP', danger: true, onClick: async () => { if (await ui.confirmDialog(`Delete "${sop.jobType || sop.title}"?`, { okLabel: 'Delete' })) { store.remove('sops', sop.id); nav('sops'); } } })) : null,
+  ui.actionBar({ label: sop ? 'Save' : (startStandard ? 'Create job standard' : 'Create SOP'), icon: 'save', onClick: save, dataset: { primary: 'save' } })));
 }

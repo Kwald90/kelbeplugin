@@ -1,11 +1,15 @@
 // Compliance: permits, inspections, licences/certificates, code checklists.
 // Checklists follow the company's code book: CEC 2024 with the province's
 // amendments (js/lib/cec/checklists.js) by default, NEC 2023 when chosen.
+// Apple-style (docs/ux/flow-guide.md): summary tiles, segments for the four lists, search, inset rows
+// that open their record in a sheet, and the tab's "add" in the action bar. checklistCards stays as it
+// was: Security (another screen) uses it.
 import { cecTemplates } from '../lib/cec/checklists.js';
 import { adoptionFor, permitAuthority, codeBookOf } from '../lib/cec/provinces.js';
 import { provinceName } from '../lib/tax.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { loadCss } from '../lib/planning-ui.js';
 
 // NEC 2023 checklist templates (article numbers); local amendments may differ,
 // so the inspector's reading wins.
@@ -196,23 +200,29 @@ export default {
   group: 'field',
   perm: 'compliance',
   render(root, ctx) {
+    loadCss('css/planning.css');
     const { store, ui, query, auth } = ctx;
     const { h } = ui;
     const settings = store.settings();
     const province = settings.company?.province || '';
     const cec = codeBookOf(settings) === 'CEC-2024';
     const adoption = cec ? adoptionFor(province) : null;
-    let tab = query.tab || 'permits';
+    const TAB_IDS = ['permits', 'inspections', 'certs', 'checklists'];
+    let tab = TAB_IDS.includes(query.tab) ? query.tab : 'permits';
+    let q = '';
     // Opens on the job in the link, else the "Working on" job (lib/job-focus.js); "Show all" lifts it.
     let jobFilter = query.jobId || jobFocus(store, auth);
     const noteHost = h('div');
-    const statsHost = h('div', { class: 'grid stat-grid' });
-    const tabsHost = h('div', { class: 'row', style: { marginBottom: '16px' } });
-    const body = h('div');
+    const statsHost = h('div');
+    const tabsHost = h('div');
+    const body = h('div', { class: 'comp-body' });
+    const barHost = h('div');
     const job = query.jobId && store.get('jobs', query.jobId);
-    const jobLabel = (id) => { const j = id && store.get('jobs', id); return j ? h('a', { href: `#/jobs/${j.id}`, onClick: (e) => e.stopPropagation() }, `${j.number} · ${j.title}`) : h('span', { class: 'muted' }, '—'); };
+    const jobName = (id) => { const j = id && store.get('jobs', id); return j ? `${j.number} · ${j.title}` : ''; };
     const jobOpts = () => ui.recordOptions(rankJobs(store.list('jobs')), (j) => `${j.number} · ${j.title}`);
     const inJob = (r) => !jobFilter || r.jobId === jobFilter;
+    const match = (...parts) => !q || parts.join(' ').toLowerCase().includes(q.trim().toLowerCase());
+    const canWrite = !ctx.readOnly;
 
     const drawStats = () => {
       ui.clear(statsHost);
@@ -222,11 +232,13 @@ export default {
       const expiring = allCerts().filter((c) => c.status !== 'valid').length;
       const failed = store.list('checklists', (c) => c.kind === 'code' && inJob(c)).reduce((s, c) => s + checklistProgress(c).fail, 0)
         + store.count('inspections', (i) => i.result === 'failed' && inJob(i));
-      statsHost.append(
-        ui.stat({ label: 'Permits open', value: permitsOpen }),
-        ui.stat({ label: 'Inspections next 7 days', value: inspWeek, tone: inspWeek ? 'accent' : null }),
-        ui.stat({ label: 'Certs expiring / expired', value: expiring, tone: expiring ? 'danger' : 'success' }),
-        ui.stat({ label: 'Failed items', value: failed, tone: failed ? 'danger' : 'success' }));
+      const tile = (id, value, label, tone) => h('button', { type: 'button', class: ['pl-tile', tone ? `tone-${tone}` : null], 'aria-label': `${value} ${label}`, onClick: () => { tab = id; draw(); } },
+        h('b', null, String(value)), h('span', null, label));
+      statsHost.append(h('div', { class: 'pl-tiles comp-tiles' },
+        tile('permits', permitsOpen, 'permits open'),
+        tile('inspections', inspWeek, 'inspections next 7 days', inspWeek ? 'accent' : null),
+        tile('certs', expiring, 'certs expiring or expired', expiring ? 'danger' : 'success'),
+        tile('checklists', failed, 'failed items', failed ? 'danger' : 'success')));
     };
 
     function allCerts() {
@@ -278,7 +290,7 @@ export default {
     }
 
     function editCert(c) {
-      if (c?.source === 'employee') { ui.toast('Edit licences on the employee record', 'info'); return ctx.nav('employees'); }
+      if (c?.source === 'employee') { ui.toast('Edit licences on the employee record', 'info'); return ctx.nav(`employees/${c.employeeId}`); }
       ui.formSheet({
         title: c ? c.name : 'Add certificate',
         fields: [
@@ -293,21 +305,23 @@ export default {
       });
     }
 
-    /** Who inspects here, and which code edition applies. */
+    /** Who inspects here, and which code edition applies: one row, the details in a sheet. */
     function authorityCard() {
-      if (!cec) return h('p', { class: 'muted' }, 'Code book: NEC 2023. Checklists use NEC article numbers.');
-      if (!adoption) return h('div', { class: 'card', style: { marginBottom: 'var(--s4)' } }, 'Set your province in ', h('a', { href: '#/settings' }, 'Settings'), ' to get the right inspection authority and amendments.');
-      return h('div', { class: 'card row', style: { marginBottom: 'var(--s4)', alignItems: 'flex-start', flexWrap: 'nowrap' } }, ui.icon('shield-check', 18),
-        h('div', { class: 'stack', style: { gap: '2px' } },
-          h('strong', null, `${provinceName(province)}: ${adoption.inForce}`),
-          h('span', null, 'Inspections and permits: ', h('a', { href: adoption.authority.url, target: '_blank', rel: 'noopener' }, adoption.authority.name)),
-          adoption.permitNote ? h('span', { class: 'muted' }, adoption.permitNote) : null,
-          adoption.verify ? h('span', { class: 'text-danger' }, 'Edition not confirmed: check with the inspection authority.') : null));
+      if (!cec) return ui.listGroup({ className: 'comp-authority', header: 'Code book' }, ui.listRow({ icon: 'shield-check', tone: 'gray', title: 'NEC 2023', subtitle: 'Checklists use NEC article numbers.' }));
+      if (!adoption) return ui.listGroup({ className: 'comp-authority', header: 'Code book' }, ui.listRow({ icon: 'map-pin', tone: 'orange', title: 'Set your province', subtitle: 'For the right inspection authority and amendments', href: '#/settings' }));
+      const details = () => ui.openSheet({ title: `${provinceName(province)} code and inspections`, body: h('div', null,
+        ui.listGroup({ footer: adoption.verify ? 'Edition not confirmed: check with the inspection authority.' : null },
+          ui.listRow({ icon: 'shield-check', tone: 'blue', title: adoption.inForce, multiline: true }),
+          adoption.permitNote ? ui.listRow({ icon: 'info', tone: 'gray', title: 'Permits', subtitle: adoption.permitNote, multiline: true }) : null,
+          ui.listRow({ icon: 'link', tone: 'gray', title: adoption.authority.name, subtitle: 'Inspections and permits (opens their site)', href: adoption.authority.url, target: '_blank', rel: 'noopener' }))) });
+      return ui.listGroup({ className: 'comp-authority', header: 'Code book and authority' },
+        ui.listRow({ icon: 'shield-check', tone: 'blue', title: `${provinceName(province)} · ${adoption.authority.name}`, subtitle: adoption.inForce, onClick: details,
+          badge: adoption.verify ? ui.badge('check edition', 'warning') : null }));
     }
 
     const TABS = [
       { id: 'permits', label: 'Permits' }, { id: 'inspections', label: 'Inspections' },
-      { id: 'certs', label: 'Licences & certificates' }, { id: 'checklists', label: 'Code checklists' },
+      { id: 'certs', label: 'Licences' }, { id: 'checklists', label: 'Checklists' },
     ];
     const ADD = {
       permits: ['New permit', () => editPermit(null)],
@@ -315,75 +329,89 @@ export default {
       certs: ['Add certificate', () => editCert(null)],
       checklists: ['New checklist', () => newChecklistFromTemplate(ctx, 'code', templatesFor(store.settings()), { jobId: jobFilter || jobFocus(store, auth) })],
     };
+    const PLACEHOLDER = { permits: 'Permit number, job, authority', inspections: 'Job, permit, inspector', certs: 'Name, person, issuer, number', checklists: 'Checklist or job' };
+    const search = ui.searchField({ placeholder: PLACEHOLDER[tab], label: 'Search compliance', onInput: (v) => { q = v; drawBody(); } });
+    const empty = (o) => ui.empty({ compact: true, ...o, action: q ? null : o.action });
+
+    const drawBody = () => {
+      ui.clear(body);
+      search.input.placeholder = PLACEHOLDER[tab];
+      if (tab === 'permits') {
+        const rows = store.list('permits', inJob).filter((p) => match(p.number, p.type, p.authority, jobName(p.jobId), p.status))
+          .sort((a, b) => (a.status === 'closed') - (b.status === 'closed') || String(a.expiryDate || '9').localeCompare(String(b.expiryDate || '9')));
+        const row = (p) => {
+          const d = p.expiryDate ? ui.daysUntil(p.expiryDate) : null;
+          return ui.listRow({ icon: 'file-text', tone: p.status === 'closed' ? 'gray' : 'blue', title: p.number, dataset: { permit: p.id },
+            subtitle: [p.type, jobName(p.jobId) || 'No job', p.authority].filter(Boolean).join(' · '),
+            value: p.expiryDate ? `exp. ${ui.fmtDate(p.expiryDate, { month: 'short', day: 'numeric' })}` : null,
+            badge: d != null && d < 30 && p.status !== 'closed' ? ui.badge(d < 0 ? 'expired' : `${d}d left`, 'danger') : ui.statusBadge(p.status),
+            onClick: () => editPermit(p) });
+        };
+        const open = rows.filter((p) => p.status !== 'closed'), closed = rows.filter((p) => p.status === 'closed');
+        if (!rows.length) body.append(empty({ icon: 'file-text', title: q ? 'No permits match' : 'No permits', text: 'Track every permit from application to close.', action: canWrite ? ui.button('New permit', { variant: 'primary', icon: 'plus', onClick: () => editPermit(null) }) : null }));
+        if (open.length) body.append(ui.listGroup({ header: `Open · ${open.length}` }, open.map(row)));
+        if (closed.length) body.append(ui.listGroup({ header: `Closed · ${closed.length}` }, closed.map(row)));
+      } else if (tab === 'inspections') {
+        const t = ui.today();
+        const permits = Object.fromEntries(store.list('permits').map((p) => [p.id, p]));
+        const rows = store.list('inspections', inJob).filter((i) => match(i.type, i.inspector, i.result, jobName(i.jobId), permits[i.permitId]?.number));
+        const upcoming = rows.filter((i) => i.result === 'scheduled' && i.date >= t).sort((a, b) => a.date.localeCompare(b.date));
+        const past = rows.filter((i) => !upcoming.includes(i)).sort((a, b) => b.date.localeCompare(a.date));
+        const row = (i) => ui.listRow({
+          icon: 'calendar', tone: RESULT_TONE[i.result] === 'danger' ? 'red' : RESULT_TONE[i.result] === 'success' ? 'green' : RESULT_TONE[i.result] === 'warning' ? 'orange' : 'blue',
+          title: `${String(i.type || '').replace('-', ' ')} · ${ui.fmtDate(i.date, { weekday: 'short', month: 'short', day: 'numeric' })}`, dataset: { inspection: i.id }, multiline: true,
+          subtitle: [jobName(i.jobId) || 'No job', permits[i.permitId]?.number ? `permit ${permits[i.permitId].number}` : null, i.inspector].filter(Boolean).join(' · '),
+          badge: i.result === 'scheduled' && i.date < t ? ui.badge('result missing', 'danger') : ui.badge(i.result, RESULT_TONE[i.result] || 'neutral'),
+          onClick: () => editInspection(i) });
+        if (!rows.length) body.append(empty({ icon: 'calendar', title: q ? 'No inspections match' : 'No inspections', text: 'Book rough-in, service and final inspections and record the result.', action: canWrite ? ui.button('Schedule inspection', { variant: 'primary', icon: 'plus', onClick: () => editInspection(null) }) : null }));
+        if (upcoming.length) body.append(ui.listGroup({ header: `Upcoming · ${upcoming.length}` }, upcoming.map(row)));
+        if (past.length) body.append(ui.listGroup({ header: `Past · ${past.length}` }, past.map(row)));
+      } else if (tab === 'certs') {
+        const rows = allCerts().filter((c) => match(c.name, c.holder, c.issuer, c.number));
+        const row = (c) => ui.listRow({
+          icon: c.source === 'employee' ? 'id-card' : 'shield-check', tone: c.status === 'expired' ? 'red' : c.status === 'expiring' ? 'orange' : 'green',
+          title: c.name, dataset: { cert: c.id }, multiline: true,
+          subtitle: [c.holder, c.issuer, c.number].filter(Boolean).join(' · '),
+          value: c.expiry ? ui.fmtDate(c.expiry, { month: 'short', day: 'numeric', year: 'numeric' }) : 'No expiry',
+          badge: c.expiry && c.status !== 'valid' ? ui.badge(c.days < 0 ? `${-c.days}d ago` : `${c.days}d left`, c.status === 'expired' ? 'danger' : 'warning') : null,
+          onClick: () => editCert(c) });
+        if (!rows.length) body.append(empty({ icon: 'id-card', title: q ? 'Nothing matches' : 'No licences or certificates', text: 'Licences come from each employee; add insurance, WSIB and training certificates here.', action: canWrite ? ui.button('Add certificate', { variant: 'primary', icon: 'plus', onClick: () => editCert(null) }) : null }));
+        for (const [st, label] of [['expired', 'Expired'], ['expiring', 'Expiring in 30 days'], ['valid', 'Valid']]) {
+          const list = rows.filter((c) => c.status === st);
+          if (list.length) body.append(ui.listGroup({ header: `${label} · ${list.length}`, footer: st === 'valid' ? 'Licences are edited on the employee.' : null }, list.map(row)));
+        }
+      } else {
+        const rows = store.list('checklists', (c) => c.kind === 'code' && inJob(c)).filter((c) => match(c.title, jobName(c.jobId)));
+        const row = (cl) => {
+          const p = checklistProgress(cl);
+          return ui.listRow({ icon: 'check', tone: cl.completedAt ? 'green' : p.fail ? 'red' : 'blue', title: cl.title, dataset: { checklist: cl.id }, multiline: true,
+            subtitle: h('span', { class: 'pl-sub' }, h('span', { class: 'pl-sub-line' }, [jobName(cl.jobId), `${p.done}/${p.total} checked`].filter(Boolean).join(' · ')),
+              h('span', { class: 'pl-progress', role: 'progressbar', 'aria-valuenow': p.total ? Math.round((p.done / p.total) * 100) : 0, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Checked' }, h('i', { style: { width: `${p.total ? (p.done / p.total) * 100 : 0}%` } }))),
+            badge: p.fail ? ui.badge(`${p.fail} failed`, 'danger') : cl.completedAt ? ui.badge('Complete', 'success') : null,
+            onClick: () => openChecklist(ctx, cl.id) });
+        };
+        const open = rows.filter((c) => !c.completedAt), done = rows.filter((c) => c.completedAt);
+        if (!rows.length) body.append(empty({ icon: 'check', title: q ? 'No checklists match' : 'No code checklists', text: cec ? 'Start one from a template: dwelling rough-in, service, final, EV charger, commercial fit-out.' : 'Start one from a template: rough-in, service upgrade, fit-out, EV charger.',
+          action: canWrite ? ui.button('New checklist', { variant: 'primary', icon: 'plus', onClick: ADD.checklists[1] }) : null }));
+        if (open.length) body.append(ui.listGroup({ header: `In progress · ${open.length}` }, open.map(row)));
+        if (done.length) body.append(ui.listGroup({ header: `Complete · ${done.length}` }, done.map(row)));
+      }
+      if (tab === 'permits' || tab === 'checklists') body.append(authorityCard());
+    };
 
     const draw = () => {
       ui.clear(noteHost).append(focusNote(ctx, jobFilter, () => { jobFilter = ''; draw(); }) || '');
       drawStats();
-      ui.clear(tabsHost);
-      tabsHost.append(ui.tabs(TABS, tab, (t) => { tab = t; draw(); }), h('span', { class: 'grow' }), ui.button(ADD[tab][0], { variant: 'primary', icon: 'plus', onClick: ADD[tab][1] }));
-      ui.clear(body);
-      if (tab === 'permits' || tab === 'checklists') body.append(authorityCard());
-      if (tab === 'permits') {
-        const rows = store.list('permits', inJob);
-        body.append(ui.table({
-          columns: [
-            { key: 'number', label: 'Permit', render: (p) => h('strong', { class: 'mono nowrap' }, p.number), sort: (p) => p.number },
-            { key: 'job', label: 'Job', render: (p) => jobLabel(p.jobId) },
-            { key: 'type', label: 'Type' },
-            { key: 'authority', label: 'Authority' },
-            { key: 'status', label: 'Status', render: (p) => ui.statusBadge(p.status), sort: (p) => p.status },
-            { key: 'issuedDate', label: 'Issued', render: (p) => ui.fmtDate(p.issuedDate), sort: (p) => p.issuedDate || '' },
-            { key: 'expiryDate', label: 'Expires', render: (p) => { const d = p.expiryDate ? ui.daysUntil(p.expiryDate) : null; return h('span', { class: d != null && d < 30 && p.status !== 'closed' ? 'text-danger' : null }, ui.fmtDate(p.expiryDate)); }, sort: (p) => p.expiryDate || '9' },
-          ],
-          rows, onRowClick: editPermit,
-          empty: ui.empty({ icon: 'file-text', title: 'No permits', text: 'Track every permit from application to close.', action: ui.button('New permit', { variant: 'primary', icon: 'plus', onClick: () => editPermit(null) }) }),
-        }));
-      } else if (tab === 'inspections') {
-        const t = ui.today();
-        const rows = store.list('inspections', inJob).sort((a, b) => {
-          const ua = a.result === 'scheduled' && a.date >= t, ub = b.result === 'scheduled' && b.date >= t;
-          if (ua !== ub) return ua ? -1 : 1;
-          return ua ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
-        });
-        const permits = Object.fromEntries(store.list('permits').map((p) => [p.id, p]));
-        body.append(ui.table({
-          columns: [
-            { key: 'date', label: 'Date', render: (i) => h('span', null, ui.fmtDate(i.date), i.result === 'scheduled' && i.date < t ? h('span', { class: 'text-danger' }, ' · result missing') : null) },
-            { key: 'type', label: 'Type', render: (i) => i.type.replace('-', ' ') },
-            { key: 'job', label: 'Job', render: (i) => jobLabel(i.jobId) },
-            { key: 'permit', label: 'Permit', render: (i) => permits[i.permitId]?.number || '—' },
-            { key: 'inspector', label: 'Inspector' },
-            { key: 'result', label: 'Result', render: (i) => ui.badge(i.result, RESULT_TONE[i.result] || 'neutral') },
-          ],
-          rows, onRowClick: editInspection,
-          empty: ui.empty({ icon: 'calendar', title: 'No inspections', action: ui.button('Schedule inspection', { variant: 'primary', icon: 'plus', onClick: () => editInspection(null) }) }),
-        }));
-      } else if (tab === 'certs') {
-        const rows = allCerts();
-        const label = { valid: 'valid', expiring: 'expiring', expired: 'expired' };
-        body.append(ui.table({
-          columns: [
-            { key: 'name', label: 'Licence / certificate', render: (c) => h('strong', null, c.name) },
-            { key: 'holder', label: 'Held by' },
-            { key: 'issuer', label: 'Issuer' },
-            { key: 'number', label: 'Number', render: (c) => h('span', { class: 'mono' }, c.number || '—') },
-            { key: 'expiry', label: 'Expires', render: (c) => h('span', null, ui.fmtDate(c.expiry), c.expiry ? h('span', { class: 'muted' }, c.days < 0 ? ` · ${-c.days}d ago` : ` · ${c.days}d`) : null) },
-            { key: 'status', label: 'Status', render: (c) => ui.statusBadge(label[c.status]) },
-          ],
-          rows, onRowClick: editCert,
-          empty: ui.empty({ icon: 'id-card', title: 'No licences or certificates', action: ui.button('Add certificate', { variant: 'primary', icon: 'plus', onClick: () => editCert(null) }) }),
-        }));
-      } else {
-        const rows = store.list('checklists', (c) => c.kind === 'code' && inJob(c));
-        body.append(checklistCards(ctx, rows, ui.empty({ icon: 'check', title: 'No code checklists', text: cec ? 'Start one from a template: dwelling rough-in, service, final, EV charger, commercial fit-out.' : 'Start one from a template: rough-in, service upgrade, fit-out, EV charger.',
-          action: ui.button('New checklist', { variant: 'primary', icon: 'plus', onClick: ADD.checklists[1] }) })));
-      }
+      ui.clear(tabsHost).append(ui.segmented(TABS, tab, (t) => { tab = t; draw(); }, { label: 'Compliance list', className: 'pl-seg' }));
+      ui.clear(barHost).append(canWrite ? ui.actionBar({ label: ADD[tab][0], icon: 'plus', onClick: ADD[tab][1], dataset: { primary: `add-${tab}` } }) : '');
+      drawBody();
     };
 
     root.append(ui.page({
-      title: 'Compliance',
+      title: 'Compliance', className: 'is-reading comp-page', search,
       subtitle: job ? h('span', null, 'Filtered to ', h('a', { href: `#/jobs/${job.id}` }, `${job.number} · ${job.title}`), ' · ', h('a', { href: '#/compliance' }, 'show all')) : `Permits, inspections, licences and ${cec ? 'CEC 2024' : 'NEC 2023'} checklists`,
-    }, noteHost, statsHost, tabsHost, body));
+      back: job ? { href: `#/jobs/${job.id}`, label: job.number || 'Job' } : null,
+    }, noteHost, statsHost, tabsHost, body, barHost));
     draw();
     const offs = ['permits', 'inspections', 'certifications', 'checklists', 'employees'].map((c) => store.on(c, draw));
     offs.push(onJobFocus((id) => { jobFilter = id; draw(); }));

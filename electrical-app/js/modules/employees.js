@@ -3,21 +3,27 @@
 // the truck clock-ins take (defaultEquipmentId), burden overrides, and the wage history: "New rate
 // from <date>" adds to rateHistory and leaves the cost of earlier days alone (rateCents stays the
 // rate in force today). Wages, history and burden are money: managers who see money only.
+//
+// Apple-style (docs/ux/flow-guide.md): the list is search + Active/All + inset rows (swipe to call);
+// a person is an info list with sections as groups, Edit in the nav bar, edits in sheets.
 import { ROLES } from '../auth.js';
 import { entryHours } from '../lib/money.js';
 import { burdenRate, rateOn, pctText } from '../lib/burden.js';
 import { costingRules } from './reports.js';
 import { weekStart, addDays } from './schedule.js';
 import { sopRev, ackRev } from './sops.js';
+import { loadCss, avatar } from '../lib/planning-ui.js';
+import { rangeLabel } from '../lib/schedule.js';
 
 const COLORS = ['#8a5a00', '#1f5fb8', '#1d7044', '#7a3fb0', '#b42318', '#0f7b8a', '#c25e00', '#5f5a51'];
 
-function licenceBadge(ui, expiry) {
-  if (!expiry) return ui.badge('none', 'neutral');
+/** The licence state for a row: null when fine or not set, else a badge. */
+function licenceFlag(ui, expiry, prefix = '') {
+  if (!expiry) return null;
   const d = ui.daysUntil(expiry);
-  if (d < 0) return ui.badge(`expired ${ui.fmtDate(expiry)}`, 'danger');
-  if (d <= 30) return ui.badge(`${d}d · ${ui.fmtDate(expiry)}`, 'warning');
-  return ui.badge(ui.fmtDate(expiry), 'success');
+  if (d < 0) return ui.badge(`${prefix}expired`, 'danger');
+  if (d <= 30) return ui.badge(`${prefix}${d}d left`, 'warning');
+  return null;
 }
 
 function employeeForm(ctx, emp, onSaved) {
@@ -141,105 +147,138 @@ function payCard(ctx, e) {
   const br = burdenRate(e, { rules: costingRules(store), settings: store.settings(), on: ui.today() });
   const hist = (e.rateHistory || []).slice().sort((a, b) => String(b.from).localeCompare(String(a.from)));
   const truck = e.defaultEquipmentId ? store.get('equipment', e.defaultEquipmentId) : null;
-  const line = (label, value) => h('div', { class: 'row' }, h('span', { class: 'grow' }, label), h('strong', null, value));
-  return h('div', { class: 'card' },
-    h('div', { class: 'row' }, h('h3', { class: 'grow', style: { margin: 0 } }, 'Pay and burden'), ui.button('New rate from…', { size: 'sm', icon: 'plus', onClick: () => newRateSheet(ctx, e) })),
-    h('div', { class: 'stack' },
-      line('Wage today', `${ui.fmtMoney(br.wageCents)}/h`),
-      line('Cost per paid hour', `${ui.fmtMoney(br.costPerPaidHourCents)}/h`),
-      line('Cost per productive hour', `${ui.fmtMoney(br.costPerProductiveHourCents)}/h`),
-      h('div', { class: 'muted' }, `Vacation ${pctText(br.vacationPct)}, holiday ${pctText(br.holidayPct)}, statutory ${pctText(br.statutoryPct)} (CPP ${pctText(br.cppPct)}, EI ${pctText(br.eiPct)}, WCB ${pctText(br.wcbPct)}), non-productive ${pctText(br.nonProductivePct)}`),
-      e.billRateCents ? h('div', { class: 'muted' }, `T&M bill rate ${ui.fmtMoney(e.billRateCents)}/h`) : null,
-      h('div', { class: 'muted' }, `Hired ${e.hireDate ? ui.fmtDate(e.hireDate) : 'date not set'}${truck ? ` · drives ${truck.name}` : ''}`),
-      br.warnings.length ? h('ul', { class: 'muted', style: { margin: 0, paddingLeft: '18px' } }, br.warnings.map((w) => h('li', null, w))) : null,
-      hist.length ? h('details', null, h('summary', null, `Rate history (${hist.length})`),
-        h('ul', { style: { margin: 0, paddingLeft: '18px' } }, hist.map((r) => h('li', null, `From ${r.from === '1900-01-01' ? 'the start' : ui.fmtDate(r.from)}: ${ui.fmtMoney(r.rateCents)}/h`)))) : null));
+  const historySheet = () => ui.openSheet({ title: 'Rate history', subtitle: e.name,
+    body: ui.listGroup({}, hist.map((r) => ui.listRow({ title: r.from === '1900-01-01' ? 'From the start' : `From ${ui.fmtDate(r.from)}`, value: `${ui.fmtMoney(r.rateCents)}/h` }))) });
+  return [
+    ui.listGroup({ header: 'Pay and burden', className: 'emp-pay',
+      footer: `Vacation ${pctText(br.vacationPct)}, holiday ${pctText(br.holidayPct)}, statutory ${pctText(br.statutoryPct)} (CPP ${pctText(br.cppPct)}, EI ${pctText(br.eiPct)}, WCB ${pctText(br.wcbPct)}), non-productive ${pctText(br.nonProductivePct)}.` },
+    ui.listRow({ icon: 'dollar', tone: 'green', title: 'Wage today', value: `${ui.fmtMoney(br.wageCents)}/h` }),
+    ui.listRow({ icon: 'dollar-sign', tone: 'teal', title: 'Cost per paid hour', value: `${ui.fmtMoney(br.costPerPaidHourCents)}/h` }),
+    ui.listRow({ icon: 'activity', tone: 'teal', title: 'Cost per productive hour', value: `${ui.fmtMoney(br.costPerProductiveHourCents)}/h` }),
+    e.billRateCents ? ui.listRow({ icon: 'receipt', tone: 'blue', title: 'T&M bill rate', value: `${ui.fmtMoney(e.billRateCents)}/h` }) : null,
+    ui.listRow({ icon: 'calendar', tone: 'orange', title: 'Hired', value: e.hireDate ? ui.fmtDate(e.hireDate) : 'Not set' }),
+    truck ? ui.listRow({ icon: 'truck', tone: 'gray', title: 'Drives', value: truck.name }) : null,
+    hist.length ? ui.listRow({ icon: 'clock', tone: 'gray', title: 'Rate history', value: String(hist.length), onClick: historySheet }) : null,
+    ui.listRow({ icon: 'plus', tone: 'green', title: 'New rate from…', chevron: false, onClick: () => newRateSheet(ctx, e) })),
+    br.warnings.length ? ui.listGroup({ header: 'Check the burden' }, br.warnings.map((w) => ui.listRow({ icon: 'alert', tone: 'orange', title: w, multiline: true }))) : null,
+  ];
 }
 
 function listView(root, ctx) {
   const { store, ui, nav, auth } = ctx;
   const { h } = ui;
   const mgr = auth.isManager();
-  let q = '', showInactive = false;
-  const body = h('div');
+  const money = mgr && (auth.seesMoney?.() ?? true);
+  let q = '', seg = 'active';
+  const body = h('div', { class: 'emp-list' });
+  const add = () => employeeForm(ctx, null, (e) => nav('#/employees/' + e.id));
   const draw = () => {
-    const needle = q.toLowerCase();
-    const rows = store.list('employees', (e) => (showInactive || e.active !== false) && (!needle || [e.name, e.role, e.email, e.licenceNo].join(' ').toLowerCase().includes(needle)))
+    const needle = q.trim().toLowerCase();
+    const all = store.list('employees');
+    const rows = all.filter((e) => (seg === 'all' || e.active !== false) && (!needle || [e.name, e.role, ROLES[e.role]?.label, e.email, e.phone, e.licenceNo].join(' ').toLowerCase().includes(needle)))
       .sort((a, b) => a.name.localeCompare(b.name));
-    ui.clear(body).append(ui.table({
-      columns: [
-        { key: 'name', label: 'Name', sort: (e) => e.name, render: (e) => h('span', { class: 'row', style: { flexWrap: 'nowrap' } },
-          h('span', { class: 'avatar', style: { background: e.color || '#5f5a51' } }, ui.initials(e.name)),
-          h('span', null, h('strong', null, e.name), e.active === false ? h('span', { class: 'muted' }, ' (inactive)') : null)) },
-        { key: 'role', label: 'Role', sort: (e) => e.role, render: (e) => ui.badge(ROLES[e.role]?.label || e.role, ['owner', 'admin'].includes(e.role) ? 'accent' : 'neutral') },
-        { key: 'phone', label: 'Phone', render: (e) => (e.phone ? h('a', { href: 'tel:' + e.phone, onClick: (ev) => ev.stopPropagation() }, e.phone) : '—') },
-        { key: 'licenceNo', label: 'Licence', render: (e) => e.licenceNo || '—' },
-        { key: 'exp', label: 'Licence expiry', sort: (e) => e.licenceExpiry || '9999', render: (e) => licenceBadge(ui, e.licenceExpiry) },
-        mgr ? { key: 'rate', label: 'Rate', align: 'right', sort: (e) => e.rateCents || 0, render: (e) => `${ui.fmtMoney(e.rateCents)}/h` } : null,
-      ].filter(Boolean),
-      rows, onRowClick: (e) => nav('#/employees/' + e.id),
-      empty: ui.empty({ icon: 'id-card', title: 'No employees', text: 'Add your crew to schedule them and track time.' }),
-    }));
+    ui.clear(body);
+    if (!rows.length) {
+      body.append(ui.empty({ icon: 'id-card', title: needle ? 'Nobody matches' : 'No employees', text: needle ? 'Try a name, a role or a phone number.' : 'Add your crew to schedule them and track time.',
+        action: mgr && !needle ? ui.button('Add employee', { variant: 'primary', icon: 'plus', onClick: add }) : null }));
+      return;
+    }
+    const row = (e) => {
+      const tel = e.phone ? String(e.phone).replace(/[^\d+]/g, '') : '';
+      return ui.listRow({
+        leading: avatar(ui, e), title: e.name, href: '#/employees/' + e.id, dataset: { emp: e.id },
+        subtitle: [ROLES[e.role]?.label || e.role, e.active === false ? 'inactive' : null, e.phone || null].filter(Boolean).join(' · '),
+        badge: licenceFlag(ui, e.licenceExpiry, 'licence '),
+        value: money && e.rateCents ? `${ui.fmtMoney(e.rateCents)}/h` : null,
+        swipe: [
+          tel ? { label: 'Call', icon: 'phone', tone: 'success', onClick: () => { location.href = 'tel:' + tel; } } : null,
+          e.email ? { label: 'Email', icon: 'mail', tone: 'info', onClick: () => { location.href = 'mailto:' + e.email; } } : null,
+        ],
+      });
+    };
+    const office = rows.filter((e) => ['owner', 'admin', 'office'].includes(e.role));
+    const field = rows.filter((e) => !office.includes(e));
+    if (needle) body.append(ui.listGroup({ header: `${rows.length} ${rows.length === 1 ? 'person' : 'people'}` }, rows.map(row)));
+    else {
+      if (field.length) body.append(ui.listGroup({ header: `Field crew · ${field.length}` }, field.map(row)));
+      if (office.length) body.append(ui.listGroup({ header: `Office · ${office.length}` }, office.map(row)));
+    }
+    body.append(h('p', { class: 'ios-group-footer' }, 'Swipe a person left to call or email them.'));
   };
-  root.append(ui.page({ title: 'Employees', subtitle: 'Crew, roles, licences and rates',
-    actions: mgr ? [ui.button('Add employee', { variant: 'primary', icon: 'plus', onClick: () => employeeForm(ctx, null, (e) => nav('#/employees/' + e.id)) })] : [] },
-  h('div', { class: 'row ops-toolbar' }, ui.searchBox('Search people', (v) => { q = v; draw(); }), h('span', { class: 'grow' }),
-    h('label', { class: 'field check' }, h('input', { type: 'checkbox', onChange: (e) => { showInactive = e.target.checked; draw(); } }), h('span', null, 'Show inactive'))),
-  body));
+  const counts = () => { const all = store.list('employees'); return { active: all.filter((e) => e.active !== false).length, all: all.length }; };
+  const segHost = h('div');
+  const drawSeg = () => { const c = counts(); ui.clear(segHost).append(ui.segmented([{ id: 'active', label: 'Active', count: c.active }, { id: 'all', label: 'Everyone', count: c.all }], seg, (id) => { seg = id; draw(); }, { label: 'Which people', className: 'pl-seg' })); };
+  root.append(ui.page({ title: 'Employees', subtitle: 'Crew, roles, licences and rates', className: 'is-reading emp-page',
+    search: ui.searchField({ placeholder: 'Names, roles, phone numbers', label: 'Search employees', onInput: (v) => { q = v; draw(); } }),
+  }, segHost, body, mgr && !ctx.readOnly ? ui.actionBar({ label: 'Add employee', icon: 'plus', onClick: add }) : null));
+  drawSeg();
   draw();
-  return store.on('employees', draw);
+  const off = store.on('employees', () => { drawSeg(); draw(); });
+  return off;
 }
 
 function detailView(root, ctx, id) {
   const { store, ui, auth } = ctx;
   const { h } = ui;
   const host = h('div');
+  const back = { href: '#/employees', label: 'Employees' };
   const draw = () => {
     ui.clear(host);
     const e = store.get('employees', id);
-    if (!e) return host.append(ui.page({ title: 'Not found' }, ui.empty({ icon: 'user', title: 'This employee no longer exists', action: ui.button('All employees', { href: '#/employees' }) })));
-    const canEdit = auth.isManager() || auth.current().id === e.id;
+    if (!e) return host.append(ui.page({ title: 'Not found', back }, ui.empty({ icon: 'user', title: 'This employee no longer exists', action: ui.button('All employees', { href: '#/employees' }) })));
+    const canEdit = (auth.isManager() || auth.current().id === e.id) && !ctx.readOnly;
     const ws = weekStart(ui.today()), we = addDays(ws, 6);
     const week = store.list('timeEntries', (t) => t.employeeId === e.id && t.clockIn && ui.localDay(t.clockIn) >= ws && ui.localDay(t.clockIn) <= we);
     const weekHours = week.reduce((s, t) => s + entryHours(t), 0);
     const certs = store.list('certifications', (c) => c.employeeId === e.id);
-    const upcoming = store.list('schedule', (s) => s.employeeId === e.id && s.date >= ui.today()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10);
+    const upcoming = store.list('schedule', (s) => s.employeeId === e.id && s.date >= ui.today()).sort((a, b) => a.date.localeCompare(b.date) || String(a.startTime || '').localeCompare(String(b.startTime || ''))).slice(0, 10);
     const sops = store.list('sops');
     const required = sops.filter((s) => (s.requiredRoles || []).includes(e.role));
+    const signed = required.filter((s) => (s.acks || []).some((a) => a.employeeId === e.id && ackRev(a) === sopRev(s))).length;
+    const tel = e.phone ? String(e.phone).replace(/[^\d+]/g, '') : '';
+    const lic = e.licenceExpiry ? ui.daysUntil(e.licenceExpiry) : null;
+    const hours12 = (() => { try { return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 !== false; } catch { return false; } })();
+
+    const status = ui.statusCard({
+      tone: weekHours > 40 ? 'warning' : lic != null && lic < 0 ? 'danger' : 'neutral', icon: 'clock', label: 'This week',
+      eyebrow: `This week · ${ui.fmtDate(ws, { month: 'short', day: 'numeric' })} – ${ui.fmtDate(we, { month: 'short', day: 'numeric' })}`,
+      title: `${ui.fmtHours(weekHours)}${weekHours > 40 ? ' · overtime' : ''}`,
+      meta: `${week.length} shift${week.length === 1 ? '' : 's'} clocked${required.length ? ` · SOPs signed ${signed} of ${required.length}` : ''}`,
+    });
 
     host.append(ui.page({
-      title: e.name, subtitle: `${ROLES[e.role]?.label || e.role}${e.active === false ? ' · inactive' : ''}`,
-      actions: [ui.button('', { icon: 'chevron-left', title: 'All employees', href: '#/employees' }), canEdit ? ui.button('Edit', { icon: 'edit', onClick: () => employeeForm(ctx, e) }) : null].filter(Boolean),
+      title: e.name, subtitle: `${ROLES[e.role]?.label || e.role}${e.active === false ? ' · inactive' : ''}`, back, className: 'is-reading emp-page',
+      trailing: canEdit ? [ui.navButton({ text: 'Edit', label: `Edit ${e.name}`, onClick: () => employeeForm(ctx, e) })] : [],
     },
-    h('div', { class: 'grid ops-stats' },
-      ui.stat({ label: 'This week', value: ui.fmtHours(weekHours), hint: weekHours > 40 ? 'overtime' : `${week.length} shift(s)`, tone: weekHours > 40 ? 'danger' : null }),
-      ui.stat({ label: 'Licence', value: e.licenceNo || '—', hint: e.licenceExpiry ? `expires ${ui.fmtDate(e.licenceExpiry)}` : 'no expiry set', tone: ui.daysUntil(e.licenceExpiry) < 0 ? 'danger' : ui.daysUntil(e.licenceExpiry) <= 30 ? 'accent' : null }),
-      ui.stat({ label: 'SOPs signed', value: `${required.filter((s) => (s.acks || []).some((a) => a.employeeId === e.id && ackRev(a) === sopRev(s))).length}/${required.length}`, hint: 'required for role' })),
-    h('div', { class: 'grid-2', style: { marginTop: '16px' } },
-      h('div', { class: 'card' }, h('h3', null, 'Contact'),
-        h('div', { class: 'stack' },
-          h('div', { class: 'row' }, ui.icon('mail', 16), e.email ? h('a', { href: 'mailto:' + e.email }, e.email) : h('span', { class: 'muted' }, '—')),
-          h('div', { class: 'row' }, ui.icon('phone', 16), e.phone ? h('a', { href: 'tel:' + e.phone }, e.phone) : h('span', { class: 'muted' }, '—')),
-          h('div', { class: 'row' }, ui.icon('key', 16), e.pin ? 'PIN set' : h('span', { class: 'muted' }, 'No PIN')))),
-      h('div', { class: 'card' }, h('h3', null, 'Certifications'),
-        certs.length ? h('div', { class: 'stack' }, certs.map((c) => h('div', { class: 'row' }, h('span', { class: 'grow' }, h('strong', null, c.name), h('span', { class: 'muted' }, ` · ${c.issuer || ''}`)), licenceBadge(ui, c.expiry))))
-          : h('p', { class: 'muted', style: { margin: 0 } }, 'None recorded. Add them in Compliance.')),
-      auth.isManager() && auth.seesMoney?.() ? payCard(ctx, e) : null),
-    h('h2', { class: 'section' }, 'Upcoming schedule'),
-    upcoming.length ? h('div', { class: 'list' }, upcoming.map((s) => {
-      const j = store.get('jobs', s.jobId);
-      return h('a', { class: 'list-row click', href: j ? '#/jobs/' + j.id : '#/schedule', style: { color: 'inherit', textDecoration: 'none' } },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, j ? `${j.number} · ${j.title}` : 'Deleted job'), h('div', { class: 'meta' }, ui.fmtDate(s.date, { weekday: 'short', month: 'short', day: 'numeric' }))),
-        h('span', { class: 'num' }, `${s.hours}h`));
-    })) : h('p', { class: 'muted' }, 'Nothing scheduled.'),
-    h('h2', { class: 'section' }, 'SOP acknowledgements'),
-    sops.length ? h('div', { class: 'list' }, sops.map((s) => {
-      const ack = (s.acks || []).filter((a) => a.employeeId === e.id).sort((a, b) => ackRev(b) - ackRev(a))[0];
-      const isReq = (s.requiredRoles || []).includes(e.role);
-      return h('a', { class: 'list-row click', href: '#/sops/' + s.id, style: { color: 'inherit', textDecoration: 'none' } },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, s.title), h('div', { class: 'meta' }, `v${sopRev(s)}${isReq ? ' · required' : ''}`)),
-        ack && ackRev(ack) === sopRev(s) ? ui.badge(`signed ${ui.fmtDate(ack.at)}`, 'success') : ack ? ui.badge(`v${ackRev(ack)} only`, 'warning') : isReq ? ui.badge('not signed', 'danger') : ui.badge('optional', 'neutral'));
-    })) : h('p', { class: 'muted' }, 'No SOPs yet.')));
+    status,
+    ui.listGroup({ header: 'Contact' },
+      ui.listRow({ icon: 'phone', tone: 'green', title: e.phone || 'No phone', subtitle: e.phone ? 'Call' : null, href: tel ? 'tel:' + tel : null }),
+      ui.listRow({ icon: 'mail', tone: 'blue', title: e.email || 'No email', subtitle: e.email ? 'Email' : null, href: e.email ? 'mailto:' + e.email : null }),
+      ui.listRow({ icon: 'key', tone: 'gray', title: 'PIN', value: e.pin ? 'Set' : 'None' }),
+      e.payrollId && auth.isManager() ? ui.listRow({ icon: 'id-card', tone: 'gray', title: 'Payroll ID', value: e.payrollId }) : null),
+    ui.listGroup({ header: 'Licence and certifications', footer: certs.length ? null : 'Add certifications in Compliance.' },
+      ui.listRow({ icon: 'id-card', tone: 'purple', title: 'Licence', subtitle: e.licenceNo || 'No number recorded', multiline: true,
+        value: e.licenceExpiry ? ui.fmtDate(e.licenceExpiry, { month: 'short', day: 'numeric', year: 'numeric' }) : 'No expiry', badge: licenceFlag(ui, e.licenceExpiry) }),
+      certs.map((c) => ui.listRow({ icon: 'shield-check', tone: 'teal', title: c.name, subtitle: [c.issuer, c.number].filter(Boolean).join(' · ') || null, multiline: true,
+        value: c.expiry ? ui.fmtDate(c.expiry, { month: 'short', day: 'numeric', year: 'numeric' }) : 'No expiry', badge: licenceFlag(ui, c.expiry) })),
+      ui.listRow({ icon: 'shield-check', tone: 'gray', title: 'Open compliance', href: '#/compliance?tab=certs' })),
+    auth.isManager() && auth.seesMoney?.() ? payCard(ctx, e) : null,
+    ui.listGroup({ header: 'Upcoming schedule', footer: upcoming.length ? null : 'Nothing scheduled.' },
+      upcoming.map((s) => {
+        const j = store.get('jobs', s.jobId);
+        return ui.listRow({ icon: 'calendar', tone: 'red', title: j ? `${j.number} · ${j.title}` : 'Deleted job',
+          subtitle: `${ui.fmtDate(s.date, { weekday: 'short', month: 'short', day: 'numeric' })}${s.startTime ? ` · ${rangeLabel(s, hours12)}` : ''}`,
+          value: `${s.hours}h`, href: j ? '#/jobs/' + j.id : '#/schedule' });
+      }),
+      ui.listRow({ icon: 'calendar', tone: 'gray', title: 'Open schedule', href: `#/schedule?view=week` })),
+    ui.listGroup({ header: `SOP acknowledgements${required.length ? ` · ${signed}/${required.length} required` : ''}`, footer: sops.length ? null : 'No SOPs yet.' },
+      sops.map((s) => {
+        const ack = (s.acks || []).filter((a) => a.employeeId === e.id).sort((a, b) => ackRev(b) - ackRev(a))[0];
+        const isReq = (s.requiredRoles || []).includes(e.role);
+        return ui.listRow({ icon: 'book', tone: 'orange', title: s.title, subtitle: `v${sopRev(s)}${isReq ? ' · required' : ''}`, href: '#/sops/' + s.id,
+          badge: ack && ackRev(ack) === sopRev(s) ? ui.badge(`signed ${ui.fmtDate(ack.at)}`, 'success') : ack ? ui.badge(`v${ackRev(ack)} only`, 'warning') : isReq ? ui.badge('not signed', 'danger') : ui.badge('optional', 'neutral') });
+      }))));
+    return undefined;
   };
   root.append(host);
   draw();
@@ -254,6 +293,7 @@ export default {
   group: 'people',
   perm: 'employees',
   render(root, ctx) {
+    loadCss('css/planning.css');
     return ctx.params[0] ? detailView(root, ctx, ctx.params[0]) : listView(root, ctx);
   },
 };

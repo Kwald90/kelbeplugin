@@ -1,0 +1,87 @@
+/* People and planning screens (employees, labour, SOPs, compliance; shared pieces for schedule and
+   work plans). Loaded by the modules (lib/planning-ui.js loadCss). Tokens only; components come from
+   ui.js and app.css (docs/ux/flow-guide.md). */
+
+/* ---- filter pills (lib/planning-ui.js filterPill) ---- */
+.pl-pills { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s4); }
+.pl-pill { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; border-radius: var(--r-pill); background: var(--fill); color: var(--text); }
+.pl-pill.is-on { background: var(--accent-soft); }
+.pl-pill-btn {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--tap); padding: 0 var(--s3) 0 14px;
+  border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-subhead); font-weight: 600; cursor: pointer; border-radius: var(--r-pill);
+}
+.pl-pill-btn > svg { flex: none; color: var(--text-muted); }
+.pl-pill.is-on .pl-pill-btn > svg:first-child { color: var(--accent); }
+.pl-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-pill-clear { flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); margin-left: -8px; border: 0; background: none; color: var(--text-muted); cursor: pointer; border-radius: 50%; }
+.pl-pill-btn:focus-visible, .pl-pill-clear:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+@media (hover: hover) { .pl-pill-btn:hover { opacity: .75; } }
+
+/* ---- shared bits ---- */
+.pl-seg { margin: 0 0 var(--s5); }
+.pl-seg.segmented { max-width: 560px; }
+.avatar.avatar-sm { width: 30px; height: 30px; font-size: 11px; }
+.pl-row-avatar { width: 30px; height: 30px; font-size: 11px; }
+.pl-danger .ios-row { justify-content: center; }
+.pl-danger .ios-row-text { align-items: center; }
+.pl-action .ios-row-title { color: var(--accent); font-weight: 600; }
+.pl-note { padding: var(--s3) var(--s4); font-size: var(--fs-subhead); line-height: var(--lh-subhead); color: var(--text-muted); }
+.pl-text { padding: var(--s3) var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: var(--lh-body); }
+.pl-value-ok { color: var(--success); }
+.pl-value-bad { color: var(--danger); }
+.pl-inline-input { width: auto; max-width: 160px; min-height: 36px; padding: 4px 10px; border: 0; border-radius: var(--r-sm); background: var(--fill); color: var(--text); font: inherit; text-align: right; }
+.pl-inline-select { max-width: 52%; min-height: 36px; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: var(--fill); color: var(--text); font: inherit; font-size: var(--fs-subhead); }
+.pl-inline-input:focus-visible, .pl-inline-select:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 1px; }
+.pl-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3); margin: 0 0 var(--s5); }
+.pl-tile {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 76px; padding: var(--s3) var(--s4);
+  border: 0; border-radius: var(--r-group); background: var(--surface); color: var(--text); text-align: left; font: inherit; text-decoration: none;
+}
+button.pl-tile, a.pl-tile { cursor: pointer; }
+button.pl-tile:active, a.pl-tile:active { background: var(--fill-strong); }
+.pl-tile b { font-size: var(--fs-title2); line-height: var(--lh-title2); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pl-tile span { font-size: var(--fs-footnote); line-height: var(--lh-footnote); color: var(--text-muted); }
+.pl-tile.tone-danger b { color: var(--danger); }
+.pl-tile.tone-accent b { color: var(--accent); }
+.pl-tile.tone-success b { color: var(--success); }
+.pl-tile:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .pl-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
+  .pl-tile { min-height: 0; padding: 10px 14px; }
+  .pl-tile b { font-size: var(--fs-title3); line-height: var(--lh-title3); }
+}
+.pl-progress { display: block; height: 4px; margin-top: 6px; border-radius: var(--r-pill); background: var(--fill); overflow: hidden; }
+.pl-progress > i { display: block; height: 100%; border-radius: inherit; background: var(--success); }
+.pl-sub { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pl-sub-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-sub-warn { color: var(--danger); }
+
+/* ---- employees ---- */
+.emp-list .ios-row-value { font-size: var(--fs-subhead); }
+@media (max-width: 480px) { .emp-list .ios-row-value { display: none; } }
+.emp-page .status-card { margin-bottom: var(--s5); }
+.emp-history { margin: 0; padding: var(--s3) var(--s4) var(--s3) calc(var(--s4) + 18px); font-size: var(--fs-subhead); line-height: var(--lh-subhead); }
+
+/* ---- labour ---- */
+.lv-page .ios-row-value { font-size: var(--fs-subhead); }
+.lv-hours-input { max-width: 110px; }
+
+/* ---- SOPs ---- */
+.sop-page .sop-steps { margin-bottom: var(--s5); }
+.sop-reader-hint { margin: 0 var(--s4) var(--s3); }
+.sop-editor .card { border: 0; border-radius: var(--r-group); box-shadow: none; }
+.sop-editor .card.flat { background: var(--surface-2); }
+.sop-editor h2.section { font-size: var(--fs-footnote); line-height: var(--lh-footnote); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; margin: var(--s5) var(--s4) 6px; }
+.sop-editor > form { gap: var(--s3); }
+/* .stack sets display: flex, which beat the hidden attribute: the job-standard fields showed on every SOP. */
+.sop-editor [hidden] { display: none !important; }
+
+/* ---- compliance ---- */
+.comp-page .ios-row-value { font-size: var(--fs-subhead); }
+@media (max-width: 480px) { .comp-page .ios-row-value { display: none; } }
+.comp-authority .ios-row-title { font-weight: 600; }
+.comp-check-sheet .check-item { border-left-width: 4px; }
+
+/* Until the large title collapses, its (hidden) nav-bar copy takes no width, so a long title does not
+   squeeze the back label to "SO…". Scoped to these screens; see "shared changes wanted" for app.css. */
+:is(.sched-page, .wp-plan-page, .wp-kpi-page, .emp-page, .lv-page, .sop-page, .sop-editor, .comp-page):not(.is-collapsed) > .navbar .navbar-title { max-width: 0; }

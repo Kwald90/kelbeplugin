@@ -5,6 +5,7 @@
 //   Assembly    — see any assembly's time, cost, charge and margin for every level
 //   Apprentices — give each person a level, then roll real timesheet hours up by level + the ratio
 // Pure logic: js/lib/labour-levels.js. Office-only (perm 'employees'): it shows pay rates.
+// Apple-style (docs/ux/flow-guide.md): segments for the three views, inset grouped rows, edits in sheets.
 import {
   levelsOf, activeLevels, normalizeLevels, newLevel, baselineLevel, LEVEL_KINDS,
   labourByLevel, apprenticeHours, levelById,
@@ -13,16 +14,15 @@ import { labourUnitHours } from '../lib/assemblies.js';
 import { moneyFormatter } from '../lib/money.js';
 import { entryMinutes, localDay, addDays } from '../lib/timesheet.js';
 import { certifiedRows, certifiedCsv } from '../lib/certified-payroll.js';
+import { loadCss as loadSheet, pickerSheet } from '../lib/planning-ui.js';
 
 const KIND_LABEL = { apprentice: 'Apprentice', journeyman: 'Journeyman', foreman: 'Foreman', other: 'Other' };
 const dollars = (cents) => (Math.round(cents || 0) / 100).toFixed(2);
 const toCents = (v) => Math.round((Number(v) || 0) * 100);
 
 function loadCss() {
-  if (typeof document === 'undefined' || document.querySelector('link[href$="css/labour.css"]')) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet'; link.href = 'css/labour.css';
-  document.head.append(link);
+  loadSheet('css/labour.css');
+  loadSheet('css/planning.css');
 }
 
 export default {
@@ -37,11 +37,11 @@ export default {
     const { h } = ui;
     const tabs = [
       { id: 'levels', label: 'Levels' },
-      { id: 'assembly', label: 'Assembly times' },
-      { id: 'apprentices', label: 'Apprentice hours' },
+      { id: 'assembly', label: 'Assemblies' },
+      { id: 'apprentices', label: 'Apprentices' },
     ];
     let tab = (ctx.query.tab && tabs.some((t) => t.id === ctx.query.tab)) ? ctx.query.tab : 'levels';
-    const body = h('div', { class: 'stack' });
+    const body = h('div', { class: 'lv-body' });
 
     const draw = () => {
       ui.clear(body);
@@ -51,8 +51,8 @@ export default {
     };
 
     root.append(ui.page(
-      { title: 'Labour & rates', subtitle: 'Crew levels, rates and productivity — and apprentice hours by level' },
-      ui.tabs(tabs, tab, (id) => { tab = id; history.replaceState(null, '', `#/labour?tab=${id}`); draw(); }),
+      { title: 'Labour & rates', subtitle: 'Crew levels, rates, productivity and apprentice hours', className: 'is-reading lv-page' },
+      ui.segmented(tabs, tab, (id) => { tab = id; history.replaceState(null, '', `#/labour?tab=${id}`); draw(); }, { label: 'Labour view', className: 'pl-seg' }),
       body,
     ));
     draw();
@@ -101,32 +101,40 @@ function drawLevels(host, ctx) {
     drawLevels(host, ctx);
   };
 
+  const pickBaseline = async () => {
+    const v = await pickerSheet(ctx.ui, { title: 'Assembly hours are quoted at', current: base?.id || '',
+      items: activeLevels(store.settings()).map((l) => ({ id: l.id, title: l.name, subtitle: `${KIND_LABEL[l.kind] || l.kind} · ${l.productivityPct}% productivity`, icon: 'users', tone: 'blue' })) });
+    if (!v) return;
+    saveLevels(levels, { baselineLevelId: v });
+    ui.toast('Baseline set', 'success', 1000);
+    drawLevels(host, ctx);
+  };
+  const levelRow = (l) => ui.listRow({
+    icon: 'users', tone: l.archived ? 'gray' : l.kind === 'apprentice' ? 'orange' : l.kind === 'foreman' ? 'purple' : 'blue',
+    title: l.name, dataset: { level: l.id }, multiline: true,
+    subtitle: `${l.productivityPct}% productivity · cost ${money(l.costCents)} · charge ${money(l.chargeCents)}`,
+    badge: l.archived ? ui.badge('archived', 'neutral') : base && l.id === base.id ? ui.badge('baseline', 'info') : null,
+    onClick: () => levelSheet(l),
+    swipe: [{ label: l.archived ? 'Restore' : 'Archive', icon: l.archived ? 'undo' : 'trash', tone: l.archived ? 'success' : 'danger', onClick: () => archiveLevel(l) }],
+  });
+  const levelSheet = (l) => {
+    const sh = ui.openSheet({ title: l.name, subtitle: `${KIND_LABEL[l.kind] || l.kind} · ${l.productivityPct}% productivity`, body: ui.listGroup({},
+      ui.listRow({ title: 'Cost per hour', value: money(l.costCents) }),
+      ui.listRow({ title: 'Charge per hour', value: money(l.chargeCents) }),
+      ui.listRow({ icon: 'edit', tone: 'blue', title: 'Edit level', onClick: () => { sh.close(); editLevel(l); } }),
+      ui.listRow({ title: l.archived ? 'Restore level' : 'Archive level', danger: !l.archived, chevron: false, onClick: () => { sh.close(); archiveLevel(l); } })) });
+  };
+  const active = levels.filter((l) => !l.archived);
+  const archived = levels.filter((l) => l.archived);
+
   ui.clear(host);
   host.append(
-    h('div', { class: 'row wt-toolbar' },
-      h('div', { class: 'hint' }, 'Set what each level costs, what you bill, and how fast they work. ', h('strong', null, 'Productivity'), ' is relative to a journeyman at 100% — a slower level takes proportionally more hours on the same job.'),
-      h('span', { class: 'grow' }),
-      ui.button('Add level', { variant: 'primary', icon: 'plus', onClick: () => editLevel(null) })),
-    ui.table({
-      columns: [
-        { key: 'name', label: 'Level', render: (l) => h('span', null, l.name, l.archived ? ' ' : '', l.archived ? ui.badge('archived', 'default') : (base && l.id === base.id ? ui.badge('baseline', 'info') : '')) },
-        { key: 'kind', label: 'Kind', render: (l) => KIND_LABEL[l.kind] || l.kind },
-        { key: 'prod', label: 'Productivity', align: 'right', render: (l) => `${l.productivityPct}%` },
-        { key: 'cost', label: 'Cost /hr', align: 'right', render: (l) => money(l.costCents) },
-        { key: 'charge', label: 'Charge /hr', align: 'right', render: (l) => money(l.chargeCents) },
-        { key: 'act', label: '', align: 'right', render: (l) => h('div', { class: 'row' },
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'pen', title: 'Edit', onClick: () => editLevel(l) }),
-          ui.button('', { size: 'sm', variant: 'ghost', icon: 'trash', title: l.archived ? 'Restore' : 'Archive', onClick: () => archiveLevel(l) })) },
-      ],
-      rows: levels,
-    }),
-    h('div', { class: 'row lv-baseline' },
-      h('label', { class: 'hint' }, 'Assembly hours are quoted at: '),
-      (() => {
-        const sel = h('select', { class: 'input', 'aria-label': 'Baseline level', onChange: (e) => { saveLevels(levels, { baselineLevelId: e.target.value }); ui.toast('Baseline set', 'success', 1000); drawLevels(host, ctx); } },
-          activeLevels(store.settings()).map((l) => h('option', { value: l.id, selected: base && l.id === base.id }, `${l.name} (${l.productivityPct}%)`)));
-        return sel;
-      })()),
+    ui.listGroup({ header: 'Levels', footer: 'Cost and charge are per hour. Productivity is against a journeyman at 100%: a slower level takes more hours on the same work. Swipe to archive.' },
+      active.length ? active.map(levelRow) : ui.listRow({ title: 'No levels yet', subtitle: 'Add one below' }),
+      ui.listRow({ icon: 'plus', tone: 'green', title: 'Add level', chevron: false, onClick: () => editLevel(null) })),
+    ui.listGroup({ header: 'Assemblies', footer: 'Assembly labour hours are quoted at the baseline level.' },
+      ui.listRow({ icon: 'clock', tone: 'amber', title: 'Baseline', value: base ? base.name : 'Not set', onClick: pickBaseline })),
+    archived.length ? ui.listGroup({ header: 'Archived' }, archived.map(levelRow)) : null,
   );
 }
 
@@ -139,41 +147,37 @@ function drawAssembly(host, ctx) {
   let baseHours = assemblies[0] ? labourUnitHours(assemblies[0]) : 1;
   let picked = assemblies[0]?.id || '';
 
-  const out = h('div', { class: 'stack' });
+  const out = h('div');
   const render = () => {
     ui.clear(out);
     const rows = labourByLevel(baseHours, store.settings());
-    out.append(
-      h('div', { class: 'hint' }, `At ${baseHours || 0} journeyman hour${baseHours === 1 ? '' : 's'}, here is the time and money for each level:`),
-      ui.table({
-        columns: [
-          { key: 'level', label: 'Level', render: (r) => r.level.name },
-          { key: 'hours', label: 'Hours', align: 'right', render: (r) => r.hours.toFixed(2) },
-          { key: 'cost', label: 'Labour cost', align: 'right', render: (r) => money(r.costCents) },
-          { key: 'charge', label: 'Labour charge', align: 'right', render: (r) => money(r.chargeCents) },
-          { key: 'margin', label: 'Margin', align: 'right', render: (r) => money(r.marginCents) },
-        ],
-        rows,
-      }),
-      h('div', { class: 'hint' }, 'Lower levels take more hours (productivity), so the labour cost and the margin shift with who you put on the work.'),
-    );
+    out.append(ui.listGroup({ header: `At ${baseHours || 0} journeyman hour${baseHours === 1 ? '' : 's'}`, footer: 'Lower levels take more hours (productivity), so the labour cost and the margin shift with who you put on the work.' },
+      rows.length ? rows.map((r) => ui.listRow({
+        icon: 'users', tone: r.level.kind === 'apprentice' ? 'orange' : 'blue', title: r.level.name, multiline: true,
+        subtitle: `Cost ${money(r.costCents)} · charge ${money(r.chargeCents)} · margin ${money(r.marginCents)}`,
+        value: `${r.hours.toFixed(2)} h`,
+      })) : ui.listRow({ title: 'Add levels on the Levels tab first' })));
   };
 
   ui.clear(host);
-  const hoursInput = h('input', { class: 'input lv-hours', type: 'number', min: '0', step: '0.25', value: String(baseHours), 'aria-label': 'Journeyman hours' });
+  const hoursInput = h('input', { class: 'pl-inline-input lv-hours-input', type: 'number', min: '0', step: '0.25', inputmode: 'decimal', value: String(baseHours), 'aria-label': 'Journeyman hours' });
   hoursInput.addEventListener('input', () => { baseHours = Math.max(0, Number(hoursInput.value) || 0); render(); });
-  const pick = h('select', { class: 'input', 'aria-label': 'Assembly', onChange: (e) => {
-    picked = e.target.value;
+  const pickedLabel = () => { const a = assemblies.find((x) => x.id === picked); return a ? a.name : 'Type hours'; };
+  const asmRow = ui.listRow({ icon: 'box', tone: 'purple', title: 'Assembly', value: pickedLabel(), onClick: async () => {
+    const v = await pickerSheet(ui, { title: 'Pick an assembly', current: picked, allLabel: 'Type hours instead', placeholder: 'Find an assembly',
+      items: assemblies.map((a) => ({ id: a.id, title: a.name, subtitle: `${labourUnitHours(a)} h`, icon: 'box', tone: 'purple' })) });
+    if (v == null) return;
+    picked = v;
     const a = assemblies.find((x) => x.id === picked);
     if (a) { baseHours = labourUnitHours(a); hoursInput.value = String(baseHours); }
+    asmRow.querySelector('.ios-row-value').textContent = pickedLabel();
     render();
-  } }, h('option', { value: '' }, '— type hours —'), assemblies.map((a) => h('option', { value: a.id, selected: a.id === picked }, `${a.name} (${labourUnitHours(a)} h)`)));
+  } });
 
   host.append(
-    h('div', { class: 'row wt-toolbar' },
-      h('label', { class: 'hint' }, 'Assembly'), pick,
-      h('label', { class: 'hint' }, 'or journeyman hours'), hoursInput),
-    assemblies.length ? null : h('div', { class: 'hint' }, 'No assemblies yet — type a number of journeyman hours to see how it splits by level.'),
+    ui.listGroup({ header: 'Work', footer: assemblies.length ? 'Pick an assembly, or type a number of journeyman hours.' : 'No assemblies yet: type a number of journeyman hours to see how it splits by level.' },
+      assemblies.length ? asmRow : null,
+      ui.listRow({ icon: 'clock', tone: 'amber', title: 'Journeyman hours', accessory: hoursInput })),
     out,
   );
   render();
@@ -242,7 +246,7 @@ function drawApprentices(host, ctx) {
     ui.toast('Certified payroll exported', 'success', 1500);
   };
 
-  const out = h('div', { class: 'stack' });
+  const out = h('div');
   const render = () => {
     ui.clear(out);
     const entries = store.list('timeEntries')
@@ -251,49 +255,40 @@ function drawApprentices(host, ctx) {
       .filter((e) => e.minutes > 0 && e.day && e.day >= from && e.day <= to);
     const roll = apprenticeHours(entries, { employeeLevel, settings: store.settings() });
     out.append(
-      h('div', { class: 'lv-stats' },
-        h('div', { class: 'lv-stat' }, h('b', null, roll.totalHours.toFixed(1)), h('span', null, 'total hours')),
-        h('div', { class: 'lv-stat' }, h('b', null, roll.apprenticeHours.toFixed(1)), h('span', null, 'apprentice hours')),
-        h('div', { class: 'lv-stat' }, h('b', null, roll.journeymanHours.toFixed(1)), h('span', null, 'journeyman + foreman')),
-        h('div', { class: 'lv-stat' }, h('b', null, roll.ratio == null ? '—' : `${roll.ratio.toFixed(2)}:1`), h('span', null, 'apprentice : journeyman'))),
-      roll.rows.length ? ui.table({
-        columns: [
-          { key: 'level', label: 'Level', render: (r) => (r.level ? r.level.name : h('span', { class: 'muted' }, 'Unassigned')) },
-          { key: 'hours', label: 'Hours', align: 'right', render: (r) => r.hours.toFixed(1) },
-          { key: 'cost', label: 'Labour cost', align: 'right', render: (r) => (r.level ? money(r.costCents) : '—') },
-        ],
-        rows: roll.rows,
-      }) : ui.empty({ icon: 'clock', title: 'No hours in this range', text: 'Pick a wider range, or clock some time against jobs.' }),
+      h('div', { class: 'pl-tiles lv-stats' },
+        h('div', { class: 'pl-tile lv-stat' }, h('b', null, roll.totalHours.toFixed(1)), h('span', null, 'total hours')),
+        h('div', { class: 'pl-tile lv-stat' }, h('b', null, roll.apprenticeHours.toFixed(1)), h('span', null, 'apprentice hours')),
+        h('div', { class: 'pl-tile lv-stat' }, h('b', null, roll.journeymanHours.toFixed(1)), h('span', null, 'journeyman + foreman')),
+        h('div', { class: 'pl-tile lv-stat' }, h('b', null, roll.ratio == null ? '—' : `${roll.ratio.toFixed(2)}:1`), h('span', null, 'apprentice : journeyman'))),
+      roll.rows.length ? ui.listGroup({ header: 'Hours by level' }, roll.rows.map((r) => ui.listRow({
+        icon: 'users', tone: r.level ? 'blue' : 'gray', title: r.level ? r.level.name : 'Unassigned',
+        subtitle: r.level ? `Labour cost ${money(r.costCents)}` : 'Give these people a level above', value: `${r.hours.toFixed(1)} h`,
+      }))) : ui.empty({ compact: true, icon: 'clock', title: 'No hours in this range', text: 'Pick a wider range, or clock some time against jobs.' }),
     );
   };
 
   ui.clear(host);
-  const fromI = h('input', { class: 'input', type: 'date', value: from, 'aria-label': 'From' });
-  const toI = h('input', { class: 'input', type: 'date', value: to, 'aria-label': 'To' });
+  const fromI = h('input', { class: 'pl-inline-input', type: 'date', value: from, 'aria-label': 'From' });
+  const toI = h('input', { class: 'pl-inline-input', type: 'date', value: to, 'aria-label': 'To' });
   fromI.addEventListener('change', () => { from = fromI.value; render(); });
   toI.addEventListener('change', () => { to = toI.value; render(); });
 
   host.append(
-    h('div', { class: 'hint' }, 'Give each person a level, then see their hours rolled up by level. The ratio is apprentice hours per journeyman hour.'),
-    levels.length ? null : h('div', { class: 'hint' }, 'Add some levels on the Levels tab first.'),
-    ui.table({
-      columns: [
-        { key: 'name', label: 'Person', render: (p) => p.name || 'Crew' },
-        { key: 'role', label: 'Role', render: (p) => p.role || '' },
-        { key: 'level', label: 'Labour level', render: (p) => {
-          const sel = h('select', { class: 'input lv-level-select', 'aria-label': `Level for ${p.name || 'crew'}` },
-            h('option', { value: '', selected: !p.levelId }, '—'),
-            levels.map((l) => h('option', { value: l.id, selected: p.levelId === l.id }, l.name)));
-          // Defer so iOS WKWebView fully commits the native picker before any DOM work runs.
-          sel.addEventListener('change', (ev) => { const v = ev.target.value; setTimeout(() => setLevel(p, v), 0); });
-          return sel;
-        } },
-      ],
-      rows: people,
-    }),
-    h('div', { class: 'row wt-toolbar' }, h('label', { class: 'hint' }, 'From'), fromI, h('label', { class: 'hint' }, 'To'), toI,
-      h('span', { class: 'grow' }), ui.button('Certified payroll CSV', { icon: 'download', onClick: exportCertified })),
+    ui.listGroup({ header: 'Range' },
+      ui.listRow({ icon: 'calendar', tone: 'red', title: 'From', accessory: fromI }),
+      ui.listRow({ icon: 'calendar', tone: 'red', title: 'To', accessory: toI })),
     out,
+    ui.listGroup({ header: 'Each person\'s level', footer: levels.length ? 'Hours roll up by level. The ratio is apprentice hours per journeyman hour.' : 'Add some levels on the Levels tab first.' },
+      people.map((p) => {
+        const sel = h('select', { class: 'pl-inline-select lv-level-select', 'aria-label': `Level for ${p.name || 'crew'}` },
+          h('option', { value: '', selected: !p.levelId }, 'No level'),
+          levels.map((l) => h('option', { value: l.id, selected: p.levelId === l.id }, l.name)));
+        // Defer so iOS WKWebView fully commits the native picker before any DOM work runs.
+        sel.addEventListener('change', (ev) => { const v = ev.target.value; setTimeout(() => setLevel(p, v), 0); });
+        return ui.listRow({ icon: 'user', tone: 'gray', title: p.name || 'Crew', subtitle: p.role || null, accessory: sel });
+      })),
+    ui.listGroup({ footer: 'Hours by project, worker and classification for the range, for prevailing-wage reports.' },
+      ui.listRow({ icon: 'download', tone: 'gray', title: 'Certified payroll CSV', chevron: false, onClick: exportCertified })),
   );
   render();
 }
