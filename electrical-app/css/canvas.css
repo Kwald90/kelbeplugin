@@ -12,6 +12,8 @@
 .pf-filter:active { opacity: .6; }
 .pf-filter:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
 .pf-pick .ios-group { margin-bottom: var(--s4); }
+.sheet.pf-grouped { background: var(--bg); }
+.sheet.pf-grouped .sheet-foot { background: var(--bg); }
 .pf-pick .ios-row .ios-row-body > svg { flex: none; color: var(--accent); }
 
 /* ---------- gallery (#/drawings): thumbnails grouped by job, like iOS Files in icon view ---------- */

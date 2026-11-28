@@ -17,7 +17,7 @@ import { firstName } from '../lib/drawing-collab.js';
 import { isPdf, openPdf, pickPages, importPages, chooseDialog } from '../canvas/plansets-ui.js';
 import { jobFocus, onJobFocus, rankJobs, noteJobUse } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
-import { pickSheet, filterButton, jobItems } from '../lib/pick-sheet.js';
+import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
 
 const PAPER_LABEL = { none: 'Blank', dots: 'Dots', grid: 'Grid', iso: 'Isometric' };
 /** What the gallery doesn't need from a drawing: copying every sheet's underlay would cost megabytes per card. */
@@ -161,14 +161,14 @@ function gallery(root, ctx) {
 
   function setMenu(g) {
     const act = (fn) => () => { s.close(); fn(); };
-    const s = ui.openSheet({
+    const s = grouped(ui.openSheet({
       title: g.name, subtitle: `${g.sheets.length} sheets`,
       body: h('div', { class: 'dw-menu' },
         ui.listGroup({},
           ui.listRow({ icon: 'pen', tone: 'orange', title: 'Open the first sheet', subtitle: sheetLabel(g.sheets[0].planSet), onClick: act(() => nav('#/drawings/' + g.sheets[0].id)) }),
           ui.listRow({ icon: 'edit', tone: 'blue', title: 'Rename set', subtitle: 'Sheet names follow', onClick: act(() => renameSet(g)) })),
         ui.listGroup({ footer: 'Delete every sheet, or just one.' }, ui.listRow({ title: 'Delete…', danger: true, onClick: act(() => deleteSet(g)) }))),
-    });
+    }));
   }
 
   async function renameSet(g) {
@@ -193,14 +193,14 @@ function gallery(root, ctx) {
     } else if (pick === 'one') {
       const sheetId = await new Promise((resolve) => {
         let chosen = null;
-        const s = ui.openSheet({
+        const s = grouped(ui.openSheet({
           title: 'Delete which sheet?', subtitle: g.name,
           body: ui.listGroup({}, g.sheets.map((d) => ui.listRow({
             leading: h('span', { class: 'cv-sheet-thumb' }, d.thumb ? h('img', { src: d.thumb, alt: '', loading: 'lazy' }) : icon('image', 20)),
             title: sheetLabel(d.planSet), subtitle: d.name, chevron: false, onClick: () => { chosen = d.id; s.close(); },
           }))),
           onClose: () => resolve(chosen),
-        });
+        }));
       });
       const d = sheetId && g.sheets.find((x) => x.id === sheetId);
       if (!d || !(await ui.confirmDialog(`Delete "${d.name}"? The other ${g.sheets.length - 1} sheets stay. This can't be undone.`, { okLabel: 'Delete sheet' }))) return;

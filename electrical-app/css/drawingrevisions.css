@@ -1,32 +1,29 @@
-/* Drawing register (modules/drawingrevisions.js). Tokens only. Loaded by the module. */
-.dr-stats { grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
-.dr-toolbar { gap: var(--s2); align-items: center; flex-wrap: wrap; }
-.dr-filter { max-width: 320px; }
-.dr-tabs { margin: var(--s2) 0; }
-.dr-num { font-weight: 600; }
-.dr-sub { font-size: var(--fs-sm); }
-.dr-rev { font-variant-numeric: tabular-nums; }
-.dr-h3 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+/* Drawing register (modules/drawingrevisions.js). Tokens only. Loaded by the module.
+   List: search, Job filter, status segments, one inset list per discipline. Sheet: details, the
+   revision history as rows, "Log a revision", then status rows and Delete. */
+.dr-filters { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); }
+.dr-seg { margin: 0 0 var(--s5); }
+.dr-list .ios-row-value { font-weight: 600; color: var(--text); }
+.dr-hint { margin-top: calc(-1 * var(--s3)); }
+@media (max-width: 480px) { .dr-seg .segment-count { display: none; } }
 
-.dr-revs { display: flex; flex-direction: column; gap: 2px; }
-.dr-empty { padding: var(--s2) 0; }
-.dr-revhead, .dr-revrow { display: grid; grid-template-columns: 1fr 1fr 2fr 1fr auto; gap: var(--s2); align-items: center; }
-.dr-revhead { font-size: var(--fs-sm); padding: 0 var(--s1); }
-.dr-revrow { padding: var(--s1); border-radius: var(--radius-sm); }
-.dr-revrow.live { background: var(--surface-2, rgba(0,0,0,.03)); }
-.dr-revrow.superseded { opacity: .6; text-decoration: line-through; }
-.dr-revtag { display: flex; align-items: center; gap: var(--s1); font-weight: 600; }
-.dr-revdesc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dr-addrev { margin-top: var(--s2); display: flex; flex-direction: column; gap: var(--s2); }
-.dr-addrev-grid { display: grid; grid-template-columns: 1fr 1fr 2fr 1fr; gap: var(--s2); }
-
-@media (max-width: 720px) {
-  .dr-stats { grid-template-columns: 1fr 1fr; }
-  .dr-filter { max-width: none; }
-  .dr-addrev-grid { grid-template-columns: 1fr 1fr; }
-  .dr-revhead { display: none; }
-  .dr-revrow { grid-template-columns: 1fr 1fr; }
+/* the sheet */
+.dr-sheet .form-grid { margin-bottom: var(--s2); }
+.dr-sheet .ios-group { margin-bottom: var(--s4); }
+.dr-revtag {
+  flex: none; min-width: 36px; height: 30px; padding: 0 6px; margin-left: var(--s4); border-radius: 7px; display: grid; place-items: center;
+  font-weight: 700; font-size: var(--fs-subhead); font-variant-numeric: tabular-nums; background: var(--fill); color: var(--text-muted);
 }
+.dr-revtag.live { background: var(--success-soft); color: var(--success); }
+.dr-rev-del {
+  flex: none; width: var(--tap); height: var(--tap); margin: -8px -8px -8px 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.dr-rev-del:hover { background: var(--fill); color: var(--danger); }
+.dr-rev-del:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+.dr-addrev-card { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); border-radius: var(--r-group); background: var(--surface); }
+.dr-addrev-card > .btn { align-self: flex-start; }
+.dr-addrev-card .field { margin: 0; }
 
 /* Printable drawing register / transmittal. */
 .dr-print { display: none; }

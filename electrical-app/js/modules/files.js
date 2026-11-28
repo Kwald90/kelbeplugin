@@ -25,6 +25,7 @@ import { takeShared, stashShared, countShared, onShared, installNativeShareListe
 import { getBlob } from '../lib/local-blobs.js';
 import { jobFocus, onJobFocus } from '../lib/job-focus.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
+import { grouped } from '../lib/pick-sheet.js';
 
 // Files handed over by the iOS/Android app ("Open in Fishtape", Share) are taken as soon as the app has
 // loaded, whatever screen is open (a no-op in a browser).
@@ -111,33 +112,47 @@ function filesView(root, ctx) {
   const nameOfPlace = (p) => placeLabel(p, treeData()) || 'Inbox';
 
   // ---------- layout ----------
+  // Like the iOS Files app: each folder is its own screen with a large title and a back button to
+  // the folder above; Select and the "…" menu (view, sort, new folder) sit in the nav bar; Import is
+  // the one big action. Folders are inset list rows; files show as icons or as a list.
+  const atTop = sameLoc(loc, {});
   const crumbHost = h('nav', { class: 'fl-crumbs', 'aria-label': 'Folder path' });
   const bannerHost = h('div', { class: 'fl-banners' });
-  const selHost = h('div', { class: 'fl-selbar', hidden: true });
+  const selHost = h('div', { class: 'fl-selbar no-print', hidden: true, role: 'toolbar', 'aria-label': 'Selected files' });
   const body = h('div', { class: 'fl-body' });
   const trayHost = h('aside', { class: 'fl-tray', 'aria-live': 'polite', hidden: true });
   const dropCover = h('div', { class: 'fl-dropcover', hidden: true }, h('div', null, ui.icon('upload', 28), h('strong', { class: 'fl-dropcover-text' }, 'Drop to import')));
   const subtitle = h('span');
-  const search = h('input', { type: 'search', class: 'fl-search-input', placeholder: 'Search files, text, customers…', 'aria-label': 'Search files', onInput: (e) => { query = e.target.value; shown = PAGE_SIZE; drawBody(); } });
-  const sortPick = h('select', { class: 'fl-select', 'aria-label': 'Sort files', onChange: (e) => { sort = e.target.value; setPref('sort', sort); drawBody(); } },
-    SORTS.map((s) => h('option', { value: s.id, selected: s.id === sort }, s.label)));
-  const viewBtn = (id, ic, label) => ui.button('', { variant: 'ghost', icon: ic, title: label, onClick: () => { view = id; setPref('view', id); drawBody(); paintViewBtns(); } });
-  const gridBtn = viewBtn('grid', 'grid', 'Grid view');
-  const listBtn = viewBtn('list', 'list', 'List view');
-  const paintViewBtns = () => { gridBtn.setAttribute('aria-pressed', String(view === 'grid')); listBtn.setAttribute('aria-pressed', String(view === 'list')); };
-  paintViewBtns();
+  let selecting = false;
+  const selMode = () => selecting || selected.size > 0;
+  const searchEl = ui.searchField({ placeholder: 'Search files, text, customers', label: 'Search files', onInput: (v) => { query = v; shown = PAGE_SIZE; drawBody(); } });
+  const search = searchEl.input;
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onChange: () => { const fs = [...fileInput.files]; fileInput.value = ''; if (fs.length) openImport(fs, { source: 'upload' }); } });
-  const importBtn = canWrite ? ui.button('Import', { variant: 'primary', icon: 'upload', onClick: () => fileInput.click() }) : null;
-  const folderBtn = canWrite ? ui.button('New folder', { icon: 'plus', onClick: () => newFolder() }) : null;
+  // Select lives in the "…" menu (as in iOS Files); while selecting, Done shows in the nav bar.
+  const selectBtn = ui.navButton({ text: 'Done', label: 'Done selecting', onClick: () => setSelecting(false) });
+  selectBtn.dataset.flSelect = '1';
+  const moreBtn = ui.navButton({ icon: 'more-circle', label: 'View, sort and folders', onClick: () => optionsSheet() });
+  moreBtn.dataset.flOptions = '1';
+  const importBar = canWrite ? ui.actionBar({ label: 'Import', icon: 'upload', onClick: () => fileInput.click(), dataset: { primary: 'import' } }) : null;
+  const importBtn = importBar ? importBar.querySelector('.btn') : null;
 
-  const page = ui.page({ title: 'Files', subtitle: '', actions: [folderBtn, importBtn].filter(Boolean) },
-    h('div', { class: 'fl-toolbar' }, crumbHost, h('span', { class: 'grow' }),
-      h('label', { class: 'field search fl-search' }, ui.icon('search', 16), search), sortPick, h('span', { class: 'fl-viewbtns' }, gridBtn, listBtn)),
-    bannerHost, selHost, body, fileInput);
-  page.querySelector('.page-head .sub')?.remove();
-  page.querySelector('.page-head h1')?.after(h('div', { class: 'sub' }, subtitle));
+  const page = ui.page({
+    title: 'Files', subtitle, className: 'fl-screen',
+    back: atTop ? null : { href: '#/files?top=1', label: 'Files' },
+    trailing: [selectBtn, moreBtn],
+    search: searchEl,
+  }, crumbHost, bannerHost, body, fileInput, importBar, selHost);
+  const h1 = page.querySelector('.page-head h1');
+  const navTitle = page.querySelector('.navbar-title');
+  const backLink = page.querySelector('.navbar-back');
   const shell = h('div', { class: 'fl-page' }, page, dropCover, trayHost);
   root.append(shell);
+
+  function setSelecting(on) {
+    selecting = on;
+    if (!on) selected.clear();
+    drawBody();
+  }
 
   // ---------- drawing ----------
   function draw() {
@@ -147,13 +162,26 @@ function filesView(root, ctx) {
     drawBanners();
     drawBody();
     drawTray();
-    if (folderBtn) folderBtn.hidden = !canMakeFolderHere();
     if (importBtn) importBtn.disabled = Boolean(data && data.storage === 'off');
   }
 
+  /** The title is where you are; the back button goes one folder up; wide screens also show the path. */
   function drawCrumbs() {
     ui.clear(crumbHost);
     const list = crumbs(loc, treeData());
+    const here = list[list.length - 1];
+    const parent = list.length > 1 ? list[list.length - 2] : null;
+    h1.textContent = here.label;
+    if (navTitle) navTitle.textContent = here.label;
+    if (backLink && parent) {
+      backLink.setAttribute('href', hrefOf(parent.loc));
+      backLink.setAttribute('aria-label', `Back to ${parent.label}`);
+      const lbl = backLink.querySelector('.navbar-back-label');
+      // Like iOS: a long folder name becomes "Back" (the full path is in the subtitle).
+      if (lbl) lbl.textContent = parent.label.length > 12 ? 'Back' : parent.label;
+      if (!backLink.dataset.drop) { backLink.dataset.drop = '1'; dropTarget(backLink, placeForLoc(parent.loc)); }
+    }
+    crumbHost.hidden = list.length < 3;
     list.forEach((c, i) => {
       const last = i === list.length - 1;
       if (i) crumbHost.append(h('span', { class: 'fl-crumb-sep', 'aria-hidden': 'true' }, '›'));
@@ -165,6 +193,11 @@ function filesView(root, ctx) {
 
   function drawSubtitle() {
     const u = data?.usage;
+    if (!atTop) {
+      const list = crumbs(loc, treeData());
+      subtitle.textContent = list.slice(0, -1).map((c) => c.label).join(' › ');
+      return;
+    }
     const bits = [];
     if (u) {
       bits.push(`${u.count} file${u.count === 1 ? '' : 's'}`);
@@ -183,16 +216,19 @@ function filesView(root, ctx) {
     if (u?.quotaBytes && u.bytes > u.quotaBytes * 0.9) bannerHost.append(banner('warning', `Storage is ${Math.round((u.bytes / u.quotaBytes) * 100)}% full (${fmtBytes(u.bytes)} of ${fmtBytes(u.quotaBytes)}). Empty Recently deleted or remove files you no longer need.`));
     const waiting = queued.filter((q) => q.status === 'queued').length, failed = queued.filter((q) => q.status === 'failed').length;
     if (waiting || failed) {
-      bannerHost.append(h('div', { class: 'fl-banner info' }, ui.icon('upload', 16),
+      bannerHost.append(h('div', { class: 'fl-banner info' }, ui.icon('upload', 18),
         h('span', { class: 'grow' }, [waiting ? `${waiting} file${waiting === 1 ? '' : 's'} waiting to upload` : '', failed ? `${failed} couldn’t upload` : ''].filter(Boolean).join(' · ')),
-        ui.button('Upload now', { size: 'sm', onClick: () => flushQueue({ loud: true }) }),
-        failed ? ui.button('Clear failed', { size: 'sm', variant: 'ghost', onClick: async () => { for (const q of queued.filter((x) => x.status === 'failed')) await queue.remove(q.id); await reloadQueue(); draw(); } }) : null));
+        h('span', { class: 'fl-banner-actions' },
+          failed ? ui.button('Clear failed', { size: 'sm', variant: 'ghost', onClick: async () => { for (const q of queued.filter((x) => x.status === 'failed')) await queue.remove(q.id); await reloadQueue(); draw(); } }) : null,
+          ui.button('Upload now', { size: 'sm', onClick: () => flushQueue({ loud: true }) }))));
     }
     const sharedN = await countShared();
-    if (sharedN && alive) bannerHost.append(h('div', { class: 'fl-banner accent' }, ui.icon('download', 16), h('span', { class: 'grow' }, `${sharedN} shared file${sharedN === 1 ? '' : 's'} waiting to be filed`), ui.button('File them', { size: 'sm', variant: 'primary', onClick: () => openShared() })));
+    if (sharedN && alive) bannerHost.append(h('div', { class: 'fl-banner accent' }, ui.icon('download', 18), h('span', { class: 'grow' }, `${sharedN} shared file${sharedN === 1 ? '' : 's'} waiting to be filed`), h('span', { class: 'fl-banner-actions' }, ui.button('File them', { size: 'sm', variant: 'primary', onClick: () => openShared() }))));
   }
 
-  const banner = (tone, text) => h('div', { class: ['fl-banner', tone] }, ui.icon(tone === 'warning' ? 'alert' : 'info', 16), h('span', null, text));
+  const banner = (tone, text) => h('div', { class: ['fl-banner', tone] }, ui.icon(tone === 'warning' ? 'alert' : 'info', 18), h('span', { class: 'grow' }, text));
+  /** A group heading like an inset list's, for the file icons that are not in a list. */
+  const groupHead = (text, extra) => h('div', { class: 'ios-group-header fl-h' }, h('h2', null, text), extra || null);
 
   function drawBody() {
     ui.clear(body);
@@ -201,8 +237,8 @@ function filesView(root, ctx) {
     const td = { ...treeData(), count: countIndex(allFiles(), data.folders || []) };
     if (query.trim()) {
       const hits = sortFiles(searchFiles(allFiles(), query, td), sort);
-      body.append(h('h2', { class: 'fl-h' }, `${hits.length} result${hits.length === 1 ? '' : 's'} for “${query.trim()}”`));
-      body.append(hits.length ? fileList(hits, { showPath: true }) : ui.empty({ icon: 'search', title: 'Nothing found', text: 'Search looks at file names, the text inside PDFs and documents, and customer and job names.' }));
+      body.append(fileSection(`${hits.length} result${hits.length === 1 ? '' : 's'} for “${query.trim()}”`, hits, { showPath: true }));
+      if (!hits.length) body.append(ui.empty({ icon: 'search', title: 'Nothing found', text: 'Search looks at file names, the text inside PDFs and documents, and customer and job names.' }));
       return;
     }
     if (loc.at === 'company' && !companyFiles()) {
@@ -212,30 +248,23 @@ function filesView(root, ctx) {
     const tiles = folderTiles(loc, td, { money, companyFiles: companyFiles(), rank });
     const here = sortFiles(allFiles().filter((f) => fileInLoc(f, loc)), sort);
     if (loc.jobId && !jobs().some((j) => j.id === loc.jobId)) body.append(banner('warning', 'This job is no longer in the job list. Its files are still here.'));
-    if (tiles.length) {
-      body.append(h('h2', { class: 'fl-h' }, loc.clientId && !loc.cat ? 'Jobs and folders' : 'Folders'));
-      body.append(h('div', { class: ['fl-tiles', view === 'list' ? 'list' : null] }, tiles.map(tileEl)));
-    }
-    if (!sameLoc(loc, {}) || here.length) {
+    if (tiles.length) body.append(...folderGroups(tiles));
+    if (!atTop || here.length) {
       const unsortedHere = here.filter(isUnsorted);
-      if ((loc.clientId || loc.jobId) && !loc.cat && unsortedHere.length) {
-        body.append(h('h2', { class: 'fl-h' }, 'Needs sorting'));
-        body.append(fileList(unsortedHere, { showPath: false }));
-      }
+      if ((loc.clientId || loc.jobId) && !loc.cat && unsortedHere.length) body.append(fileSection('Needs sorting', unsortedHere, { showPath: false }));
       const rest = (loc.clientId || loc.jobId) && !loc.cat ? here.filter((f) => !isUnsorted(f)) : here;
       if (rest.length) {
-        body.append(h('h2', { class: 'fl-h' }, loc.at === 'trash' ? 'Recently deleted' : loc.at === 'inbox' ? 'Waiting to be sorted' : 'Files'));
-        if (loc.at === 'trash') body.append(h('p', { class: 'muted fl-note' }, `Files here are removed for good after ${data.usage?.trashDays || 30} days.`));
-        body.append(fileList(rest, { showPath: loc.at === 'inbox' || loc.at === 'trash' }));
+        const title = loc.at === 'trash' ? 'Recently deleted' : loc.at === 'inbox' ? 'Waiting to be sorted' : 'Files';
+        body.append(fileSection(title, rest, { showPath: loc.at === 'inbox' || loc.at === 'trash', footer: loc.at === 'trash' ? `Files here are removed for good after ${data.usage?.trashDays || 30} days.` : null }));
       } else if (!tiles.length || loc.cat || loc.folderId) {
         body.append(emptyHere());
       }
     }
-    if (sameLoc(loc, {})) {
+    if (atTop) {
       const recent = sortFiles(allFiles().filter((f) => !f.deletedAt), 'date').slice(0, 8);
-      if (recent.length) { body.append(h('h2', { class: 'fl-h' }, 'Recent')); body.append(fileList(recent, { showPath: true })); }
+      if (recent.length) body.append(fileSection('Recent', recent, { showPath: true }));
       const trashN = td.count('trash');
-      body.append(h('div', { class: 'fl-bottomlinks' }, h('a', { href: hrefOf({ at: 'trash' }), class: 'fl-link' }, ui.icon('trash', 14), ` Recently deleted${trashN ? ` (${trashN})` : ''}`)));
+      body.append(ui.listGroup({ className: 'fl-trash-link' }, ui.listRow({ icon: 'trash', tone: 'gray', title: 'Recently deleted', value: trashN ? String(trashN) : null, href: hrefOf({ at: 'trash' }), dataset: { flTile: 'trash' } })));
     }
   }
 
@@ -246,7 +275,6 @@ function filesView(root, ctx) {
     return ui.empty({
       icon: 'upload', title: 'Nothing here yet',
       text: canWrite ? 'Drop files here, or tap Import. Files dropped on a customer or job are sorted into the right folder for you.' : 'No files in this folder yet.',
-      action: canWrite ? ui.button('Import files', { variant: 'primary', icon: 'upload', onClick: () => fileInput.click() }) : null,
     });
   }
 
@@ -262,42 +290,89 @@ function filesView(root, ctx) {
     return Boolean(loc.clientId || loc.jobId || loc.folderId);
   }
 
-  // ---------- tiles ----------
-  function tileEl(t) {
-    const glyph = t.kind === 'folder' || t.kind === 'category'
-      ? h('span', { class: 'fl-tile-ico folder' }, folderGlyph(view === 'list' ? 24 : 34), t.kind === 'category' ? h('span', { class: 'fl-tile-badge' }, ui.icon(t.icon, 12)) : null)
-      : h('span', { class: ['fl-tile-ico', t.kind] }, ui.icon(t.icon, view === 'list' ? 18 : 22));
-    const a = h('a', {
-      class: ['fl-tile', `k-${t.kind}`, t.kind === 'inbox' && t.count ? 'attention' : null], href: hrefOf(t.loc),
-      onClick: () => { if (t.kind === 'client') noteUse('files.clients', t.loc.clientId, { uid }); if (t.kind === 'job') noteUse('files.jobs', t.loc.jobId, { uid }); },
-    },
-    glyph,
-    h('span', { class: 'fl-tile-text' }, h('span', { class: 'fl-tile-label' }, t.label), t.sub ? h('span', { class: 'fl-tile-sub' }, t.sub) : null),
-    h('span', { class: 'fl-tile-count', 'aria-label': `${t.count} files` }, t.count ? String(t.count) : ''));
-    if (t.kind === 'folder' && canWrite) {
-      a.append(ui.button('', { variant: 'ghost', size: 'sm', icon: 'more', title: `${t.label}: more`, onClick: (e) => { e.preventDefault(); e.stopPropagation(); folderMenu(t.folder); } }));
+  // ---------- folders: inset list rows ----------
+  const GROUP_OF = { inbox: 'Locations', company: 'Locations', area: 'Locations', client: 'Customers', job: 'Jobs', folder: 'Your folders', category: 'Folders' };
+  const TILE_TONE = { inbox: 'amber', company: 'orange', area: 'gray', client: 'blue', job: 'orange' };
+  function folderGroups(tiles) {
+    const groups = new Map();
+    for (const t of tiles) {
+      const g = GROUP_OF[t.kind] || 'Folders';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(t);
     }
-    if (t.place && canWrite) dropTarget(a, { ...t.place, company: t.kind === 'company' || (t.place && !t.place.clientId && !t.place.jobId && isCompanyCategory(t.place.category)) });
-    return a;
+    return [...groups].map(([header, list]) => ui.listGroup({ header: `${header}${list.length > 4 ? ` · ${list.length}` : ''}`, className: 'fl-folders' }, list.map(tileRow)));
   }
 
-  async function folderMenu(f) {
-    const s = ui.openSheet({
-      title: f.name, dialog: true,
-      body: h('div', { class: 'stack' },
-        ui.button('Rename', { icon: 'pencil', onClick: async () => { s.close(); const name = await ui.promptDialog('Folder name', { title: 'Rename folder', value: f.name, okLabel: 'Rename' }); if (name && name.trim() && name.trim() !== f.name) await act(() => backend.renameFolder(f.id, name.trim()), 'Folder renamed.'); } }),
-        ui.button('Remove folder', { icon: 'trash', variant: 'ghost danger', onClick: async () => { s.close(); if (await ui.confirmDialog(`Remove “${f.name}”? Its files and folders move up one level; nothing is deleted.`, { title: 'Remove folder', okLabel: 'Remove' })) await act(() => backend.deleteFolder(f.id), 'Folder removed. Its files moved up a level.'); } })),
+  function tileRow(t) {
+    const isFolder = t.kind === 'folder' || t.kind === 'category';
+    const lead = isFolder
+      ? h('span', { class: 'fl-row-ico', 'aria-hidden': 'true' }, folderGlyph(30), t.kind === 'category' ? h('span', { class: 'fl-tile-badge' }, ui.icon(t.icon, 11)) : null)
+      : h('span', { class: ['ios-tile', `tone-${TILE_TONE[t.kind] || 'gray'}`], 'aria-hidden': 'true' }, ui.icon(t.icon, 18));
+    const attention = t.kind === 'inbox' && t.count;
+    const wrap = ui.listRow({
+      leading: lead, title: t.label, subtitle: t.sub || null, href: hrefOf(t.loc),
+      value: attention ? null : t.count ? String(t.count) : null,
+      badge: attention ? ui.badge(String(t.count), 'warning') : null,
+      label: `${t.label}${t.count ? `, ${t.count} file${t.count === 1 ? '' : 's'}` : ''}`,
+      dataset: { flTile: t.kind },
+      onClick: () => { if (t.kind === 'client') noteUse('files.clients', t.loc.clientId, { uid }); if (t.kind === 'job') noteUse('files.jobs', t.loc.jobId, { uid }); },
+      accessory: t.kind === 'folder' && canWrite ? h('button', { type: 'button', class: 'fl-more', title: `${t.label}: more`, 'aria-label': `${t.label}: more`, onClick: (e) => { e.preventDefault(); e.stopPropagation(); folderMenu(t.folder); } }, ui.icon('more', 20)) : null,
+      swipe: t.kind === 'folder' && canWrite ? [
+        { label: 'Rename', icon: 'pencil', tone: 'info', onClick: () => renameFolder(t.folder) },
+        { label: 'Remove', icon: 'trash', tone: 'danger', onClick: () => removeFolder(t.folder) },
+      ] : [],
     });
+    const row = wrap.querySelector('.ios-row');
+    row.classList.add('fl-tile', `k-${t.kind}`);
+    if (t.place && canWrite) dropTarget(row, { ...t.place, company: t.kind === 'company' || (t.place && !t.place.clientId && !t.place.jobId && isCompanyCategory(t.place.category)) });
+    return wrap;
+  }
+
+  async function renameFolder(f) {
+    const name = await ui.promptDialog('Folder name', { title: 'Rename folder', value: f.name, okLabel: 'Rename' });
+    if (name && name.trim() && name.trim() !== f.name) await act(() => backend.renameFolder(f.id, name.trim()), 'Folder renamed.');
+  }
+  async function removeFolder(f) {
+    if (await ui.confirmDialog(`Remove “${f.name}”? Its files and folders move up one level; nothing is deleted.`, { title: 'Remove folder', okLabel: 'Remove' })) await act(() => backend.deleteFolder(f.id), 'Folder removed. Its files moved up a level.');
+  }
+
+  function folderMenu(f) {
+    const s = grouped(ui.openSheet({
+      title: f.name, subtitle: 'Folder',
+      body: h('div', { class: 'fl-menu' },
+        ui.listGroup({}, ui.listRow({ icon: 'pencil', tone: 'blue', title: 'Rename', chevron: false, onClick: () => { s.close(); renameFolder(f); } })),
+        ui.listGroup({ footer: 'Its files and folders move up one level; nothing is deleted.' }, ui.listRow({ title: 'Remove folder', danger: true, onClick: () => { s.close(); removeFolder(f); } }))),
+    }));
+  }
+
+  /** View (icons or list), sort, and the folder actions: the "…" menu in the nav bar. */
+  function optionsSheet() {
+    const check = (on) => (on ? ui.icon('check', 20) : null);
+    const s = grouped(ui.openSheet({
+      title: 'View and sort',
+      body: h('div', { class: 'fl-menu' },
+        h('div', { class: 'fl-view-seg' }, ui.segmented([{ id: 'grid', label: 'Icons' }, { id: 'list', label: 'List' }], view, (v) => { view = v; setPref('view', v); drawBody(); }, { label: 'View files as' })),
+        ui.listGroup({ header: 'Sort files' }, SORTS.map((so) => ui.listRow({ title: so.label, chevron: false, accessory: check(so.id === sort), label: so.id === sort ? `${so.label}, current` : null,
+          onClick: () => { sort = so.id; setPref('sort', sort); s.close(); drawBody(); } }))),
+        ui.listGroup({},
+          canMakeFolderHere() ? ui.listRow({ icon: 'folder', tone: 'blue', title: 'New folder', onClick: () => { s.close(); newFolder(); }, dataset: { flAction: 'new-folder' } }) : null,
+          ui.listRow({ icon: 'check', tone: 'gray', title: selMode() ? 'Stop selecting' : 'Select files', chevron: false, onClick: () => { s.close(); setSelecting(!selMode()); } }),
+          loc.at !== 'trash' ? ui.listRow({ icon: 'trash', tone: 'gray', title: 'Recently deleted', href: hrefOf({ at: 'trash' }), onClick: () => s.close() }) : null)),
+    }));
   }
 
   // ---------- files ----------
-  function fileList(files, { showPath }) {
+  function fileSection(title, files, { showPath, footer = null }) {
     const list = files.slice(0, shown);
-    const wrap = h('div', { class: ['fl-files', view === 'list' ? 'list' : 'grid'] }, list.map((f) => fileEl(f, { showPath })));
-    const out = [wrap];
-    if (files.length > shown) out.push(h('div', { class: 'fl-more' }, ui.button(`Show ${Math.min(PAGE_SIZE, files.length - shown)} more`, { onClick: () => { shown += PAGE_SIZE; drawBody(); } })));
+    const more = files.length > shown ? h('div', { class: 'fl-more-files' }, ui.button(`Show ${Math.min(PAGE_SIZE, files.length - shown)} more`, { onClick: () => { shown += PAGE_SIZE; drawBody(); } })) : null;
+    if (view === 'list') {
+      const group = ui.listGroup({ header: title, footer, className: 'fl-files list' }, list.map((f) => fileRow(f, { showPath })));
+      if (more) group.append(more);
+      return group;
+    }
+    const wrap = h('div', { class: 'fl-files grid', role: 'list' }, list.map((f) => fileIcon(f, { showPath })));
     observeThumbs(wrap);
-    return h('div', null, out);
+    return h('section', { class: 'ios-group fl-file-group', 'aria-label': title }, groupHead(title), wrap, footer ? h('p', { class: 'ios-group-footer' }, footer) : null, more);
   }
 
   function aiBadge(f) {
@@ -309,35 +384,74 @@ function filesView(root, ctx) {
     return null;
   }
 
-  function fileEl(f, { showPath }) {
-    const kind = fileKind(f);
-    const isSel = selected.has(f.id);
-    const check = h('input', { type: 'checkbox', class: 'fl-check', checked: isSel, 'aria-label': `Select ${f.name}`, onClick: (e) => e.stopPropagation(), onChange: (e) => { if (e.target.checked) selected.add(f.id); else selected.delete(f.id); el.classList.toggle('selected', e.target.checked); drawSelection(); } });
-    const thumb = h('span', { class: ['fl-thumb', `k-${kind}`], dataset: kind === 'image' && SAFE_IMAGE.has(f.mime) && !f.pending && view === 'grid' && f.bytes < 8 * 1024 * 1024 ? { thumb: f.id } : {} },
-      ui.icon(KIND_ICON[kind] || 'file-text', view === 'list' ? 18 : 26), h('span', { class: 'fl-ext' }, (f.ext || extOf(f.name) || KIND_LABEL[kind]).toUpperCase().slice(0, 5)));
-    const meta = [fmtBytes(f.bytes), f.createdAt ? ui.fmtDate(f.createdAt) : null].filter(Boolean).join(' · ');
-    const el = h('div', {
-      class: ['fl-file', isSel ? 'selected' : null, f.pending ? 'pending' : null], role: 'button', tabindex: 0, draggable: canWrite && !f.pending && !f.deletedAt ? 'true' : null,
-      'aria-label': `${f.name}, ${KIND_LABEL[kind]}, ${fmtBytes(f.bytes)}`,
-      onClick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey || selected.size) { e.preventDefault(); check.checked = !check.checked; check.dispatchEvent(new Event('change')); } else openPreview(f); },
-      onKeydown: (e) => { if (e.key === 'Enter') openPreview(f); if (e.key === ' ') { e.preventDefault(); check.checked = !check.checked; check.dispatchEvent(new Event('change')); } },
+  /** What a file tile or row does: select it in select mode (or with a modifier key), else open it. */
+  function fileHandlers(f, toggle) {
+    return {
+      onClick: (e) => { if (e.target.closest('.fl-more')) return; if (e.shiftKey || e.metaKey || e.ctrlKey || selMode()) { e.preventDefault(); toggle(); } else openPreview(f); },
+      onKeydown: (e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') { e.preventDefault(); if (selMode()) toggle(); else openPreview(f); } if (e.key === ' ') { e.preventDefault(); toggle(); } },
       onDragstart: (e) => {
         const ids = selected.has(f.id) ? [...selected] : [f.id];
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
         e.dataTransfer.effectAllowed = 'move';
       },
+    };
+  }
+  function selectCheck(f, el) {
+    const check = h('input', { type: 'checkbox', class: 'fl-check', checked: selected.has(f.id), 'aria-label': `Select ${f.name}`, tabindex: selMode() ? 0 : -1,
+      onClick: (e) => e.stopPropagation(),
+      onChange: (e) => { if (e.target.checked) selected.add(f.id); else selected.delete(f.id); el().classList.toggle('selected', e.target.checked); drawSelection(); } });
+    const toggle = () => { check.checked = !check.checked; check.dispatchEvent(new Event('change')); };
+    return { check, toggle };
+  }
+  function thumbOf(f, kind, size) {
+    return h('span', { class: ['fl-thumb', `k-${kind}`], dataset: kind === 'image' && SAFE_IMAGE.has(f.mime) && !f.pending && view === 'grid' && f.bytes < 8 * 1024 * 1024 ? { thumb: f.id } : {} },
+      ui.icon(KIND_ICON[kind] || 'file-text', size), h('span', { class: 'fl-ext' }, (f.ext || extOf(f.name) || KIND_LABEL[kind]).toUpperCase().slice(0, 5)));
+  }
+
+  /** Icon view: a thumbnail, the name on up to two lines, then size and date. */
+  function fileIcon(f, { showPath }) {
+    const kind = fileKind(f);
+    let el = null;
+    const { check, toggle } = selectCheck(f, () => el);
+    const meta = [f.createdAt ? ui.fmtDate(f.createdAt) : null, fmtBytes(f.bytes)].filter(Boolean).join(' · ');
+    const badge = aiBadge(f);
+    el = h('div', {
+      class: ['fl-file', 'fl-icon', selected.has(f.id) ? 'selected' : null, f.pending ? 'pending' : null], role: 'listitem', tabindex: 0, draggable: canWrite && !f.pending && !f.deletedAt ? 'true' : null,
+      'aria-label': `${f.name}, ${KIND_LABEL[kind]}, ${fmtBytes(f.bytes)}`, dataset: { flFile: f.id },
+      ...fileHandlers(f, toggle),
     },
-    check, thumb,
-    h('span', { class: 'fl-file-text' },
-      h('span', { class: 'fl-file-name', title: f.name }, f.name),
-      h('span', { class: 'fl-file-meta' }, meta, aiBadge(f) ? ' ' : '', aiBadge(f)),
-      showPath && !f.pending ? h('span', { class: 'fl-file-path' }, placeLabel(f, treeData())) : null,
-      f.pending && f.error ? h('span', { class: 'fl-file-path danger' }, f.error) : null),
-    ui.button('', { variant: 'ghost', size: 'sm', icon: 'more', title: `${f.name}: more`, onClick: (e) => { e.stopPropagation(); fileMenu(f); } }));
+    h('span', { class: 'fl-icon-art' }, thumbOf(f, kind, 30), check),
+    h('span', { class: 'fl-file-name', title: f.name }, f.name),
+    h('span', { class: 'fl-file-meta' }, meta),
+    badge ? h('span', { class: 'fl-file-badge' }, badge) : null,
+    showPath && !f.pending ? h('span', { class: 'fl-file-path' }, placeLabel(f, treeData())) : null,
+    f.pending && f.error ? h('span', { class: 'fl-file-path danger' }, f.error) : null);
     return el;
   }
 
-  // Thumbnails for photos in grid view: fetched when scrolled into view, kept for this visit.
+  /** List view: an inset list row (thumbnail, name, size and date, where it is), "…" for its actions. */
+  function fileRow(f, { showPath }) {
+    const kind = fileKind(f);
+    let el = null;
+    const { check, toggle } = selectCheck(f, () => el);
+    const meta = [fmtBytes(f.bytes), f.createdAt ? ui.fmtDate(f.createdAt) : null, showPath && !f.pending ? placeLabel(f, treeData()) : null].filter(Boolean).join(' · ');
+    el = h('div', {
+      class: ['ios-row', 'is-link', 'fl-file', selected.has(f.id) ? 'selected' : null, f.pending ? 'pending' : null], role: 'button', tabindex: 0, draggable: canWrite && !f.pending && !f.deletedAt ? 'true' : null,
+      'aria-label': `${f.name}, ${KIND_LABEL[kind]}, ${fmtBytes(f.bytes)}`, dataset: { flFile: f.id },
+      ...fileHandlers(f, toggle),
+    },
+    h('span', { class: 'fl-row-lead' }, check, thumbOf(f, kind, 18)),
+    h('span', { class: 'ios-row-body' },
+      h('span', { class: 'ios-row-text' },
+        h('span', { class: 'ios-row-title', title: f.name }, f.name),
+        h('span', { class: 'ios-row-sub' }, meta),
+        f.pending && f.error ? h('span', { class: 'ios-row-sub fl-file-path danger' }, f.error) : null),
+      aiBadge(f),
+      h('button', { type: 'button', class: 'fl-more', title: `${f.name}: more`, 'aria-label': `${f.name}: more`, dataset: { flMore: f.id }, onClick: (e) => { e.stopPropagation(); fileMenu(f); } }, ui.icon('more', 20))));
+    return h('div', { class: 'ios-row-wrap', role: 'listitem' }, el);
+  }
+
+  // Thumbnails for photos in icon view: fetched when scrolled into view, kept for this visit.
   let io = null;
   function observeThumbs(wrap) {
     const els = wrap.querySelectorAll('[data-thumb]');
@@ -360,49 +474,62 @@ function filesView(root, ctx) {
     els.forEach((e) => io.observe(e));
   }
 
+  /** A file's actions, as rows in a sheet (Delete last, in red). */
   function fileMenu(f) {
     const live = !f.deletedAt && !f.pending;
-    const item = (label, ic, fn, variant) => ui.button(label, { icon: ic, variant: variant || 'ghost', onClick: () => { s.close(); fn(); } });
-    const s = ui.openSheet({
-      title: f.name, dialog: true,
-      body: h('div', { class: 'stack fl-menu' },
-        f.pending ? null : item('Open', 'eye', () => openPreview(f)),
-        f.pending ? null : item('Download', 'download', () => downloadFile(f)),
-        live && canWrite ? item('Rename', 'pencil', () => renameFile(f)) : null,
-        live && canWrite ? item('Move', 'chevron-right', () => moveFiles([f.id])) : null,
-        live && canWrite && isUnsorted(f) ? item('Sort with AI', 'zap', () => organizeFiles([f])) : null,
-        live && canWrite && f.ai?.suggestedName && f.ai.suggestedName !== f.name ? item(`Rename to “${f.ai.suggestedName}”`, 'pencil', () => act(() => backend.rename(f.id, f.ai.suggestedName), 'Renamed.')) : null,
-        live && !sameLoc(locOfFile(f), loc) ? item('Show in folder', 'chevron-right', () => { query = ''; search.value = ''; go(locOfFile(f)); }) : null,
-        f.deletedAt && canWrite ? item('Restore', 'undo', () => act(() => backend.restore(f.id), 'Restored.')) : null,
-        live && canWrite ? item('Delete', 'trash', () => deleteFiles([f.id]), 'ghost danger') : null,
-        f.deletedAt && data?.canPurge ? item('Delete for good', 'trash', () => purgeFiles([f.id]), 'ghost danger') : null,
-        f.pending ? item('Upload now', 'upload', () => flushQueue({ loud: true })) : null,
-        f.pending ? item('Cancel this upload', 'x', async () => { await queue.remove(f.id); await reloadQueue(); draw(); }, 'ghost danger') : null,
-        f.ai?.reason && !f.pending ? h('p', { class: 'muted fl-why' }, `${f.ai.by === 'ai' ? 'AI' : f.ai.by === 'person' ? 'Moved by a person. Earlier: ' : 'Keywords'}: ${f.ai.reason}`) : null),
-    });
+    const item = (title, ic, tone, fn) => ui.listRow({ icon: ic, tone, title, chevron: false, onClick: () => { s.close(); fn(); } });
+    const danger = (title, fn) => ui.listRow({ title, danger: true, onClick: () => { s.close(); fn(); } });
+    const kind = fileKind(f);
+    const s = grouped(ui.openSheet({
+      title: f.name, subtitle: [KIND_LABEL[kind], fmtBytes(f.bytes), f.pending ? 'waiting to upload' : placeLabel(f, treeData())].filter(Boolean).join(' · '),
+      body: h('div', { class: 'fl-menu' },
+        ui.listGroup({},
+          f.pending ? null : item('Open', 'eye', 'blue', () => openPreview(f)),
+          f.pending ? null : item('Download', 'download', 'blue', () => downloadFile(f)),
+          live && canWrite ? item('Rename', 'pencil', 'gray', () => renameFile(f)) : null,
+          live && canWrite ? item('Move', 'folder', 'gray', () => moveFiles([f.id])) : null,
+          live && canWrite && isUnsorted(f) ? item('Sort with AI', 'zap', 'amber', () => organizeFiles([f])) : null,
+          live && canWrite && f.ai?.suggestedName && f.ai.suggestedName !== f.name ? item(`Rename to “${f.ai.suggestedName}”`, 'pencil', 'amber', () => act(() => backend.rename(f.id, f.ai.suggestedName), 'Renamed.')) : null,
+          live && !sameLoc(locOfFile(f), loc) ? item('Show in folder', 'folder', 'gray', () => { query = ''; search.value = ''; go(locOfFile(f)); }) : null,
+          f.deletedAt && canWrite ? item('Restore', 'undo', 'green', () => act(() => backend.restore(f.id), 'Restored.')) : null,
+          f.pending ? item('Upload now', 'upload', 'blue', () => flushQueue({ loud: true })) : null),
+        (live && canWrite) || (f.deletedAt && data?.canPurge) || f.pending ? ui.listGroup({},
+          live && canWrite ? danger('Delete', () => deleteFiles([f.id])) : null,
+          f.deletedAt && data?.canPurge ? danger('Delete for good', () => purgeFiles([f.id])) : null,
+          f.pending ? danger('Cancel this upload', async () => { await queue.remove(f.id); await reloadQueue(); draw(); }) : null) : null,
+        f.ai?.reason && !f.pending ? h('p', { class: 'ios-group-footer fl-why' }, `${f.ai.by === 'ai' ? 'AI' : f.ai.by === 'person' ? 'Moved by a person. Earlier: ' : 'Keywords'}: ${f.ai.reason}`) : null),
+    }));
   }
 
-  // ---------- selection ----------
+  // ---------- selection: a toolbar at the bottom, like Files on iOS ----------
   function drawSelection() {
     for (const id of [...selected]) if (!allFiles().some((f) => f.id === id)) selected.delete(id);
     ui.clear(selHost);
-    selHost.hidden = !selected.size;
-    if (!selected.size) return;
+    const on = selMode();
+    selHost.hidden = !on;
+    if (importBar) importBar.hidden = on;
+    shell.classList.toggle('fl-selecting', on);
+    selectBtn.hidden = !on;
+    for (const c of body.querySelectorAll('.fl-check')) c.tabIndex = on ? 0 : -1;
+    if (!on) return;
     const files = allFiles().filter((f) => selected.has(f.id));
     const live = files.filter((f) => !f.deletedAt && !f.pending);
     const trashed = files.filter((f) => f.deletedAt);
     const unsorted = live.filter(isUnsorted);
-    h(selHost, null,
-      h('strong', null, `${selected.size} selected`),
-      canWrite && live.length ? ui.button('Move', { size: 'sm', icon: 'chevron-right', onClick: () => moveFiles(live.map((f) => f.id)) }) : null,
-      live.length ? ui.button('Download', { size: 'sm', icon: 'download', onClick: async () => { for (const f of live) await downloadFile(f); } }) : null,
-      canWrite && unsorted.length ? ui.button(`Sort ${unsorted.length} with AI`, { size: 'sm', icon: 'zap', onClick: () => organizeFiles(unsorted) }) : null,
-      canWrite && trashed.length ? ui.button('Restore', { size: 'sm', icon: 'undo', onClick: () => act(async () => { for (const f of trashed) await backend.restore(f.id); }, `${trashed.length} restored.`) }) : null,
-      canWrite && live.length ? ui.button('Delete', { size: 'sm', icon: 'trash', variant: 'ghost danger', onClick: () => deleteFiles(live.map((f) => f.id)) }) : null,
-      data?.canPurge && trashed.length ? ui.button('Delete for good', { size: 'sm', icon: 'trash', variant: 'ghost danger', onClick: () => purgeFiles(trashed.map((f) => f.id)) }) : null,
-      h('span', { class: 'grow' }),
-      ui.button('Select all here', { size: 'sm', variant: 'ghost', onClick: () => { for (const el of body.querySelectorAll('.fl-check')) { el.checked = true; } for (const f of visibleFiles()) selected.add(f.id); drawBody(); } }),
-      ui.button('', { size: 'sm', variant: 'ghost', icon: 'x', title: 'Clear selection', onClick: () => { selected.clear(); drawBody(); } }));
+    const tool = (label, ic, fn, { danger, show = true } = {}) => (show ? h('button', { type: 'button', class: ['fl-seltool', danger ? 'danger' : null], onClick: fn }, ui.icon(ic, 22), h('span', null, label)) : null);
+    h(selHost, null, h('div', { class: 'fl-selbar-inner' },
+      h('div', { class: 'fl-selbar-head' },
+        h('strong', null, selected.size ? `${selected.size} selected` : 'Tap files to select them'),
+        h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'fl-sellink', onClick: () => { for (const f of visibleFiles()) selected.add(f.id); drawBody(); } }, 'Select all'),
+        selected.size ? h('button', { type: 'button', class: 'fl-sellink', onClick: () => { selected.clear(); drawBody(); } }, 'Clear') : null),
+      selected.size ? h('div', { class: 'fl-selbar-tools' },
+        tool('Move', 'folder', () => moveFiles(live.map((f) => f.id)), { show: canWrite && live.length > 0 }),
+        tool('Download', 'download', async () => { for (const f of live) await downloadFile(f); }, { show: live.length > 0 }),
+        tool(`Sort ${unsorted.length}`, 'zap', () => organizeFiles(unsorted), { show: canWrite && unsorted.length > 0 }),
+        tool('Restore', 'undo', () => act(async () => { for (const f of trashed) await backend.restore(f.id); }, `${trashed.length} restored.`), { show: canWrite && trashed.length > 0 }),
+        tool('Delete', 'trash', () => deleteFiles(live.map((f) => f.id)), { danger: true, show: canWrite && live.length > 0 }),
+        tool('Delete for good', 'trash', () => purgeFiles(trashed.map((f) => f.id)), { danger: true, show: Boolean(data?.canPurge) && trashed.length > 0 })) : null));
   }
   const visibleFiles = () => (query.trim() ? searchFiles(allFiles(), query, treeData()) : allFiles().filter((f) => fileInLoc(f, loc)));
 
@@ -774,20 +901,18 @@ function filesView(root, ctx) {
     const frame = h('div', { class: ['fl-preview', `k-${kind}`] }, h('p', { class: 'muted' }, 'Opening…'));
     const urls = [];
     const canvases = [];
-    const live = !f.deletedAt && !f.pending;
     const s = ui.openSheet({
-      title: f.name, wide: true,
+      title: f.name, wide: true, detent: 'large',
       body: h('div', { class: 'stack' },
         h('div', { class: 'fl-preview-meta muted' }, [KIND_LABEL[kind], fmtBytes(f.bytes), f.createdAt ? ui.fmtDateTime(f.createdAt) : null, f.pending ? 'waiting to upload' : placeLabel(f, treeData())].filter(Boolean).join(' · ')),
         f.ai?.reason ? h('p', { class: 'fl-why muted' }, `${f.ai.by === 'ai' ? 'AI' : f.ai.by === 'person' ? 'Moved by a person; first filed by keywords/AI' : 'Keywords'}: ${f.ai.reason}`) : null,
         frame),
+      // One primary (Download); Rename, Move, Delete and the rest are under More.
       actions: [
-        live && canWrite ? ui.button('Delete', { variant: 'ghost danger', icon: 'trash', onClick: () => { s.close(); deleteFiles([f.id]); } }) : null,
+        ui.button('More…', { variant: 'ghost', icon: 'more', title: `${f.name}: more`, onClick: () => { s.close(); fileMenu(f); } }),
         h('span', { class: 'grow' }),
-        live && canWrite ? ui.button('Rename', { icon: 'pencil', onClick: () => { s.close(); renameFile(f); } }) : null,
-        live && canWrite ? ui.button('Move', { icon: 'chevron-right', onClick: () => { s.close(); moveFiles([f.id]); } }) : null,
         ui.button('Download', { variant: 'primary', icon: 'download', onClick: () => downloadFile(f) }),
-      ].filter(Boolean),
+      ],
       onClose: () => { for (const u of urls) URL.revokeObjectURL(u); for (const c of canvases) { c.width = 0; c.height = 0; } },
     });
     let blob;

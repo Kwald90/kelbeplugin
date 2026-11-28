@@ -7,11 +7,12 @@
 //   #/drawingrevisions?jobId=:id   the register for one job
 import {
   newDrawing, addRevision, markSupersededPatch, markVoidPatch, reinstatePatch,
-  isCurrent, latestRev, sortRevHistory, filterDrawings, sortDrawings, currentSet, groupByDiscipline,
-  summarize, statusLabel, statusTone, statusRank, disciplineLabel, drawingLabel, DR_STATUSES, DISCIPLINES, MAX_REVISIONS,
+  isCurrent, latestRev, sortRevHistory, filterDrawings, currentSet, groupByDiscipline,
+  summarize, statusLabel, statusTone, disciplineLabel, drawingLabel, DR_STATUSES, DISCIPLINES, MAX_REVISIONS,
 } from '../lib/drawing-revisions.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/drawingrevisions.css"]')) return;
@@ -33,7 +34,13 @@ export default {
 };
 
 const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '—');
+const STATUS_TILE = { current: 'green', superseded: 'orange', void: 'gray' };
 
+/**
+ * The register: large title, search, a Job filter (sheet), All / Current / Superseded / Void, then one
+ * inset list per discipline. A row is a drawing (number, title, the rev in force); tap it for its
+ * sheet, swipe it to supersede or reinstate. Add drawing is the one big action; Print sits in the nav bar.
+ */
 function listView(root, ctx) {
   const { store, ui, query, auth } = ctx;
   const { h } = ui;
@@ -41,85 +48,91 @@ function listView(root, ctx) {
   let jobId = query.jobId || jobFocus(store, auth);
   const newJobId = () => (jobId === '__none' ? null : jobId || jobFocus(store, auth) || null);
   let status = 'all';
+  let q = '';
   const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
   const jobById = new Map(jobs.map((j) => [j.id, j]));
 
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
+  const host = h('div', { class: 'dr-list' });
+  const subtitle = h('span');
+  const filterHost = h('div', { class: 'dr-filters' });
+  const segHost = h('div');
+  const add = () => editDrawing(ctx, null, { jobId: newJobId(), onDraw: draw });
 
-  const jobSelect = h('select', {
-    class: 'input dr-filter', 'aria-label': 'Filter by job',
-    onChange: (e) => { jobId = e.target.value; history.replaceState(null, '', '#/drawingrevisions' + (jobId ? '?jobId=' + jobId : '')); draw(); },
-  },
-  h('option', { value: '' }, 'All jobs'),
-  h('option', { value: '__none', selected: jobId === '__none' }, 'Not linked to a job'),
-  jobs.map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
-  const setJob = (id) => { jobId = id; jobSelect.value = id; history.replaceState(null, '', '#/drawingrevisions' + (id ? '?jobId=' + id : '')); draw(); };
+  const paintFilter = () => {
+    const value = jobId === '__none' ? 'Not linked to a job' : jobId ? (jobById.get(jobId)?.number || 'This job') : 'All jobs';
+    ui.clear(filterHost).append(filterButton(ui, { label: 'Job', value, dataset: { drFilter: 'job' }, onClick: async () => {
+      const id = await pickSheet(ui, { title: 'Show the register for', items: jobItems(jobs, { label: jobLabel }), current: jobId || '', searchPlaceholder: 'Job number, name or street' });
+      if (id != null) setJob(id);
+    } }));
+  };
+  const setJob = (id) => { jobId = id; history.replaceState(null, '', '#/drawingrevisions' + (id ? '?jobId=' + id : '')); paintFilter(); draw(); };
+
+  function row(d) {
+    const cur = isCurrent(d);
+    const job = jobById.get(d.jobId);
+    const revs = (d.revHistory || []).length;
+    return ui.listRow({
+      icon: 'layers', tone: STATUS_TILE[d.status || 'current'] || 'gray',
+      title: [d.number, d.title].filter(Boolean).join(' · ') || 'Untitled drawing',
+      subtitle: [jobId ? null : job ? job.number : null, revs ? `${revs} rev${revs === 1 ? '' : 's'} logged` : 'No revisions logged'].filter(Boolean).join(' · '),
+      multiline: true,
+      value: latestRev(d) ? `Rev ${latestRev(d)}` : null,
+      badge: cur ? null : ui.badge(statusLabel(d.status), statusTone(d.status)),
+      onClick: () => editDrawing(ctx, d.id, { onDraw: draw }), dataset: { drRow: d.id },
+      swipe: [
+        d.status === 'void' ? null : { label: cur ? 'Supersede' : 'Current', icon: cur ? 'box' : 'check', tone: cur ? 'neutral' : 'success', onClick: () => {
+          store.update('drawingRevisions', d.id, cur ? markSupersededPatch() : reinstatePatch());
+          ui.toast(cur ? `${d.number || 'Drawing'} marked superseded` : `${d.number || 'Drawing'} marked current`, 'success');
+          draw();
+        } },
+      ],
+    });
+  }
 
   function draw() {
     ui.clear(host);
     const all = store.list('drawingRevisions');
     const forJob = filterDrawings(all, { jobId });
-    const shown = sortDrawings(filterDrawings(forJob, { status: status === 'all' ? '' : status }));
     const sum = summarize(forJob);
+    const needle = q.trim().toLowerCase();
+    let shown = filterDrawings(forJob, { status: status === 'all' ? '' : status });
+    if (needle) shown = shown.filter((d) => `${d.number} ${d.title} ${disciplineLabel(d.discipline)} ${d.discipline} ${latestRev(d)} ${jobById.get(d.jobId)?.number || ''}`.toLowerCase().includes(needle));
+    subtitle.textContent = sum.total ? `${sum.current} current of ${sum.total}${jobId && jobId !== '__none' ? ` · ${jobById.get(jobId)?.number || ''}` : ''}` : 'The current revision of every construction drawing';
 
-    h(host, null,
-      focusNote(ctx, jobId, () => setJob('')),
-      h('div', { class: 'grid dr-stats' },
-        ui.stat({ label: 'Current', value: String(sum.current), hint: jobId && jobId !== '__none' ? jobLabel(jobById.get(jobId)) : 'All jobs', tone: 'accent' }),
-        ui.stat({ label: 'Superseded', value: String(sum.superseded), tone: sum.superseded ? 'warning' : 'neutral' }),
-        ui.stat({ label: 'Void', value: String(sum.void) }),
-        ui.stat({ label: 'Drawings', value: String(sum.total), hint: 'In the register' })),
-      h('div', { class: 'row dr-toolbar' },
-        jobSelect,
-        ui.button('Print register', { icon: 'printer', onClick: () => printRegister(ctx, { jobId, jobById }) }),
-        h('span', { class: 'grow' }),
-        ui.button('Add drawing', { variant: 'primary', icon: 'plus', onClick: () => editDrawing(ctx, null, { jobId: newJobId(), onDraw: draw }) })),
-      h('div', { class: 'row dr-tabs' }, tabsRow()),
-      tableHost);
+    ui.clear(segHost).append(ui.segmented([
+      { id: 'all', label: 'All', count: sum.total },
+      { id: 'current', label: 'Current', count: sum.current },
+      { id: 'superseded', label: 'Superseded', count: sum.superseded },
+      { id: 'void', label: 'Void', count: sum.void },
+    ], status, (v) => { status = v; draw(); }, { label: 'Which drawings', className: 'dr-seg' }));
 
-    drawTable(shown);
-
-    function tabsRow() {
-      return ui.tabs(
-        [{ id: 'all', label: `All (${sum.total})` }, { id: 'current', label: `Current (${sum.current})` }, { id: 'superseded', label: `Superseded (${sum.superseded})` }],
-        status, (v) => { status = v; draw(); });
-    }
-
-    function drawTable(rows) {
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'number', label: 'Drawing', render: (d) => h('div', null, h('div', { class: 'dr-num' }, d.number || '—'), d.title ? h('div', { class: 'muted dr-sub' }, d.title) : null), sort: (d) => (d.number || '').toLowerCase() },
-          { key: 'discipline', label: 'Discipline', render: (d) => disciplineLabel(d.discipline) || '—', sort: (d) => d.discipline || '' },
-          { key: 'rev', label: 'Rev', align: 'right', render: (d) => h('strong', { class: 'dr-rev' }, latestRev(d) || '—'), sort: (d) => latestRev(d) },
-          { key: 'job', label: 'Job', render: (d) => jobLabel(jobById.get(d.jobId)), sort: (d) => jobById.get(d.jobId)?.number || '' },
-          { key: 'history', label: 'Revs', align: 'right', render: (d) => String((d.revHistory || []).length) },
-          { key: 'status', label: 'Status', render: (d) => ui.badge(statusLabel(d.status), statusTone(d.status)), sort: (d) => statusRank(d.status) },
-        ],
-        rows,
-        onRowClick: (d) => editDrawing(ctx, d.id, { onDraw: draw }),
-        empty: ui.empty({
-          icon: 'layers',
-          title: all.length ? 'Nothing here' : 'No drawings in the register yet',
-          text: all.length ? 'No drawings match this job and status.' : 'Keep the current revision of every construction drawing straight — number, title, discipline and the rev in force — so the crew builds from the right set. Log each revision as it comes in and print a register for the trailer.',
-          action: ui.button('Add drawing', { variant: 'primary', icon: 'plus', onClick: () => editDrawing(ctx, null, { jobId: newJobId(), onDraw: draw }) }),
-        }),
+    h(host, null, focusNote(ctx, jobId, () => setJob('')));
+    if (!shown.length) {
+      host.append(ui.empty({
+        icon: needle ? 'search' : 'layers',
+        title: all.length ? 'Nothing here' : 'No drawings in the register yet',
+        text: needle ? 'Try a drawing number, title or discipline.' : all.length ? 'No drawings match this job and status.' : 'Keep the current revision of every construction drawing straight (number, title, discipline and the rev in force) so the crew builds from the right set. Log each revision as it comes in and print a register for the trailer.',
       }));
+      return;
     }
+    for (const g of groupByDiscipline(shown)) host.append(ui.listGroup({ header: `${g.label} · ${g.items.length}` }, g.items.map(row)));
+    host.append(h('p', { class: 'ios-group-footer dr-hint' }, 'Tap a drawing to log a revision. Swipe it to mark it superseded.'));
   }
 
   root.append(ui.page({
-    title: 'Drawing register',
-    subtitle: 'Track the current revision of every construction drawing, with a rev history and a printable transmittal.',
-    actions: [ui.button('Add drawing', { variant: 'primary', icon: 'plus', onClick: () => editDrawing(ctx, null, { jobId: newJobId(), onDraw: draw }) })],
-  }, host));
+    title: 'Drawing register', subtitle, className: 'is-reading dr-page',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print register', onClick: () => printRegister(ctx, { jobId, jobById }) })],
+    search: ui.searchField({ placeholder: 'Number, title, discipline', label: 'Search the register', onInput: (v) => { q = v; draw(); } }),
+  }, filterHost, segHost, host,
+  ui.actionBar({ label: 'Add drawing', icon: 'plus', onClick: add, dataset: { primary: 'add-drawing' } })));
+  paintFilter();
   draw();
   const offStore = store.on('drawingRevisions', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus((id) => setJob(id));
   return () => { offStore(); offFocus(); };
 }
 
+/** A drawing's sheet: its details, the revision history as a list, log a revision, then status and delete as rows. */
 function editDrawing(ctx, id, { jobId = null, onDraw } = {}) {
   const { store, ui } = ctx;
   const { h } = ui;
@@ -130,54 +143,62 @@ function editDrawing(ctx, id, { jobId = null, onDraw } = {}) {
   const discList = h('datalist', { id: 'dr-disciplines' }, DISCIPLINES.map((x) => h('option', { value: x.id }, x.label)));
 
   const grid = ui.formGrid([
-    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: d.jobId || '', options: [{ value: '', label: '— none —' }, ...ui.recordOptions(jobs, (j) => jobLabel(j), '— none —').slice(1)] },
     { label: 'Drawing number', name: 'number', value: d.number, placeholder: 'e.g. E-101' },
-    { label: 'Title', name: 'title', value: d.title, placeholder: 'e.g. Second-floor power plan' },
     { label: 'Discipline', name: 'discipline', value: d.discipline || 'E', placeholder: 'E' },
+    { label: 'Title', name: 'title', value: d.title, placeholder: 'e.g. Second-floor power plan', span: true },
+    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: d.jobId || '', options: [{ value: '', label: '— none —' }, ...ui.recordOptions(jobs, (j) => jobLabel(j), '— none —').slice(1)] },
     { label: 'Status', name: 'status', type: 'select', value: d.status || 'current', options: DR_STATUSES.map((s) => ({ value: s.id, label: s.label })) },
-    { label: 'Notes', name: 'notes', type: 'textarea', value: d.notes, span: true },
+    { label: 'Notes', name: 'notes', type: 'textarea', value: d.notes, span: true, rows: 2 },
   ]);
   grid.querySelector('[name="discipline"]')?.setAttribute('list', 'dr-disciplines');
+  const statusSel = () => grid.querySelector('[name="status"]');
 
-  // --- revision history ---
+  // --- revision history: newest first, the one in force marked ---
   const revHost = h('div', { class: 'dr-revs' });
   const drawRevs = () => {
     ui.clear(revHost);
     const hist = sortRevHistory(d.revHistory);
-    if (!hist.length) { revHost.append(h('div', { class: 'muted dr-empty' }, 'No revisions logged yet. Add the first one below.')); return; }
-    revHost.append(h('div', { class: 'dr-revhead muted' }, h('span', null, 'Rev'), h('span', null, 'Date'), h('span', null, 'Description'), h('span', null, 'From'), h('span', null, '')));
-    hist.forEach((e) => revHost.append(h('div', { class: ['dr-revrow', e.superseded ? 'superseded' : 'live'] },
-      h('span', { class: 'dr-revtag' }, e.rev || '—', e.superseded ? null : ui.badge('current', 'success')),
-      h('span', null, e.date ? ui.fmtDate(e.date) : '—'),
-      h('span', { class: 'dr-revdesc' }, e.description || '—'),
-      h('span', null, e.receivedFrom || '—'),
-      ui.button('', { variant: 'ghost danger', size: 'sm', icon: 'trash', title: 'Remove this revision', onClick: () => {
-        d.revHistory = d.revHistory.filter((x) => x.id !== e.id);
-        d.currentRev = latestRev({ ...d, currentRev: '' });
-        persist({ revHistory: d.revHistory, currentRev: d.currentRev });
-        drawRevs();
-      } }))));
+    revHost.append(ui.listGroup({ header: `Revision history${hist.length ? ` · ${hist.length}` : ''}`, footer: hist.length ? null : 'No revisions logged yet. Log the first one below.' },
+      hist.map((e) => ui.listRow({
+        leading: h('span', { class: ['dr-revtag', e.superseded ? 'old' : 'live'], 'aria-hidden': 'true' }, e.rev || '—'),
+        title: e.description || (e.superseded ? 'Earlier revision' : 'Revision in force'),
+        subtitle: [e.superseded ? null : 'Current', e.date ? ui.fmtDate(e.date) : null, e.receivedFrom || null].filter(Boolean).join(' · ') || null,
+        label: `Rev ${e.rev || '—'}${e.superseded ? '' : ', current'}`, dataset: { drRev: e.id },
+        accessory: h('button', { type: 'button', class: 'dr-rev-del', title: `Remove rev ${e.rev || ''}`, 'aria-label': `Remove rev ${e.rev || ''}`, onClick: async (ev) => {
+          ev.stopPropagation();
+          if (!(await ui.confirmDialog(`Remove rev ${e.rev || ''} from the history?`, { title: 'Remove revision', okLabel: 'Remove' }))) return;
+          d.revHistory = d.revHistory.filter((x) => x.id !== e.id);
+          d.currentRev = latestRev({ ...d, currentRev: '' });
+          persist({ revHistory: d.revHistory, currentRev: d.currentRev });
+          drawRevs();
+        } }, ui.icon('trash', 18)),
+      }))));
   };
   drawRevs();
 
   const revForm = (() => {
-    const rev = h('input', { class: 'input', placeholder: 'e.g. 2', 'aria-label': 'New revision' });
+    const rev = h('input', { class: 'input', placeholder: 'e.g. 2 or C', 'aria-label': 'New revision', autocomplete: 'off' });
     const date = h('input', { class: 'input', type: 'date', 'aria-label': 'Revision date' });
     const desc = h('input', { class: 'input', placeholder: 'What changed', 'aria-label': 'Revision description' });
-    const from = h('input', { class: 'input', placeholder: 'Received from (engineer, architect…)', 'aria-label': 'Received from' });
-    const add = ui.button('Add revision', { icon: 'plus', onClick: () => {
+    const from = h('input', { class: 'input', placeholder: 'Engineer, architect…', 'aria-label': 'Received from' });
+    const field = (label, control, wide) => h('label', { class: ['field', wide ? 'span-2' : null] }, h('span', null, label), control);
+    const add = ui.button('Log revision', { icon: 'plus', onClick: () => {
       if (!rev.value.trim()) { ui.toast('Give the revision a number or letter', 'error'); rev.focus(); return; }
       if ((d.revHistory || []).length >= MAX_REVISIONS) { ui.toast(`Up to ${MAX_REVISIONS} revisions`, 'error'); return; }
       const patch = addRevision(d, { rev: rev.value.trim(), date: date.value || null, description: desc.value.trim(), receivedFrom: from.value.trim() });
       Object.assign(d, patch);
       persist(patch);
       // reflect the new current status in the form
-      const statusSel = grid.querySelector('[name="status"]'); if (statusSel) statusSel.value = 'current';
+      if (statusSel()) statusSel().value = 'current';
       rev.value = ''; date.value = ''; desc.value = ''; from.value = '';
-      drawRevs();
+      drawRevs(); drawStatus();
       ui.toast(`Rev ${patch.currentRev} logged`, 'success');
     } });
-    return h('div', { class: 'dr-addrev' }, h('div', { class: 'dr-addrev-grid' }, rev, date, desc, from), add);
+    return h('section', { class: 'ios-group dr-addrev', 'aria-label': 'Log a revision' },
+      h('div', { class: 'ios-group-header' }, h('h2', null, 'Log a revision')),
+      h('div', { class: 'dr-addrev-card' },
+        h('div', { class: 'form-grid' }, field('Revision', rev), field('Date', date), field('What changed', desc, true), field('Received from', from, true)),
+        add));
   })();
 
   const collect = () => {
@@ -202,48 +223,50 @@ function editDrawing(ctx, id, { jobId = null, onDraw } = {}) {
     return rec;
   };
 
-  const body = h('form', { class: 'stack', onSubmit: (e) => e.preventDefault() },
-    grid, discList,
-    h('h3', { class: 'dr-h3' }, 'Revision history'),
-    revHost,
-    revForm);
+  // Status changes and delete: rows under the form (they save at once), not more footer buttons.
+  const statusHost = h('div');
+  const setStatus = (patch, msg) => { Object.assign(d, patch); persist(patch); if (statusSel()) statusSel().value = d.status; ui.toast(msg, 'success'); drawStatus(); onDraw?.(); };
+  function drawStatus() {
+    ui.clear(statusHost);
+    if (!id) return;
+    const cur = isCurrent(d);
+    statusHost.append(
+      ui.listGroup({ header: 'Status' },
+        ui.listRow({ icon: cur ? 'box' : 'check', tone: cur ? 'orange' : 'green', title: cur ? 'Mark superseded' : 'Mark current', subtitle: cur ? 'A newer drawing replaces this one' : 'Build from this drawing again',
+          chevron: false, dataset: { drAction: cur ? 'supersede' : 'current' }, onClick: () => setStatus(cur ? markSupersededPatch() : reinstatePatch(), cur ? 'Marked superseded' : 'Marked current') }),
+        d.status === 'void' ? null : ui.listRow({ icon: 'x', tone: 'gray', title: 'Void', subtitle: 'Withdrawn: leave it off the register', chevron: false, dataset: { drAction: 'void' }, onClick: () => setStatus(markVoidPatch(), 'Marked void') })),
+      ui.listGroup({}, ui.listRow({ title: 'Delete drawing', danger: true, onClick: remove })));
+  }
 
-  const supersedeBtn = ui.button(isCurrent(d) ? 'Mark superseded' : 'Mark current', {
-    variant: isCurrent(d) ? 'ghost' : 'primary', icon: isCurrent(d) ? 'archive' : 'check',
-    onClick: () => {
-      const patch = isCurrent(d) ? markSupersededPatch() : reinstatePatch();
-      Object.assign(d, patch);
-      persist(patch);
-      const statusSel = grid.querySelector('[name="status"]'); if (statusSel) statusSel.value = d.status;
-      ui.toast(isCurrent(d) ? 'Marked current' : 'Marked superseded', 'success');
-      supersedeBtn.textContent = isCurrent(d) ? 'Mark superseded' : 'Mark current';
-      onDraw?.();
-    },
-  });
+  // An existing drawing opens on its history (logging a revision is why people come here); a new one on its details.
+  const details = h('section', { class: 'ios-group dr-details', 'aria-label': 'Details' }, id ? h('div', { class: 'ios-group-header' }, h('h2', null, 'Details')) : null, grid, discList);
+  const body = h('form', { class: 'stack dr-sheet', onSubmit: (e) => e.preventDefault() },
+    id ? [revHost, revForm, details] : [details, revHost, revForm], statusHost);
 
-  const remove = async () => {
+  async function remove() {
     if (!id) { sheet.close(); return; }
     if (!(await ui.confirmDialog('Delete this drawing from the register?', { okLabel: 'Delete' }))) return;
     store.remove('drawingRevisions', id); ui.toast('Removed'); sheet.close(); onDraw?.();
-  };
+  }
+  drawStatus();
 
-  const sheet = ui.openSheet({
-    title: id ? drawingLabel(d) : 'Add drawing',
+  const sheet = grouped(ui.openSheet({
+    title: id ? drawingLabel(d) : 'Add drawing', subtitle: id && latestRev(d) ? `Rev ${latestRev(d)} · ${statusLabel(d.status)}` : null,
+    detent: 'large', initialFocus: id ? '.sheet-grabber' : null,
     body,
     actions: [
-      id ? ui.button('Delete', { variant: 'ghost danger', onClick: remove }) : null,
-      id ? ui.button('Void', { variant: 'ghost', onClick: () => { Object.assign(d, markVoidPatch()); persist(markVoidPatch()); const s = grid.querySelector('[name="status"]'); if (s) s.value = 'void'; ui.toast('Marked void'); onDraw?.(); } }) : null,
+      ui.button('Cancel', { variant: 'ghost', onClick: () => sheet.close() }),
       h('span', { class: 'grow' }),
-      id ? supersedeBtn : null,
-      ui.button('Save', { variant: 'primary', icon: 'check', onClick: () => {
+      ui.button(id ? 'Save' : 'Add drawing', { variant: 'primary', icon: 'check', onClick: () => {
         if (!body.reportValidity()) return;
         persist();
         ui.toast('Saved', 'success');
         sheet.close();
         onDraw?.();
       } }),
-    ].filter(Boolean),
-  });
+    ],
+    onClose: () => onDraw?.(),
+  }));
 }
 
 // ---------- print: a drawing register / transmittal ----------

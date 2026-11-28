@@ -5,6 +5,7 @@
 //   pickSheet(ui, { title, subtitle, items, current, searchPlaceholder })  -> Promise<id | null>
 //   filterButton(ui, { label, value, onClick, dataset })                   "Job  All jobs ⌄" pill
 //   jobItems(jobs, { all, none, label })                                   All jobs, Not linked, then each job
+//   grouped(sheet)                                                         a sheet of inset lists: grouped background
 
 /**
  * Pick one item in a sheet. items: [{ id, title, subtitle, icon, tone, leading, header }].
@@ -37,13 +38,22 @@ export function pickSheet(ui, { title, subtitle, items = [], current = null, sea
       }
     };
     paint();
-    const sheet = ui.openSheet({
+    const sheet = grouped(ui.openSheet({
       title, subtitle, detent: searchable ? 'large' : undefined,
       body: h('div', { class: 'stack pf-pick' }, searchable ? ui.searchField({ placeholder: searchPlaceholder, onInput: paint }) : null, list),
       initialFocus: searchable && !(globalThis.matchMedia?.('(pointer: coarse)').matches) ? 'input[type=search]' : null,
       onClose: () => resolve(picked),
-    });
+    }));
   });
+}
+
+/**
+ * A sheet that holds inset grouped lists gets the grouped background (as in iOS), so its white rows
+ * read as rows and not as the sheet itself. Returns the sheet.
+ */
+export function grouped(sheet) {
+  sheet?.el?.classList.add('pf-grouped');
+  return sheet;
 }
 
 /** A compact filter button under the search field: "Job · All jobs ⌄". */
