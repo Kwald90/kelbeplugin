@@ -1,18 +1,12 @@
 /* RFI log (modules/rfis.js). Tokens only. Loaded by the module. */
-.rfi-stats { grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
-.rfi-toolbar { gap: var(--s2); align-items: center; flex-wrap: wrap; }
-.rfi-filter { max-width: 320px; }
-.rfi-tabs { margin: var(--s2) 0; }
-.rfi-subj { font-weight: 600; }
-.rfi-sub { font-size: var(--fs-sm); }
-.rfi-overdue { color: var(--danger); font-weight: 600; }
-.rfi-h3 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
-.rfi-impacts { display: flex; gap: var(--s3); flex-wrap: wrap; }
+/* List: the kit's job row, status card and segments (css/fielddocs.css), then the RFIs. */
+.rfi-page .status-card { margin-bottom: var(--s4); }
 
-@media (max-width: 720px) {
-  .rfi-stats { grid-template-columns: 1fr 1fr; }
-  .rfi-filter { max-width: none; }
-}
+/* RFI sheet: the next step as the first row; impact flags as 44pt toggles. */
+.rfi-step { margin-bottom: 0; }
+.rfi-step .ios-group-header h2 { text-transform: none; letter-spacing: 0; font-size: var(--fs-subhead); }
+.rfi-impacts { display: flex; gap: var(--s2) var(--s5); flex-wrap: wrap; }
+.rfi-impacts .field.check { min-height: var(--tap); font-size: var(--fs-body); }
 
 /* Printable RFI form and register. */
 .rfi-print { display: none; }

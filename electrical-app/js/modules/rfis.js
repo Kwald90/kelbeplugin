@@ -2,12 +2,14 @@
 // auto number per job, a subject and question, a discipline, who it is to, dates raised and needed-by,
 // a status (open → answered → closed), the answer with its date, cost/schedule impact flags and
 // attachments. The list is filtered by job + status; a single RFI prints. Pure logic: js/lib/rfis.js.
-//   #/rfis               the list (filtered by job + status)
+//   #/rfis               the list (the job row on top picks the job)
 //   #/rfis?jobId=:id     the list for one job
+// Flow (docs/ux/flow-guide.md): the job row, a status card (open, overdue, waiting to close), segments,
+// rows that swipe to the next step, "New RFI" in the action bar, the RFI in a sheet.
 import { newRfi, answerPatch, closePatch, reopenPatch, isOpen, isAnswered, isClosed, isOverdue, filterRfis, sortRfis, summarize, statusLabel, rfiNo, rfiLabel, DISCIPLINES, STATUSES } from '../lib/rfis.js';
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
-import { focusNote } from '../lib/job-focus-ui.js';
+import { jobScope, group, more, dangerRow, sheetFoot, dayLabel, matches, loadKitCss } from './fielddocs/kit.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/rfis.css"]')) return;
@@ -23,92 +25,89 @@ export default {
   group: 'work',
   perm: 'jobs',
   render(root, ctx) {
-    loadCss();
+    loadCss(); loadKitCss();
     return listView(root, ctx);
   },
 };
 
 const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '—');
 const statusTone = { open: 'info', answered: 'success', closed: 'neutral' };
+const statusTile = { open: 'blue', answered: 'green', closed: 'gray' };
+
+/** The next step for an RFI where it is now: [label, icon, patch(), toast]. */
+function nextStep(r, store) {
+  if (isClosed(r)) return { label: 'Reopen', icon: 'undo', tone: 'neutral', patch: () => reopenPatch(), done: 'Reopened' };
+  if (isAnswered(r)) return { label: 'Close out', icon: 'check', tone: 'success', patch: () => closePatch(), done: 'RFI closed' };
+  return { label: 'Answered', icon: 'check', tone: 'info', patch: () => answerPatch(r, { by: store.actorId }), done: 'Marked answered' };
+}
 
 function listView(root, ctx) {
   const { store, ui, query, auth } = ctx;
   const { h } = ui;
-  // Opens on the "Working on" job (lib/job-focus.js) unless a link names one; "Show all" lifts it here.
+  // Opens on the "Working on" job (lib/job-focus.js) unless a link names one; the job row changes it.
   let jobId = query.jobId || jobFocus(store, auth);
   const newJobId = () => (jobId === '__none' ? null : jobId || jobFocus(store, auth) || null);
   let status = 'open';
-  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
-  const jobById = new Map(jobs.map((j) => [j.id, j]));
-
-  const host = h('div', { class: 'stack' });
-  const tableHost = h('div');
-
-  const jobSelect = h('select', {
-    class: 'input rfi-filter', 'aria-label': 'Filter by job',
-    onChange: (e) => { jobId = e.target.value; history.replaceState(null, '', '#/rfis' + (jobId ? '?jobId=' + jobId : '')); draw(); },
-  },
-  h('option', { value: '' }, 'All jobs'),
-  h('option', { value: '__none', selected: jobId === '__none' }, 'Not linked to a job'),
-  jobs.map((j) => h('option', { value: j.id, selected: j.id === jobId }, jobLabel(j))));
-  const setJob = (id) => { jobId = id; jobSelect.value = id; history.replaceState(null, '', '#/rfis' + (id ? '?jobId=' + id : '')); draw(); };
+  let q = '';
+  const body = h('div', { class: 'rfi-list' });
+  const setJob = (id) => { jobId = id; history.replaceState(null, '', '#/rfis' + (id ? '?jobId=' + id : '')); draw(); };
+  const add = () => editRfi(ctx, null, { jobId: newJobId(), onDraw: draw });
+  const step = (r) => { const s = nextStep(r, store); store.update('rfis', r.id, s.patch()); ui.toast(`${rfiNo(r)}: ${s.done.toLowerCase()}`, 'success'); draw(); };
 
   function draw() {
-    ui.clear(host);
+    ui.clear(body);
     const today = ui.today();
+    const jobs = new Map(store.list('jobs').map((j) => [j.id, j]));
     const all = store.list('rfis');
     const forJob = filterRfis(all, { jobId });
-    const shown = sortRfis(filterRfis(forJob, { status: status === 'all' ? '' : status }));
+    const needle = q.trim().toLowerCase();
+    const shown = sortRfis(filterRfis(forJob, { status: status === 'all' ? '' : status }))
+      .filter((r) => matches(needle, rfiNo(r), r.subject, r.question, r.answer, r.toName, r.discipline, jobLabel(jobs.get(r.jobId))));
     const sum = summarize(forJob, today);
 
-    h(host, null,
-      focusNote(ctx, jobId, () => setJob('')),
-      h('div', { class: 'grid rfi-stats' },
-        ui.stat({ label: 'Open', value: String(sum.open), hint: jobId && jobId !== '__none' ? jobLabel(jobById.get(jobId)) : 'All jobs' }),
-        ui.stat({ label: 'Answered', value: String(sum.answered), tone: sum.answered ? 'success' : 'neutral' }),
-        ui.stat({ label: 'Overdue', value: String(sum.overdue), tone: sum.overdue ? 'warning' : 'neutral' }),
-        ui.stat({ label: 'Closed', value: String(sum.closed), hint: 'Filed' })),
-      h('div', { class: 'row rfi-toolbar' },
-        jobSelect,
-        ui.button('Print register', { icon: 'printer', onClick: () => printRegister(ctx, { jobId, jobById }) }),
-        h('span', { class: 'grow' }),
-        ui.button('New RFI', { variant: 'primary', icon: 'plus', onClick: () => editRfi(ctx, null, { jobId: newJobId(), onDraw: draw }) })),
-      h('div', { class: 'row rfi-tabs' },
-        ui.tabs(
-          [{ id: 'open', label: `Open (${sum.open})` }, { id: 'answered', label: `Answered (${sum.answered})` }, { id: 'closed', label: `Closed (${sum.closed})` }, { id: 'all', label: `All (${sum.total})` }],
-          status, (v) => { status = v; draw(); })),
-      tableHost);
+    body.append(jobScope(ctx, { jobId, onPick: setJob }));
+    body.append(ui.statusCard({
+      tone: sum.overdue ? 'warning' : sum.open ? 'info' : sum.total ? 'success' : 'neutral', icon: 'send', eyebrow: 'RFIs',
+      title: !sum.total ? 'No RFIs yet' : sum.open ? `${sum.open} waiting for an answer` : sum.answered ? `${sum.answered} answered, ready to close` : 'Nothing open',
+      meta: sum.total ? [`${sum.overdue} overdue`, `${sum.answered} answered`, `${sum.closed} closed`].join(' · ') : 'Ask the GC or engineer when the drawings are unclear, then log the answer.',
+      dataset: { rfiOpen: String(sum.open) },
+    }));
+    body.append(ui.segmented([{ id: 'open', label: 'Open', count: sum.open }, { id: 'answered', label: 'Answered', count: sum.answered }, { id: 'closed', label: 'Closed', count: sum.closed }, { id: 'all', label: 'All', count: sum.total }],
+      status, (v) => { status = v; draw(); }, { label: 'Which RFIs', className: 'fd-seg' }));
 
-    drawTable(shown, today);
-
-    function drawTable(rows, asOf) {
-      ui.clear(tableHost);
-      tableHost.append(ui.table({
-        columns: [
-          { key: 'number', label: 'No.', render: (r) => rfiNo(r), sort: (r) => Number(r.number) || 0 },
-          { key: 'subject', label: 'Subject', render: (r) => h('div', null, h('div', { class: 'rfi-subj' }, r.subject || '(no subject)'), r.discipline ? h('div', { class: 'muted rfi-sub' }, r.discipline) : null), sort: (r) => (r.subject || '').toLowerCase() },
-          { key: 'job', label: 'Job', render: (r) => jobLabel(jobById.get(r.jobId)), sort: (r) => jobById.get(r.jobId)?.number || '' },
-          { key: 'to', label: 'To', render: (r) => r.toName || '—' },
-          { key: 'needed', label: 'Needed by', render: (r) => (r.neededBy ? h('span', { class: isOverdue(r, asOf) ? 'rfi-overdue' : null }, ui.fmtDate(r.neededBy)) : '—'), sort: (r) => r.neededBy || '9999' },
-          { key: 'status', label: 'Status', render: (r) => ui.badge(statusLabel(r.status), statusTone[r.status || 'open'] || 'neutral'), sort: (r) => r.status || 'open' },
-        ],
-        rows,
-        onRowClick: (r) => editRfi(ctx, r.id, { onDraw: draw }),
-        empty: ui.empty({
-          icon: 'send',
-          title: all.length ? 'Nothing here' : 'No RFIs yet',
-          text: all.length ? 'No RFIs match this job and status.' : 'Raise a Request for Information to the GC or engineer when the drawings are unclear — the question, who it is to and when you need it by — then log the answer and print the register.',
-          action: ui.button('New RFI', { variant: 'primary', icon: 'plus', onClick: () => editRfi(ctx, null, { jobId: newJobId(), onDraw: draw }) }),
-        }),
+    if (!shown.length) {
+      body.append(ui.empty({
+        icon: 'send',
+        title: needle ? 'No RFIs match' : all.length ? 'Nothing here' : 'No RFIs yet',
+        text: needle ? 'Try an RFI number, a word from the subject or who it went to.' : all.length ? 'No RFIs match this job and status.' : 'Raise a Request for Information to the GC or engineer when the drawings are unclear: the question, who it is to and when you need it by. Then log the answer and print the register.',
+        action: needle || ctx.readOnly ? null : ui.button('New RFI', { variant: 'primary', icon: 'plus', onClick: add }),
       }));
+      return;
     }
+    const showJob = !jobId || jobId === '__none';
+    body.append(ui.listGroup({ header: `${shown.length} RFI${shown.length === 1 ? '' : 's'}`, className: 'fd-list' }, shown.map((r) => {
+      const st = r.status || 'open';
+      const late = isOverdue(r, today);
+      const s = nextStep(r, store);
+      return ui.listRow({
+        icon: 'send', tone: late ? 'red' : statusTile[st] || 'gray',
+        title: `${rfiNo(r)} · ${r.subject || '(no subject)'}`,
+        subtitle: [showJob ? jobs.get(r.jobId)?.number : null, r.toName, r.neededBy && !isClosed(r) ? `${late ? 'overdue · ' : 'needed '}${dayLabel(ui, r.neededBy)}` : null, r.discipline].filter(Boolean).join(' · ') || 'No details yet',
+        badge: late ? ui.badge('overdue', 'danger') : status === 'all' ? ui.badge(statusLabel(st), statusTone[st] || 'neutral') : null,
+        onClick: () => editRfi(ctx, r.id, { onDraw: draw }), dataset: { rfi: r.id },
+        swipe: ctx.readOnly ? [] : [{ label: s.label, icon: s.icon, tone: s.tone, onClick: () => step(r) }],
+      });
+    })));
+    if (!ctx.readOnly) body.append(h('p', { class: 'ios-group-footer fd-hint-row' }, 'Tip: swipe an RFI left to move it to the next step.'));
   }
 
   root.append(ui.page({
     title: 'RFIs',
-    subtitle: 'Requests for Information to the GC or engineer, with the answer and a printable register.',
-    actions: [ui.button('New RFI', { variant: 'primary', icon: 'plus', onClick: () => editRfi(ctx, null, { jobId: newJobId(), onDraw: draw }) })],
-  }, host));
+    className: 'is-reading rfi-page',
+    trailing: [ui.navButton({ icon: 'printer', label: 'Print RFI register', onClick: () => printRegister(ctx, { jobId, jobById: new Map(store.list('jobs').map((j) => [j.id, j])) }) })],
+    search: ui.searchField({ placeholder: 'Number, subject, who it went to', label: 'Search RFIs', onInput: (v) => { q = v; draw(); } }),
+  }, body,
+  ctx.readOnly ? null : ui.actionBar({ label: 'New RFI', icon: 'plus', onClick: add, dataset: { primary: 'new-rfi' } })));
   draw();
   const offStore = store.on('rfis', () => { if (!document.querySelector('.sheet, .dialog')) draw(); });
   const offFocus = onJobFocus((id) => setJob(id));
@@ -116,39 +115,38 @@ function listView(root, ctx) {
 }
 
 function editRfi(ctx, id, { jobId = null, onDraw } = {}) {
-  const { store, ui } = ctx;
+  const { store, ui, auth } = ctx;
   const { h } = ui;
   const all = store.list('rfis');
   const r = id ? store.get('rfis', id) : newRfi({ job: jobId ? store.get('jobs', jobId) : null, items: all, by: store.actorId, date: ui.today() });
   if (!r) { ui.toast('That RFI is gone.', 'error'); return; }
   r.photos = r.photos || [];
-  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')));
+  const jobs = rankJobs(store.list('jobs').sort((a, b) => (b.number || '').localeCompare(a.number || '')), { focus: jobFocus(store, auth) });
   const discList = h('datalist', { id: 'rfi-disc' }, DISCIPLINES.map((d) => h('option', { value: d })));
 
-  const grid = ui.formGrid([
-    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: r.jobId || '', options: [{ value: '', label: '— none —' }, ...ui.recordOptions(jobs, (j) => jobLabel(j), '— none —').slice(1)] },
-    { label: 'Discipline', name: 'discipline', value: r.discipline, placeholder: 'Electrical' },
+  const ask = ui.formGrid([
     { label: 'Subject', name: 'subject', value: r.subject, span: true, placeholder: 'Short title, e.g. Panel A location clash' },
-    { label: 'Question', name: 'question', type: 'textarea', value: r.question, span: true, placeholder: 'What you need clarified, with the drawing / spec reference' },
+    { label: 'Question', name: 'question', type: 'textarea', rows: 4, value: r.question, span: true, placeholder: 'What you need clarified, with the drawing / spec reference' },
     { label: 'To (GC / engineer)', name: 'toName', value: r.toName, placeholder: 'Who the RFI goes to' },
-    { label: 'Date raised', name: 'dateRaised', type: 'date', value: r.dateRaised },
     { label: 'Needed by', name: 'neededBy', type: 'date', value: r.neededBy },
-    { label: 'Status', name: 'status', type: 'select', value: r.status || 'open', options: STATUSES.map((s) => ({ value: s.id, label: s.label })) },
-    { label: 'Answer', name: 'answer', type: 'textarea', value: r.answer, span: true, placeholder: 'The response from the GC or engineer' },
-    { label: 'Answered date', name: 'answeredDate', type: 'date', value: r.answeredDate },
-    { label: 'Notes', name: 'notes', type: 'textarea', value: r.notes, span: true },
+    { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: r.jobId || '', options: [{ value: '', label: '— none —' }, ...jobs.map((j) => ({ value: j.id, label: jobLabel(j) }))], span: true },
   ]);
-  grid.querySelector('[name="discipline"]')?.setAttribute('list', 'rfi-disc');
-
+  const answerGrid = ui.formGrid([
+    { label: 'Answer', name: 'answer', type: 'textarea', rows: 3, value: r.answer, span: true, placeholder: 'The response from the GC or engineer' },
+    { label: 'Answered date', name: 'answeredDate', type: 'date', value: r.answeredDate },
+  ]);
   const costImpact = h('input', { type: 'checkbox', checked: !!r.costImpact });
   const schedImpact = h('input', { type: 'checkbox', checked: !!r.scheduleImpact });
   const impacts = h('div', { class: 'rfi-impacts' },
     h('label', { class: 'field check' }, costImpact, h('span', null, 'Cost impact')),
     h('label', { class: 'field check' }, schedImpact, h('span', null, 'Schedule impact')));
-
-  const photos = h('div', null,
-    h('h3', { class: 'rfi-h3' }, 'Attachments'),
-    photoStrip({ photos: r.photos, max: 8, label: 'Add photo', toast: ui.toast }));
+  const moreGrid = ui.formGrid([
+    { label: 'Discipline', name: 'discipline', value: r.discipline, placeholder: 'Electrical' },
+    { label: 'Date raised', name: 'dateRaised', type: 'date', value: r.dateRaised },
+    { label: 'Status', name: 'status', type: 'select', value: r.status || 'open', options: STATUSES.map((s) => ({ value: s.id, label: s.label })) },
+    { label: 'Notes', name: 'notes', type: 'textarea', rows: 2, value: r.notes, span: true },
+  ]);
+  moreGrid.querySelector('[name="discipline"]')?.setAttribute('list', 'rfi-disc');
 
   const collect = () => {
     const v = ui.readForm(body);
@@ -170,37 +168,58 @@ function editRfi(ctx, id, { jobId = null, onDraw } = {}) {
     return rec;
   };
 
-  const body = h('form', { class: 'stack', onSubmit: (e) => e.preventDefault() }, grid, impacts, discList, photos);
-
-  // Answer / Close / Reopen: the quick status action for where the RFI is now.
-  const actionBtn = isClosed(r)
-    ? ui.button('Reopen', { variant: 'ghost', icon: 'undo', onClick: () => { const p = reopenPatch(); Object.assign(r, p); persist(p); ui.toast('Reopened', 'success'); sheet.close(); onDraw?.(); } })
-    : isAnswered(r)
-      ? ui.button('Close out', { variant: 'primary', icon: 'check', onClick: () => { const p = closePatch(); Object.assign(r, p); persist(p); ui.toast('RFI closed', 'success'); sheet.close(); onDraw?.(); } })
-      : ui.button('Mark answered', { variant: 'primary', icon: 'check', onClick: () => { const p = answerPatch(r, { by: store.actorId }); Object.assign(r, p); persist(p); ui.toast('Marked answered', 'success'); sheet.close(); onDraw?.(); } });
+  // Answer / Close / Reopen: the next step as the first row, not a second primary in the footer.
+  const s = nextStep(r, store);
+  const finish = (p) => { Object.assign(r, p); persist(p); ui.toast(s.done, 'success'); sheet.close(); onDraw?.(); };
+  // An open RFI: take the answer in a short sheet (today's date filled in), then mark it answered.
+  const logAnswer = () => {
+    const ans = h('textarea', { class: 'input', rows: 4, placeholder: 'The response from the GC or engineer', 'aria-label': 'Answer' }, body.querySelector('[name=answer]').value);
+    const day = h('input', { class: 'input', type: 'date', value: body.querySelector('[name=answeredDate]').value || ui.today(), 'aria-label': 'Answered date' });
+    const a = ui.openSheet({
+      title: 'Log the answer', subtitle: rfiLabel(r), initialFocus: 'textarea',
+      body: h('div', { class: 'stack fd-sheet' }, group(ui, {}, h('label', { class: 'field' }, h('span', null, 'Answer'), ans), h('label', { class: 'field' }, h('span', null, 'Answered date'), day))),
+      actions: sheetFoot(ui, () => a, ui.button('Mark answered', { variant: 'primary', icon: 'check', onClick: () => {
+        body.querySelector('[name=answer]').value = ans.value;
+        body.querySelector('[name=answeredDate]').value = day.value;
+        a.close();
+        finish(answerPatch(r, { by: store.actorId, at: day.value || null }));
+      } })),
+    });
+  };
+  const stepGroup = id && !ctx.readOnly ? ui.listGroup({ className: 'rfi-step', header: `${statusLabel(r.status)}${r.answeredDate ? ` · answered ${ui.fmtDate(r.answeredDate)}` : ''}` },
+    ui.listRow({ icon: s.icon, tone: s.tone === 'success' ? 'green' : s.tone === 'info' ? 'blue' : 'gray', title: isOpen(r) ? 'Log the answer' : s.label,
+      subtitle: isOpen(r) ? 'Type what they said and mark it answered' : isAnswered(r) ? 'File it: nothing more to do' : null, dataset: { rfiStep: r.status || 'open' },
+      onClick: () => (isOpen(r) ? logAnswer() : finish(s.patch())) })) : null;
 
   const remove = async () => {
-    if (!id) { sheet.close(); return; }
     if (!(await ui.confirmDialog('Delete this RFI?', { okLabel: 'Delete' }))) return;
     store.remove('rfis', id); ui.toast('RFI deleted'); sheet.close(); onDraw?.();
   };
+  const answerBox = isOpen(r) && !(r.answer || '').trim() ? more(ui, 'Answer', answerGrid) : group(ui, { header: 'Answer' }, answerGrid);
+
+  const body = h('form', { class: 'stack fd-sheet', onSubmit: (e) => e.preventDefault() },
+    stepGroup,
+    group(ui, {}, ask),
+    answerBox,
+    group(ui, { header: 'Impact' }, impacts),
+    more(ui, 'Discipline, dates, status, notes', moreGrid, discList),
+    group(ui, { header: 'Attachments' }, photoStrip({ photos: r.photos, max: 8, label: 'Add photo', toast: ui.toast })),
+    id ? ui.listGroup({}, ui.listRow({ icon: 'printer', tone: 'gray', title: 'Print this RFI', onClick: () => { persist(); printOne(ctx, store.get('rfis', id)); } })) : null,
+    id && !ctx.readOnly ? dangerRow(ui, 'Delete RFI', remove) : null);
 
   const sheet = ui.openSheet({
-    title: id ? rfiLabel(r) : 'New RFI',
+    title: id ? rfiLabel(r) : `New ${rfiNo(r)}`,
+    subtitle: r.jobId ? jobLabel(store.get('jobs', r.jobId)) : null,
+    detent: 'large',
     body,
-    actions: [
-      id ? ui.button('Print', { variant: 'ghost', icon: 'printer', onClick: () => { persist(); printOne(ctx, store.get('rfis', id)); } }) : null,
-      id ? ui.button('Delete', { variant: 'ghost danger', onClick: remove }) : null,
-      h('span', { class: 'grow' }),
-      actionBtn,
-      ui.button('Save', { variant: 'primary', icon: 'check', onClick: () => {
-        if (!body.reportValidity()) return;
-        persist();
-        ui.toast('Saved', 'success');
-        sheet.close();
-        onDraw?.();
-      } }),
-    ].filter(Boolean),
+    actions: sheetFoot(ui, () => sheet, ctx.readOnly ? null : ui.button(id ? 'Save' : 'Create RFI', { variant: 'primary', icon: 'check', onClick: () => {
+      if (!body.reportValidity()) return;
+      const wasNew = !id;
+      const rec = persist();
+      ui.toast(wasNew ? `${rfiNo(rec)} created` : 'Saved', 'success');
+      sheet.close();
+      onDraw?.();
+    } })).filter(Boolean),
   });
 }
 
