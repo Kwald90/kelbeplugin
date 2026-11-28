@@ -172,6 +172,7 @@
   "./js/lib/panel-sheet.js",
   "./js/lib/panel-templates.js",
   "./js/lib/pdf.js",
+  "./js/lib/pick-sheet.js",
   "./js/lib/pipeline.js",
   "./js/lib/placement-check.js",
   "./js/lib/placement-rules.js",
