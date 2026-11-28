@@ -100,7 +100,11 @@ for (const [key, role, emp, name] of [['foreman', 'foreman', foremanEmp, 'Fran F
   await superDb.query('INSERT INTO memberships (tenant_id, user_id, role, employee_id) VALUES ($1, $2, $3, $4)', [tg, u.rows[0].id, role, emp]);
   people[key] = { email, password, emp };
 }
-log('seeded TG Electrical with a foreman and an electrician');
+// Work plans is an optional module (lib/modules.js SWITCHES, not core): the company turns it on.
+const settingsRow = (await superDb.query("SELECT 1 FROM settings WHERE tenant_id = $1 AND id = 'settings'", [tg])).rows[0];
+if (settingsRow) await superDb.query("UPDATE settings SET data = jsonb_set(data, '{modules}', COALESCE(data->'modules', '{}'::jsonb) || '{\"workplan\": true}'::jsonb) WHERE tenant_id = $1 AND id = 'settings'", [tg]);
+else await superDb.query("INSERT INTO settings (tenant_id, id, data, created_by, updated_by) VALUES ($1, 'settings', $2, 'system:e2e', 'system:e2e')", [tg, { company: { name: 'TG Electrical' }, modules: { workplan: true } }]);
+log('seeded TG Electrical with a foreman and an electrician; Work plans switched on');
 
 const apiPort = await freePort();
 const webPort = await freePort();
@@ -378,6 +382,11 @@ try {
 
   await step('Wes signs in on a phone and lands on My day: only his published tasks, "new" badge', async () => {
     await signIn(wes, people.wes);
+    // A first-ever sign-in decides the landing screen before the first sync brings the company's
+    // module switches (Work plans is optional), so open the app again the way a phone does next time.
+    await wes.evaluate('navigator.serviceWorker ? Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((r) => setTimeout(() => r(false), 20000))]) : true');
+    await wes.goto('/');
+    await wes.waitFor('!!document.querySelector(".rail") && !!window.kelbe?.sync', 'the app shell again');
     await wes.waitFor('location.hash === "#/today" && !!document.querySelector(".wp-card")', 'My day');
     const local = await wes.evaluate('kelbe.store.list("workTasks").map((t) => ({ e: t.employeeId, s: t.status, d: t.date, title: t.title, n: t.lateAdd && !t.seenAt }))');
     if (local.some((t) => t.e !== 'emp-wes' || t.s === 'draft')) throw new Error('foreign or draft task on the phone: ' + J(local));
@@ -467,6 +476,8 @@ try {
 
   await step('dashboard tiles for the foreman', async () => {
     await fore.evaluate('kelbe.nav("#/dashboard")');
+    // The tiles sit in the dashboard's "Crew progress & hours" disclosure: open it, as the foreman would.
+    await fore.waitFor('(() => { const d = document.querySelector(".wp-dash")?.closest("details"); if (d && !d.open) d.querySelector("summary").click(); return !!document.querySelector(".wp-dash") && (!d || d.open); })()', 'crew progress opened');
     await fore.waitFor('/blocked now/i.test(document.querySelector(".wp-dash")?.innerText || "") && document.querySelector(".wp-dash .list")?.innerText.includes("No access to the area")', 'tiles with the blocked task');
     await fore.shot('09-dashboard');
     return (await fore.evaluate('document.querySelector(".wp-dash .grid").innerText')).replace(/\s+/g, ' ');
