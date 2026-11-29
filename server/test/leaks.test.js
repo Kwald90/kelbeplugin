@@ -184,7 +184,9 @@ describe('public endpoints and URLs', { skip }, () => {
       // opaque Stripe id like sub_..., no PII), used by the company's own Stripe webhook to find the plan
       'stripeSubscriptionId',
       // Files: DELETE ?forever=1 and GET content ?inline=1 are 0/1 flags, no data
-      'forever', 'inline']);
+      'forever', 'inline',
+      // Supplier invoices by email: ?view= is a fixed enum (inbox/filed/...), no data
+      'view']);
     for (const [path, ops] of Object.entries(spec.paths)) {
       for (const op of Object.values(ops)) {
         for (const p of op.parameters || []) {
