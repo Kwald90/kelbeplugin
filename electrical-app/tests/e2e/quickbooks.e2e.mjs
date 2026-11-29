@@ -798,10 +798,13 @@ try {
     await own.waitFor('!!document.querySelector(\'[data-switch="purchasing"] input.switch\')', 'the Purchasing switch');
     if (!(await own.evaluate('document.querySelector(\'[data-switch="purchasing"] input.switch\').checked'))) await own.evaluate('document.querySelector(\'[data-switch="purchasing"] input.switch\').click(); true');
     await own.waitFor('!!document.querySelector(\'.rail [data-mod="purchasing"]\')', 'Purchasing in the rail');
+    // Dated today: a bill is sent only from the wizard's "Start syncing from" day on (the first of
+    // the current month by default); an older one stays in QuickBooks only and has no badge.
     const billId = await own.evaluate(`(() => {
       const s = kelbe.store;
+      const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString("en-CA");
       const v = s.add("vendors", { name: "Westburne Winnipeg", companyName: "Westburne", email: "orders@westburne.example", phone: "", active: true, terms: "net30" });
-      const b = s.add("bills", { kind: "bill", vendorId: v.id, number: "WB-55120", date: "2026-10-20", dueDate: "2026-11-19", status: "open", taxProvince: "MB",
+      const b = s.add("bills", { kind: "bill", vendorId: v.id, number: "WB-55120", date: day(0), dueDate: day(30), status: "open", taxProvince: "MB",
         lines: [{ description: "EMT 3/4 x 10 ft", qty: 20, unitCents: 1250, amountCents: 25000, costType: "material" }], taxes: [{ id: "GST", cents: 1250 }, { id: "PST", cents: 0 }], totalCents: 26250 });
       return b.id; })()`);
     await synced(own);
