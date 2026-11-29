@@ -291,7 +291,8 @@ export function searchField({ placeholder = 'Search', onInput, value = '', label
 
 // ---------- inset grouped lists ----------
 let openSwipe = null; // the row whose swipe actions are showing (one at a time)
-document.addEventListener('pointerdown', (e) => { if (openSwipe && !openSwipe.contains(e.target)) closeSwipe(); }, true);
+// Guarded: the server tests load this module in Node, where there is no document.
+if (typeof document !== 'undefined') document.addEventListener('pointerdown', (e) => { if (openSwipe && !openSwipe.contains(e.target)) closeSwipe(); }, true);
 function closeSwipe() { if (!openSwipe) return; openSwipe.classList.remove('swiped'); openSwipe.style.removeProperty('--swipe-x'); openSwipe = null; }
 
 /**
@@ -528,7 +529,7 @@ export function formGrid(fields) { return h('div', { class: 'form-grid' }, field
 
 // ---------- overlays ----------
 const openStack = [];
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openStack.length) openStack[openStack.length - 1](); });
+if (typeof document !== 'undefined') document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openStack.length) openStack[openStack.length - 1](); });
 
 const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 const isCompact = () => { try { return matchMedia('(max-width: 760px)').matches; } catch { return false; } };
