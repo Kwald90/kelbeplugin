@@ -46,9 +46,15 @@ async function signedEvents(events, { key = k, at = Date.now(), body } = {}) {
   });
 }
 
-async function inbound(mime, extra = {}, token = TOKEN) {
+/** SendGrid's Inbound Parse security policy signature over the exact body (SENDGRID_INBOUND_PUBLIC_KEY). */
+function inboundSignature(body, key = k) {
+  const ts = String(Math.floor(Date.now() / 1000));
+  return { 'x-twilio-email-event-webhook-signature': signWith(key.privateKey, ts, body), 'x-twilio-email-event-webhook-timestamp': ts };
+}
+
+async function inbound(mime, extra = {}, token = TOKEN, { sign = true, key = k } = {}) {
   const { body, contentType } = multipartBody({ email: mime, envelope: JSON.stringify({ to: ['support@inbox.fishtapehq.com'], from: 'bob@example.com' }), spam_score: '0.4', SPF: 'pass', dkim: '{@example.com : pass}', ...extra });
-  return call(app, { method: 'POST', url: `/api/v1/webhooks/sendgrid/inbound/${token}`, csrf: false, body, headers: { 'content-type': contentType } });
+  return call(app, { method: 'POST', url: `/api/v1/webhooks/sendgrid/inbound/${token}`, csrf: false, body, headers: { 'content-type': contentType, ...(sign ? inboundSignature(body, key) : {}) } });
 }
 
 const hq = (method, url, body, token = admin.token) => call(app, { method, url, token, body });
@@ -72,7 +78,7 @@ before(async () => {
   const config = testConfig({});
   config.hq = { tlsCheck: false };
   config.mail = {
-    mailDir, inboundToken: TOKEN, eventPublicKey: k.publicB64, from: FROM, provider: 'sendgrid', sendgridApiKey: 'SG.test-key',
+    mailDir, inboundToken: TOKEN, inboundPublicKey: k.publicB64, eventPublicKey: k.publicB64, from: FROM, provider: 'sendgrid', sendgridApiKey: 'SG.test-key',
     inboundMaxBytes: 2 * 1024 * 1024, supportPerHour: 2, supportPerDay: 5,
     fetchImage: async () => ({ contentType: 'image/png', body: Buffer.from('89504e470d0a1a0a', 'hex') }),
   };
@@ -221,9 +227,16 @@ test('inbound: a wrong token is 404 and stores nothing; too big is 413; without 
   const big = await inbound(`${SAMPLE_MIME}\r\n${'x'.repeat(3 * 1024 * 1024)}`);
   assert.equal(big.status, 413);
   const { body, contentType } = multipartBody({ text: 'parsed mode', from: 'bob@example.com' });
-  const parsed = await call(app, { method: 'POST', url: `/api/v1/webhooks/sendgrid/inbound/${TOKEN}`, csrf: false, body, headers: { 'content-type': contentType } });
+  const parsed = await call(app, { method: 'POST', url: `/api/v1/webhooks/sendgrid/inbound/${TOKEN}`, csrf: false, body, headers: { 'content-type': contentType, ...inboundSignature(body) } });
   assert.equal(parsed.status, 400);
   assert.equal(parsed.body.error.code, 'raw_mime_required');
+  assert.equal((await t.superPool.query('SELECT count(*)::int AS n FROM mail_inbound')).rows[0].n, before);
+});
+
+test('inbound: unsigned or forged posts are refused before anything is read (the signature is required)', { skip }, async () => {
+  const before = (await t.superPool.query('SELECT count(*)::int AS n FROM mail_inbound')).rows[0].n;
+  assert.equal((await inbound(SAMPLE_MIME, {}, TOKEN, { sign: false })).status, 403);
+  assert.equal((await inbound(SAMPLE_MIME, {}, TOKEN, { key: other })).status, 403);
   assert.equal((await t.superPool.query('SELECT count(*)::int AS n FROM mail_inbound')).rows[0].n, before);
 });
 

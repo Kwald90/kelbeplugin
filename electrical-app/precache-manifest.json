@@ -216,6 +216,8 @@
   "./js/lib/solar-pv.js",
   "./js/lib/stock-counts.js",
   "./js/lib/submittals.js",
+  "./js/lib/supplier-mail-ui.js",
+  "./js/lib/supplier-mail.js",
   "./js/lib/tax.js",
   "./js/lib/testing.js",
   "./js/lib/tickets.js",

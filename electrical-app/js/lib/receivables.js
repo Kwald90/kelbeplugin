@@ -461,7 +461,7 @@ export function readyToBill(sources = {}, { asOf } = {}) {
       add({ key: `co:${job.id}:${co.id}`, kind: 'change-order', label: `${job.number || ''} change order: ${co.title || ''}`, jobId: job.id, refId: co.id, since: day(co.approvedOn) || day(co.date), href: `#/jobs/${job.id}?tab=changes` });
     }
     if (jobBillingMode(job) === 'tm' && job.status !== 'invoiced' && sources.timeEntries) {
-      const u = unbilledTm({ job, settings, timeEntries: sources.timeEntries || [], stockMoves: sources.stockMoves || [], materialRequests: sources.materialRequests || [], items: sources.items || [], employees: sources.employees || [], invoices, dayOf: sources.dayOf });
+      const u = unbilledTm({ job, settings, timeEntries: sources.timeEntries || [], stockMoves: sources.stockMoves || [], materialRequests: sources.materialRequests || [], items: sources.items || [], employees: sources.employees || [], invoices, bills: sources.bills || [], dayOf: sources.dayOf });
       if (u.labour.length || u.materials.length) add({ key: `tm:${job.id}`, kind: 'tm', label: `${job.number || ''}: time and material not billed (${Math.round((u.hours + u.travelHours) * 100) / 100} h, ${u.materials.length} material)`, jobId: job.id, refId: job.id, since: u.firstDay || null, href: `#/jobs/${job.id}` });
     }
     if (job.status === 'complete') add({ key: `complete:${job.id}`, kind: 'complete', label: `${job.number || ''} is complete and not invoiced`, jobId: job.id, refId: job.id, since: day(job.contract?.completedOn) || day(job.updatedAt), href: `#/jobs/${job.id}` });

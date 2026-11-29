@@ -56,13 +56,33 @@ const defaultDay = (iso) => String(iso || '').slice(0, 10);
 const inRange = (day, from, to) => Boolean(day) && (!from || day >= from) && (!to || day <= to);
 const round2 = (n) => Math.round(n * 100) / 100;
 
-/** The records one T&M invoice bills: 'time:<id>', 'move:<id>', 'req:<id>'. */
+/** The records one T&M invoice bills: 'time:<id>', 'move:<id>', 'req:<id>', 'billline:<billId>#<index>'. */
 function invoiceRefs(inv) {
   return [
     ...(inv?.tm?.timeEntryIds || []).map((id) => `time:${id}`),
     ...(inv?.tm?.stockMoveIds || []).map((id) => `move:${id}`),
     ...(inv?.tm?.materialRequestIds || []).map((id) => `req:${id}`),
+    ...(inv?.tm?.billLineIds || []).map((id) => `billline:${id}`),
   ];
+}
+
+/**
+ * Supplier-bill lines a T&M job bills to its customer: lines marked `billable` (a supplier invoice
+ * that came in by email and was filed on the job, lib/supplier-mail.js) on open or paid bills. A
+ * bill made from a purchase order or for material requests is left out: that material is billed
+ * from the stock moves and requests already. Returns [{ id: '<billId>#<index>', day, line }].
+ */
+export function billableBillLines(bills = [], jobId) {
+  const out = [];
+  for (const b of bills) {
+    if (!b || !['open', 'paid'].includes(b.status) || b.kind === 'receipt' && Number(b.totalCents) < 0) continue;
+    if (b.purchaseOrderId || (b.materialRequestIds || []).length) continue;
+    (b.lines || []).forEach((l, i) => {
+      if (l?.billable !== true || l.poLine || l.equipmentId || (l.jobId || b.jobId) !== jobId) return;
+      out.push({ id: `${b.id}#${i}`, day: b.date || '', line: l });
+    });
+  }
+  return out;
 }
 
 /** Records a non-void invoice already billed: Set of 'time:<id>', 'move:<id>', 'req:<id>'. */
@@ -111,9 +131,10 @@ export const isJobReturn = (m, jobId) => m.jobId === jobId && Boolean(m.toLocati
  * @param {object} o.settings company settings
  * @param {object[]} [o.timeEntries] @param {object[]} [o.stockMoves] @param {object[]} [o.materialRequests]
  * @param {object[]} [o.items] price book @param {object[]} [o.employees] @param {object[]} [o.invoices]
+ * @param {object[]} [o.bills] supplier bills: their billable lines (billableBillLines) are material too
  * @param {(iso: string) => string} [o.dayOf] the local day of a timestamp (the PWA passes ui.localDay)
  */
-export function unbilledTm({ job, settings, timeEntries = [], stockMoves = [], materialRequests = [], items = [], employees = [], invoices = [], from = '', to = '', dayOf = defaultDay }) {
+export function unbilledTm({ job, settings, timeEntries = [], stockMoves = [], materialRequests = [], items = [], employees = [], invoices = [], bills = [], from = '', to = '', dayOf = defaultDay }) {
   const billed = billedRefs(invoices);
   const rates = jobRates(job, settings);
   const itemById = new Map(items.map((i) => [i.id, i]));
@@ -163,6 +184,18 @@ export function unbilledTm({ job, settings, timeEntries = [], stockMoves = [], m
     materials.push({ source: 'request', id: r.id, day, itemId: r.itemId || null, description: it?.name || r.description || 'Material', unit: r.unit || it?.unit || 'ea', qty: Number(r.qty) || 0,
       costCents: cost == null ? null : Number(cost), unitCents: cost == null ? 0 : unit(Number(cost)) });
   }
+  // Supplier-bill lines billed to the customer (from a supplier's emailed invoice), at cost + markup.
+  for (const { id, day, line } of billableBillLines(bills, job.id)) {
+    if (billed.has(`billline:${id}`) || !inRange(day, from, to)) continue;
+    seen(day);
+    const amount = Number.isInteger(line.amountCents) ? line.amountCents : Math.round((Number(line.qty) || 0) * (Number(line.unitCents) || 0));
+    const qty = Number(line.qty) || 0;
+    // Wire at $1,189/1000 m is 118.9 cents a metre: bill such a line as one lot, so no cent is lost.
+    const whole = qty > 0 && Number.isInteger(amount / qty) ? { qty, cost: amount / qty } : { qty: 1, cost: amount };
+    const label = whole.qty === 1 && qty !== 1 ? `${round2(qty)} ${line.uom || 'ea'} ${line.description || 'Material'}` : line.description || 'Material';
+    materials.push({ source: 'bill', id, day, itemId: line.itemId || null, description: String(label).slice(0, 300), unit: whole.qty === 1 && qty !== 1 ? 'lot' : (line.uom || 'ea').toLowerCase(),
+      qty: whole.qty, costCents: whole.cost, unitCents: unit(whole.cost) });
+  }
   const hours = round2(labour.filter((l) => !l.travel).reduce((s, l) => s + l.hours, 0));
   const travelHours = round2(labour.filter((l) => l.travel).reduce((s, l) => s + l.hours, 0));
   const { lines } = tmLines({ labour, materials });
@@ -180,7 +213,7 @@ export function unbilledTm({ job, settings, timeEntries = [], stockMoves = [], m
  * Invoice lines from unbilledTm(): one labour line per person and rate (travel on its own line),
  * one material line per item and price (free-text requests by description). A labour line's
  * hours are the exact sum of its entries, rounded once to 0.01 h.
- * @returns {{ lines: object[], refs: { timeEntryIds: string[], stockMoveIds: string[], materialRequestIds: string[] } }}
+ * @returns {{ lines: object[], refs: { timeEntryIds: string[], stockMoveIds: string[], materialRequestIds: string[], billLineIds?: string[] } }}
  */
 export function tmLines(u, { fmtDay = (d) => d } = {}) {
   const lines = [];
@@ -213,6 +246,7 @@ export function tmLines(u, { fmtDay = (d) => d } = {}) {
       timeEntryIds: u.labour.map((l) => l.id),
       stockMoveIds: u.materials.filter((m) => m.source === 'move').map((m) => m.id),
       materialRequestIds: u.materials.filter((m) => m.source === 'request').map((m) => m.id),
+      ...(u.materials.some((m) => m.source === 'bill') ? { billLineIds: u.materials.filter((m) => m.source === 'bill').map((m) => m.id) } : {}),
     },
   };
 }

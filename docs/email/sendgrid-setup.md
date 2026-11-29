@@ -128,11 +128,12 @@ server ignores the other's events (`ft_env`).
    - Tick **Check incoming emails for spam** (gives the spam score HQ uses for Junk).
    - Tick **POST the raw, full MIME message**. Fishtape refuses the other format.
    - **Add**.
-4. Optional, stronger: SendGrid can also sign inbound posts with a "security policy" (API:
+4. Required: SendGrid signs inbound posts with a "security policy" (API:
    `POST /v3/user/webhooks/security/policies` with `{"name":"fishtape","signature":{"enabled":true}}`,
    then `PATCH /v3/user/webhooks/parse/settings/inbox.fishtapehq.com` with
    `{"security_policy":"<policy id>"}`). Put the returned `signature.public_key` in
-   `SENDGRID_INBOUND_PUBLIC_KEY`; unsigned inbound posts are then refused too.
+   `SENDGRID_INBOUND_PUBLIC_KEY`. Without it the server refuses every inbound post (503, so SendGrid
+   keeps retrying for 3 days); unsigned or forged posts get 403.
 
 ## 8. Forward info@tgelectrical.ca into HQ Mail (keeps the Outlook mailbox)
 
@@ -171,7 +172,7 @@ normal update (it creates `/var/lib/fishtape-<env>/mail` owned by uid 1000, mode
     SENDGRID_EVENT_PUBLIC_KEY=MFkw…          # step 6.4
     SENDGRID_TRACK_OPENS=off
     SENDGRID_INBOUND_TOKEN=…                 # step 7.1
-    SENDGRID_INBOUND_PUBLIC_KEY=             # optional, step 7.4
+    SENDGRID_INBOUND_PUBLIC_KEY=…            # required, step 7.4
     MAIL_DOMAIN=fishtapehq.com
     # MAIL_DIR is set by docker-compose.yml (/var/lib/fishtape/mail)
 

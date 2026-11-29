@@ -57,7 +57,7 @@ export function closeoutChecklist(job, sources = {}, { at = 'invoiced', asOf = n
     return tm || job.kind === 'service' ? true : t.status !== 'priced';
   }).length;
   if (tm) {
-    const u = unbilledTm({ job, settings: s.settings, timeEntries: s.timeEntries, stockMoves: s.stockMoves, materialRequests: s.materialRequests, items: s.items, employees: s.employees, invoices: s.invoices, dayOf: s.dayOf });
+    const u = unbilledTm({ job, settings: s.settings, timeEntries: s.timeEntries, stockMoves: s.stockMoves, materialRequests: s.materialRequests, items: s.items, employees: s.employees, invoices: s.invoices, bills: s.bills || [], dayOf: s.dayOf });
     counts.tm_unbilled = u.labour.length + u.materials.length;
   }
   counts.time_unapproved = s.timeEntries.filter((t) => t?.jobId === job.id && t.clockOut && !t.approved && t.kind !== 'correction').length;

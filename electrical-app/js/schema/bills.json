@@ -170,6 +170,29 @@
               null
             ]
           },
+          "billable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Bill this line to the job's customer on a time & material invoice, at cost plus markup (lib/tm.js billableBillLines). Set on bills filed from a supplier's email."
+          },
+          "partNo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 40,
+            "description": "The supplier's part number, as printed."
+          },
+          "uom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 8,
+            "description": "The unit printed on the supplier's line (EA, M, FT...)."
+          },
           "poLine": {
             "type": [
               "object",
@@ -398,6 +421,56 @@
       ],
       "maxLength": 128,
       "description": "A supplier credit reversing a bill."
+    },
+    "source": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Where the bill came from when Fishtape made it: kind 'email' is a supplier invoice emailed to the company's address (docs/office/supplier-email.md).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "email",
+            null
+          ]
+        },
+        "supplierEmailId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 300
+        },
+        "po": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "receivedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40
+        }
+      }
     }
   },
   "additionalProperties": true

@@ -1,6 +1,7 @@
 // Public mail endpoints on the tenant API (fishtape_app; docs/email/README.md):
 //   POST /api/v1/webhooks/sendgrid/events           SendGrid Signed Event Webhook -> email_outbox
-//   POST /api/v1/webhooks/sendgrid/inbound/:token   SendGrid Inbound Parse (raw MIME) -> mail_inbound
+//   POST /api/v1/webhooks/sendgrid/inbound/:token   SendGrid Inbound Parse (raw MIME, signed) -> mail_inbound,
+//                                                   or, for a company's bills-<token>@ address, supplier_emails
 //   POST /api/v1/support/requests                   in-app support request -> mail_inbound + confirmation
 // The app role can only INSERT into the drop boxes; hq-api files the mail (src/email/inbox.js).
 // Bodies, addresses and the inbound token are never logged: the webhook routes log at warn
@@ -16,6 +17,7 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER, recordEvents, verifySignedRequest }
 import { MultipartError, parseMultipart, textField } from '../email/multipart.js';
 import { parseMime } from '../email/mime.js';
 import { CATEGORIES, confirmationEmail, decodeScreenshot, supportPayload, supportReference } from '../email/support.js';
+import { ingestSupplierMail, supplierRecipients } from '../services/supplier-mail.js';
 
 const MiB = 1024 * 1024;
 const MAX_MIME_BYTES = 30 * MiB;
@@ -78,12 +80,17 @@ export default async function mailWebhookRoutes(app, { config, db }) {
         if (!tokenMatches(req.params?.token, settings.inboundToken)) throw notFound('No such endpoint.');
       },
     }, async (req) => {
+      // The signature is checked before anything is read. Fail closed: without the verification key
+      // nothing is accepted. 503, not 403, so SendGrid keeps the mail and retries (for 3 days) until
+      // SENDGRID_INBOUND_PUBLIC_KEY is set, instead of dropping it.
+      if (!settings.inboundPublicKey) {
+        req.log.error('sendgrid inbound refused: SENDGRID_INBOUND_PUBLIC_KEY is not set (inbound posts must be signed)');
+        throw new ApiError(503, 'inbound_signing_not_configured', 'Inbound mail is not configured.');
+      }
       const body = Buffer.isBuffer(req.body) ? req.body : null;
       if (!body) throw new ApiError(415, 'unsupported_media_type', 'Send multipart/form-data (SendGrid Inbound Parse).');
-      if (settings.inboundPublicKey) {
-        const v = verifySignedRequest(settings.inboundPublicKey, body, req.headers[SIGNATURE_HEADER], req.headers[TIMESTAMP_HEADER], { maxAgeS: settings.eventMaxAgeS });
-        if (!v.ok) { req.log.warn({ reason: v.reason }, 'sendgrid inbound refused'); throw refused(); }
-      }
+      const v = verifySignedRequest(settings.inboundPublicKey, body, req.headers[SIGNATURE_HEADER], req.headers[TIMESTAMP_HEADER], { maxAgeS: settings.eventMaxAgeS });
+      if (!v.ok) { req.log.warn({ reason: v.reason }, 'sendgrid inbound refused'); throw refused(); }
       let fields;
       try { fields = parseMultipart(body, req.headers['content-type']); } catch (e) {
         if (e instanceof MultipartError) throw new ApiError(400, 'bad_request', 'The form data could not be read.');
@@ -108,6 +115,23 @@ export default async function mailWebhookRoutes(app, { config, db }) {
       let envelope = {};
       try { envelope = JSON.parse(textField(fields, 'envelope', 64 * 1024)) || {}; } catch { envelope = {}; }
       const spam = Number.parseFloat(textField(fields, 'spam_score', 32));
+
+      // Supplier invoices (services/supplier-mail.js): mail to a company's bills-<token>@ address goes
+      // to that company only, never to HQ. The envelope recipients decide (a forwarded invoice keeps
+      // the original To: header); the headers only when SendGrid sent no envelope. An address no
+      // company holds is dropped and logged, never guessed.
+      const envTo = Array.isArray(envelope.to) ? envelope.to.map(String) : [];
+      const recipients = envTo.length ? envTo : [...message.to, ...message.cc].map((a) => a.address);
+      const supplier = supplierRecipients(recipients, settings.supplierDomain);
+      if (supplier.any) {
+        const r = await ingestSupplierMail(db, store, {
+          tokens: supplier.tokens, message, raw, settings, log: req.log,
+          envelope: { from: typeof envelope.from === 'string' ? envelope.from.toLowerCase().slice(0, 320) : null },
+          auth: { spf: textField(fields, 'SPF', 100) || null, dkim: textField(fields, 'dkim', 1000) || null },
+          spamScore: Number.isFinite(spam) ? spam : null,
+        });
+        return { received: true, ...(r.stored ? {} : { filed: false }) };
+      }
       const saved = [];
       try {
         const rawFile = await store.save(raw);

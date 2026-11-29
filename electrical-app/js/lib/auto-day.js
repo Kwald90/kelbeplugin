@@ -23,6 +23,9 @@
 // - A supplier stop (and the drive to it, and the drive on from it) is billed to the next job
 //   arrived at. If the worker gets home first, to the last job they were at today; if there was
 //   none yet today, to the next job they reach today; failing that, no job.
+//   Except: when the supplier's invoice for that purchase is emailed in and names a job by its PO,
+//   the server bills the stop (and its drives) to that job instead (services/supplier-mail.js
+//   linkStops, poBillId on the entries), and nothing here moves it again.
 // - Arriving home clocks out at the arrival time. The drive home is billed to the last job of the day.
 // - A crossing undone within REJOIN minutes (a GPS blip at the edge of a circle) is ignored, and so
 //   is a circle entered and left within DWELL minutes (driving past without stopping).
@@ -363,9 +366,10 @@ export function applyAutoPlan(store, employeeId, plan, { now = Date.now() } = {}
     changed.push(base.id, ...store.list('timeEntries', (t) => t.employeeId === employeeId && !before.has(t.id)).map((t) => t.id));
     open = keepOpen ? res : null;
   }
-  // Earlier parts that were waiting for a job.
+  // Earlier parts that were waiting for a job. A stop a supplier's emailed invoice already billed to
+  // its PO's job (poBillId, set by the server) keeps that job.
   for (const r of plan.resolve || []) {
-    const waiting = store.list('timeEntries', (t) => t.employeeId === employeeId && t.autoPending && t.clockIn && ms(t.clockIn) < ms(r.at));
+    const waiting = store.list('timeEntries', (t) => t.employeeId === employeeId && t.autoPending && !t.poBillId && t.clockIn && ms(t.clockIn) < ms(r.at));
     for (const t of waiting) {
       const patch = r.final || !r.jobId ? { autoPending: false } : { autoPending: false, jobId: r.jobId, costCodeId: costCodeFor(store, r.jobId) };
       store.update('timeEntries', t.id, patch, { silent: true });

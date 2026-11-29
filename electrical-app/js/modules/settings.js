@@ -707,6 +707,9 @@ export default {
       ['Connections', [
         { id: 'integrations', title: 'Integrations', icon: 'link', tone: 'purple', href: '#/integrations', keywords: 'stripe payments email resend sendgrid twilio texts sms facebook leads anthropic ai keys' },
         { id: 'quickbooks', title: 'QuickBooks Online', icon: 'link', tone: 'green', href: '#/quickbooks', keywords: 'quickbooks qbo intuit accounting sync' },
+        // The company's address for supplier invoices (lib/supplier-mail-ui.js), shown on Purchasing.
+        ctx.auth?.synced && ctx.auth.can('invoices') && on('purchasing') ? { id: 'supplier-email', title: 'Supplier invoices by email', icon: 'mail', tone: 'teal', href: '#/purchasing?supplierMail=address',
+          keywords: 'supplier invoice email address eecol nedco guillevin wholesaler po purchase order bills forward inbound' } : null,
         { id: 'import', title: 'Import a file', icon: 'upload', tone: 'teal', href: '#/import', keywords: 'import csv excel xlsx jobber housecall clients price book employees' },
         { id: 'export', title: 'Export to QuickBooks', icon: 'download', tone: 'teal', href: '#/import/export', keywords: 'export quickbooks csv invoices payments customers accounting' },
         { id: 'developer', title: 'Developer and API keys', icon: 'key', tone: 'gray', href: '#/developer', keywords: 'api developer keys mcp agent claude' },
