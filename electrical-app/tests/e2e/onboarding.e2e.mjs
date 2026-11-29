@@ -437,6 +437,12 @@ try {
   });
 
   await step('security log shows the company audit log from the server', async () => {
+    // A new company starts with the recommended modules, where the Security screen (Settings →
+    // Modules → Security checklist) is off; the owner turns it on first.
+    await evaluate('location.hash = "#/settings?section=modules"');
+    await waitFor(`!!document.querySelector('[data-switch="security"] input.switch')`, 'the Security checklist switch');
+    if (!(await evaluate(`document.querySelector('[data-switch="security"] input.switch').checked`))) await evaluate(`document.querySelector('[data-switch="security"] input.switch').click(); true`);
+    await waitFor(`!!document.querySelector('.rail [data-mod="security"]')`, 'Security in the rail');
     await evaluate('location.hash = "#/security?tab=log"');
     await waitFor(`!!document.querySelector('main [data-audit="api_key.revoke"]')`, 'server audit rows');
     return 'api_key.revoke visible';
