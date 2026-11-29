@@ -70,7 +70,9 @@ export const SWITCHES = [
   { id: 'booking', group: 'sales', label: 'Online booking', desc: 'A public, embeddable booking form and an in-app inbox for incoming service requests.', modules: ['servicerequests'] },
   { id: 'assistant', group: 'extras', label: 'AI assistant', desc: 'Drafts estimates and answers code questions.', modules: ['assistant'] },
   { id: 'integrations', group: 'extras', label: 'Integrations', desc: 'Card payments, email and texts from your own accounts.', modules: ['integrations'], core: true },
-  { id: 'security', group: 'extras', label: 'Security checklist', desc: 'Device and account checks for the office.', modules: ['security'] },
+  // No screen of its own: the Security screen (access and the company audit log) is always there for
+  // owners; this switch only adds its Audits tab (security.js).
+  { id: 'security', group: 'extras', label: 'Security checklist', desc: 'Device and account checks for the office.', modules: [] },
 ];
 
 export const SWITCH_BY_ID = Object.fromEntries(SWITCHES.map((s) => [s.id, s]));

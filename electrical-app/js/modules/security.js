@@ -2,6 +2,7 @@
 import { ROLES, PERMS } from '../auth.js';
 import { checklistCards, checklistProgress, newChecklistFromTemplate } from './compliance.js';
 import { api } from '../session.js';
+import { switchOn } from '../lib/modules.js';
 
 export const SECURITY_TEMPLATES = [
   {
@@ -90,7 +91,10 @@ export default {
   render(root, ctx) {
     const { store, ui, auth } = ctx;
     const { h } = ui;
-    const TABS = [{ id: 'access', label: 'Access' }, { id: 'log', label: 'Activity' }, { id: 'audits', label: 'Audits' }];
+    // Access and Activity (the company audit log) are always here for owners; the
+    // "Security checklist" switch in Settings → Modules only shows or hides the Audits tab.
+    const TABS = [{ id: 'access', label: 'Access' }, { id: 'log', label: 'Activity' }];
+    if (switchOn(store.settings(), 'security')) TABS.push({ id: 'audits', label: 'Audits' });
     let tab = TABS.some((t) => t.id === ctx.query.tab) ? ctx.query.tab : 'access';
     const filters = { user: '', action: '', coll: '', from: ui.today(-30), to: ui.today() };
     const head = h('div');
