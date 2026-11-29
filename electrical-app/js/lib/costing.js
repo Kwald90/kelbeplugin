@@ -613,7 +613,7 @@ export function wipRow(job, { estimates = [], invoices = [], asOf = '', ...sourc
   const billed = billedRevenue(job.id, invoices, { asOf });
   if (jobBillingMode(job) === 'tm') {
     const u = unbilledTm({ job, settings: sources.settings, timeEntries: sources.timeEntries, stockMoves: sources.stockMoves, materialRequests: sources.materialRequests,
-      items: sources.items, employees: sources.employees, invoices, to: asOf, dayOf: sources.dayOf });
+      items: sources.items, employees: sources.employees, invoices, bills: sources.bills || [], to: asOf, dayOf: sources.dayOf });
     const earned = billed + u.totalCents;
     return { jobId: job.id, number: job.number || '', title: job.title || '', mode: 'tm', contractCents: null, estCostCents: null, costToDateCents: a.costCents,
       pct: null, earnedCents: earned, billedCents: billed, overBilledCents: 0, underBilledCents: u.totalCents, projectedGrossProfitCents: null, lossProvisionCents: 0, accruedCents: a.accruedCents };

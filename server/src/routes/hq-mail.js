@@ -124,7 +124,7 @@ export default async function hqMailRoutes(app, { config, db }) {
         inbound: { pending: backlog.pending, failing: backlog.failing },
         setup: {
           provider: settings.provider, sending: Boolean(settings.from && (settings.provider === 'sendgrid' ? settings.sendgridApiKey : settings.resendApiKey)),
-          eventsSigned: Boolean(settings.eventPublicKey), inbound: Boolean(settings.inboundToken), storage: Boolean(store),
+          eventsSigned: Boolean(settings.eventPublicKey), inbound: Boolean(settings.inboundToken), inboundSigned: Boolean(settings.inboundPublicKey), storage: Boolean(store),
         },
       };
     });

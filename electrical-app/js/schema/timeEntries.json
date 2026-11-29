@@ -600,6 +600,14 @@
       ],
       "description": "Automatic day: the job is decided later (the next job arrived at, else the last one of the day)."
     },
+    "poBillId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128,
+      "description": "Automatic day: a supplier stop (or the drive to or from it) billed to the job a supplier's emailed invoice names (its PO); the bill it came from. The phone never moves it to the next job."
+    },
     "autoCheck": {
       "type": [
         "string",

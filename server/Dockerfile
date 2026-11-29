@@ -46,6 +46,8 @@ COPY server/ ./
 # The PWA files the server imports (schemas, brand, plans, CEC/money/tax/work-plan/drawing libs).
 # Which files: the allow-list in .dockerignore, kept complete by server/test/docker-context.test.js.
 COPY electrical-app/js/ /app/electrical-app/js/
+# pdf.js, for the text of supplier PDF invoices (src/email/pdf-text.js, run by the worker).
+COPY electrical-app/vendor/pdfjs-4.10.38/ /app/electrical-app/vendor/pdfjs-4.10.38/
 # The HQ compliance page reads the control list (COMPLIANCE_CONTROLS_FILE).
 COPY compliance/controls.yaml /app/compliance/controls.yaml
 

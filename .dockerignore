@@ -41,6 +41,10 @@
 !electrical-app/js/lib/stock-counts.js
 !electrical-app/js/lib/purchasing.js
 !electrical-app/js/lib/geo.js
+# Supplier invoices by email (services/supplier-mail.js): the parser and matcher, and the pdf.js the
+# worker reads supplier PDFs with (email/pdf-text.js; the same copy the PWA ships).
+!electrical-app/js/lib/supplier-mail.js
+!electrical-app/vendor/pdfjs-4.10.38/
 !compliance/controls.yaml
 
 # Never send these into the build, even inside allowed folders.

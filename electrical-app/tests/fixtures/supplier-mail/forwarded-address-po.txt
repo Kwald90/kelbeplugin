@@ -1,0 +1,18 @@
+Sent from my iPhone
+
+---------- Forwarded message ---------
+From: EECOL Invoicing <invoices@eecol.com>
+Date: Fri, Nov 27, 2026 at 4:02 PM
+Subject: EECOL Invoice IN0452000
+To: <office@sample-electric.example>
+
+Invoice Number: IN0452000
+Invoice Date: 27/11/2026
+P.O. #: 42 maple cres
+Branch: WINNIPEG
+1 2 EA LUT-DVCL-153P DIVA CL DIMMER WHITE 41.20 82.40
+2 6 EA POT-LIGHT-4IN 4" SLIM LED POT LIGHT 3000K 17.95 107.70
+Subtotal 190.10
+GST 9.51
+PST 13.31
+Total Due 212.92

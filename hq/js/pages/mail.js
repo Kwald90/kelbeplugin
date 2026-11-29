@@ -182,6 +182,7 @@ function renderMail(root, ctx) {
     if (!st.sending) warn.push('Sending is off: set SENDGRID_API_KEY and EMAIL_FROM on the server.');
     if (!st.eventsSigned) warn.push('Delivery events are off: set SENDGRID_EVENT_PUBLIC_KEY.');
     if (!st.inbound) warn.push('Receiving is off: set SENDGRID_INBOUND_TOKEN.');
+    else if (st.inboundSigned === false) warn.push('Receiving is held: set SENDGRID_INBOUND_PUBLIC_KEY. Inbound posts must be signed; SendGrid retries for 3 days.');
     if (!st.storage) warn.push('Attachments are off: set MAIL_DIR.');
     if (S.ov.inbound.failing) warn.push(`${S.ov.inbound.failing} received message(s) could not be filed. See the API logs.`);
     folderPane.append(h('div', { class: 'mail-folders-foot' },

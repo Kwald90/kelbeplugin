@@ -42,7 +42,8 @@ state onto HQ's sent messages, and runs retention once an hour.
 | `SENDGRID_EVENT_MAX_AGE_S` | Oldest signed request accepted, default 300 s (either direction). |
 | `SENDGRID_TRACK_OPENS` | `on` to ask SendGrid for open events. Click tracking is always off (it would rewrite reset links). |
 | `SENDGRID_INBOUND_TOKEN` | Last path segment of the Inbound Parse URL. `init-env.sh` generates one. Without it inbound is off (404). |
-| `SENDGRID_INBOUND_PUBLIC_KEY` | Optional: verification key of an Inbound Parse security policy; then unsigned inbound posts are refused too. |
+| `SENDGRID_INBOUND_PUBLIC_KEY` | Required: verification key of the Inbound Parse security policy. Without it every inbound post is refused with 503 (SendGrid retries for 3 days); unsigned or forged posts get 403. |
+| `SUPPLIER_MAIL_DOMAIN` / `SUPPLIER_MAIL_PER_DAY` | Supplier invoices by email ([../office/supplier-email.md](../office/supplier-email.md)): the domain of each company's `bills-<token>@` address (default `inbox.<MAIL_DOMAIN>`) and the daily cap per company (200). |
 | `MAIL_DIR` | Attachments and original `.eml` files. Docker: `/var/lib/fishtape/mail`, a volume from `/var/lib/fishtape-<env>/mail` (uid 1000, mode 700, created by `update.sh`). Refused inside the code checkout. Locally and in tests: the OS temp folder. |
 | `MAIL_INBOUND_MAX_BYTES` | Largest inbound request, default 31 MiB (the message itself must be under 30 MiB). |
 | `MAIL_DOMAIN` | Domain for Message-IDs Fishtape creates, default `fishtapehq.com`. |
@@ -71,7 +72,9 @@ better sanitizer protects old mail too. Sent system email rows are still purged 
   a wrong or missing token is 404. 31 MiB cap (413), raw MIME only (400 otherwise). SendGrid
   retries 5xx answers for up to 3 days, so a storage or database failure loses nothing. The token
   is redacted from API logs (`logger.js`); nginx access logs keep paths, so rotate the token if
-  those logs leak. Add the optional security policy for signed inbound posts.
+  those logs leak. Every post must also be signed by the Inbound Parse security policy
+  (`SENDGRID_INBOUND_PUBLIC_KEY`, checked before the body is read; fail closed since 2026-11-29).
+  Mail to a company's `bills-<token>@` address goes to that company's supplier mail, never to HQ.
 - **Event webhook**: ECDSA P-256 over `timestamp + raw body`, verified with Node's `crypto.verify`;
   unsigned, forged, altered, too old or too new requests get 403. Each event applies once.
 - **MIME**: postal-mime 2.7.6 (pinned; no dependencies, by the Nodemailer author, nesting and
@@ -197,7 +200,7 @@ SendGrid has no idempotency key, so a company email interrupted mid-send is mark
 ## Open items
 
 - Confirm SendGrid keeps our `Message-ID` header (threading falls back to subject + participant if not).
-- The Inbound Parse security policy is optional; turn it on once SendGrid's UI shows it for the account.
+- The Inbound Parse security policy is required (2026-11-29): set it up through the API (sendgrid-setup.md 7.4) before deploying.
 - `hq-api` should eventually serve only `/api/hq/*` (backlog: HQ-only mode); today every process
   has these routes and the tenant API answers HQ routes with 503.
 - The in-app Help page (another workstream) calls the support endpoint.

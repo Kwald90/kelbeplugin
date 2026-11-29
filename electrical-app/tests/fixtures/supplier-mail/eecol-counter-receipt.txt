@@ -1,0 +1,12 @@
+EECOL Electric - Ottawa West
+COUNTER SALE RECEIPT
+Invoice #: IN0777001     Date: 2026-11-28     Time: 07:58
+PO#: JOHNSON
+Qty  Product   Description                       Price      Amount
+3    WAGO-221-413  LEVER NUT 3 PORT BX/50        18.40      55.20
+1    LB-1-PVC      1" PVC LB FITTING              6.15       6.15
+Sub-Total                                                   61.35
+HST 13%                                                      7.98
+TOTAL                                                       69.33
+Paid by VISA ************4242                               69.33
+Amount Due                                                   0.00

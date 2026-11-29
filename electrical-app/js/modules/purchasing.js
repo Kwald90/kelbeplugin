@@ -29,6 +29,7 @@ import { qboBadge, allowedFor, qboStatusCache, billPaidBy } from '../lib/qbo-ui.
 import { jobFocus, onJobFocus, rankJobs, focusFilter } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
 import { rankByUse } from '../lib/usage-rank.js';
+import { supplierMailSection, openEmailSheet, openAddressSheet } from '../lib/supplier-mail-ui.js';
 
 // A shopping cart (icons.js has none).
 const CART = '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.1a1 1 0 001 .9h9.7a1 1 0 001-.8L21 7H6"/>';
@@ -190,6 +191,8 @@ function renderBills(root, ctx) {
   const host = h('div');
   const listHost = h('div');
   const money = moneyFormatter(store.settings());
+  // Made once: it asks the server, so it must not reload on every store change.
+  const emailHost = supplierMailSection(ctx);
 
   const draw = () => {
     ui.clear(host);
@@ -212,6 +215,8 @@ function renderBills(root, ctx) {
       ui.listGroup({ className: 'pu-sections' },
         ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Purchase orders', value: openOrders ? `${openOrders} open` : null, href: '#/purchasing/orders' }),
         ui.listRow({ icon: 'users', tone: 'purple', title: 'Suppliers', value: vendors ? String(vendors) : null, href: '#/purchasing/vendors' })),
+      // Supplier invoices that came in by email and need a job, and the company's address for them.
+      emailHost,
       h('div', { class: 'pu-filter' }, ui.tabs(BILL_TABS.map((t) => ({ id: t.id, label: counts[t.id] ? `${t.label} ${counts[t.id]}` : t.label })), tab, (t) => { tab = t; draw(); })),
       listHost,
     ].filter(Boolean));
@@ -253,6 +258,8 @@ function renderBills(root, ctx) {
   }, host,
   ui.actionBar({ label: 'New bill', icon: 'plus', href: '#/purchasing/bills/new' }, { label: '', icon: 'receipt', title: 'New receipt', href: '#/purchasing/bills/new?kind=receipt' })));
   draw();
+  // Settings → Supplier invoices by email lands here with the address open.
+  if (query.supplierMail === 'address') openAddressSheet(ctx);
   const offs = ['bills', 'vendors', 'purchaseOrders'].map((c) => store.on(c, draw));
   offs.push(onJobFocus(() => { showAll = false; draw(); }));
   return () => offs.forEach((f) => f());
@@ -588,6 +595,17 @@ function renderBill(root, ctx, id) {
   };
   const drawReceipt = () => {
     ui.clear(receiptHost).append(h('h3', null, doc.kind === 'receipt' ? 'The receipt' : 'The bill'));
+    // A bill filed from a supplier's email: where it came from, and whether its material is billed on.
+    if (doc.source?.kind === 'email') {
+      const billable = doc.lines.length > 0 && doc.lines.every((l) => l.billable === true);
+      receiptHost.append(h('div', { class: 'pu-from-email', dataset: { fromEmail: '1' } },
+        h('p', { class: 'muted pu-note' }, ['From the supplier’s email', doc.source.po ? `PO “${doc.source.po}”` : null, doc.source.branch].filter(Boolean).join(' · ')),
+        doc.source.supplierEmailId ? ui.button('Email', { size: 'sm', icon: 'mail', onClick: () => openEmailSheet(ctx, doc.source.supplierEmailId) }) : null,
+        h('label', { class: 'field check' }, h('input', { type: 'checkbox', name: 'billable', checked: billable, disabled: readOnly(), onChange: (e) => {
+          doc.lines = doc.lines.map((l) => ({ ...l, billable: e.target.checked }));
+          changed('lines');
+        } }), h('span', null, 'Bill this material to the customer (T&M invoice, at cost plus markup)'))));
+    }
     const r = doc.receipt;
     const type = r ? receiptType(r.dataUrl) : null;
     if (type === 'application/pdf') {

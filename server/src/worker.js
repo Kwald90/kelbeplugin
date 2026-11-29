@@ -25,6 +25,9 @@ import { createMaterialHandlers, scheduleMaterialRequestSends } from './services
 import { createWalkthroughMediaHandlers } from './services/walkthrough-media.js';
 import { createFilesHandlers, scheduleFilesJobs } from './services/files-jobs.js';
 import { LOCATION_HANDLERS, scheduleLocationJobs } from './services/location.js';
+import { createSupplierMailHandlers } from './services/supplier-mail.js';
+import { mailSettings } from './email/config.js';
+import { createMailStore } from './email/storage.js';
 import { registerAmountDueAdjuster } from './integrations/payments.js';
 import { createQboHandlers, scheduleQboJobs } from './qbo/jobs.js';
 import { createQboPlatformHandlers, scheduleQboPlatformJobs } from './qbo/platform-jobs.js';
@@ -49,7 +52,9 @@ async function main() {
   // With db, refused system writes are recorded in sync_rejections (r1-get-paid.md 2.6).
   const records = createRecords({ validator: createValidator(), config, db });
   // The QuickBooks alerts run in the general pool: they watch the QuickBooks pool and must not wait in it.
-  const handlers = { ...HANDLERS, ...createAiHandlers({ config }), ...createNotificationHandlers({ config }), ...createMaterialHandlers({ config }), ...createWalkthroughMediaHandlers({ config, sealer }), ...createFilesHandlers({ config }), ...QBO_ALERT_HANDLERS, ...createPlatformEmailHandlers({ sealer }) };
+  const handlers = { ...HANDLERS, ...createAiHandlers({ config }), ...createNotificationHandlers({ config }), ...createMaterialHandlers({ config }), ...createWalkthroughMediaHandlers({ config, sealer }), ...createFilesHandlers({ config }), ...QBO_ALERT_HANDLERS, ...createPlatformEmailHandlers({ sealer }),
+    // Supplier invoices by email: read the PDF, file the bill, bill the supplier stop to the PO's job.
+    ...createSupplierMailHandlers({ records, store: createMailStore(mailSettings(config)) }) };
   const qboHandlers = {
     ...createQboHandlers({ sealer, config, records, workerId }),
     ...createQboPlatformHandlers({ sealer, config }),

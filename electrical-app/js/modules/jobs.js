@@ -110,6 +110,8 @@ export function tmSources(store) {
     timeEntries: store.list('timeEntries'), stockMoves: store.list('stockMoves'), materialRequests: store.list('materialRequests'),
     items: store.list('items'), employees: store.list('employees'), invoices: store.list('invoices'), estimates: store.list('estimates'),
     fieldTickets: store.list('fieldTickets'),
+    // Supplier bills: their billable lines (a supplier's emailed invoice filed on the job) are T&M material.
+    bills: store.list('bills', null, { omit: ['receipt'] }),
   };
 }
 
@@ -838,7 +840,8 @@ function detailView(root, ctx, id) {
 
   // ---- fixed price: estimate against actual ----
   function estimateVsActual(job) {
-    const c = jobCosting({ job, ...tmSources(store) });
+    // As before supplier bills joined tmSources (for T&M billing): this card leaves them out.
+    const c = jobCosting({ job, ...tmSources(store), bills: [] });
     const bar = (pct) => h('div', { class: ['eva-bar', pct > 100 ? 'over' : pct > 85 ? 'near' : null] }, h('i', { style: { width: `${Math.min(100, Math.max(0, pct || 0))}%` } }));
     const row = (label, est, act, pct, fmt) => h('div', { class: 'eva-row' }, h('span', { class: 'label' }, label), bar(pct),
       h('span', { class: 'num' }, `${fmt(act)} of ${fmt(est)}${pct != null ? ` · ${pct}%` : ''}`));
