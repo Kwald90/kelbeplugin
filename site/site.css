@@ -40,6 +40,9 @@ h1, h2, h3 { letter-spacing: -0.02em; text-wrap: balance; }
 .site-menu[open] .site-burger::before { top: 0; transform: rotate(45deg); }
 .site-menu[open] .site-burger::after { top: 0; transform: rotate(-45deg); }
 .site-menu-panel { position: absolute; left: 0; right: 0; top: 100%; padding: var(--s2) var(--s4) var(--s4); background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: var(--shadow-float); display: grid; gap: 2px; }
+/* Closed, the panel has no box at all. Chrome only hides a closed <details>' content (content-visibility),
+   so the panel was still laid out against a zero-width box at the burger and its links ran past the right edge. */
+.site-menu:not([open]) .site-menu-panel { display: none; }
 .site-menu-panel a { display: block; padding: 12px var(--s2); border-radius: var(--r-md); color: var(--text); text-decoration: none; font-weight: 600; }
 .site-menu-panel a:hover, .site-menu-panel a[aria-current="page"] { background: var(--surface-2); }
 .site-menu-panel .site-menu-sep { height: 1px; background: var(--border); margin: var(--s2) 0; }
