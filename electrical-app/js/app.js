@@ -26,6 +26,7 @@ import { WHEEL, wheelPrefs, orderWheelByUse, addedShortcuts } from './lib/wheel.
 import { noteUse, rankByUse, topUsed, setUsageUser } from './lib/usage-rank.js';
 import { usageFromChange, noteJobUse } from './lib/job-focus.js';
 import { focusChip } from './lib/job-focus-ui.js';
+import { initSwipeBack, swipedJustNow } from './lib/swipe-back.js';
 
 const { h, icon } = ui;
 const put = (el, ...kids) => h(ui.clear(el), null, ...kids);
@@ -179,7 +180,12 @@ function route() {
   // Push, pop or fade (lib/navigation.js transitionFor); Back lands where the list was scrolled to.
   const depth = params.length + (query.tab && query.tab !== 'overview' ? 1 : 0);
   if (lastRoute) scrollMemo.set(lastRoute.hash, main.scrollTop);
-  const dir = pendingDir || transitionFor(lastRoute, { id: mod.id, depth }, tabIds());
+  // After an iOS edge swipe WebKit has already slid the screen in: no second animation, and the
+  // sheets that were open on the screen we left go with it.
+  const swiped = swipedJustNow();
+  if (swiped) ui.closeOverlays();
+  const way = pendingDir || transitionFor(lastRoute, { id: mod.id, depth }, tabIds());
+  const dir = swiped ? null : way;
   pendingDir = null;
   lastRoute = { id: mod.id, depth, hash: location.hash };
   ui.clear(main);
@@ -187,7 +193,7 @@ function route() {
   shell?.classList.toggle('canvas-route', Boolean(mod.fullBleed));
   shell?.classList.toggle('home-route', HOME_ROUTES.includes(mod.id));
   main.scrollTop = 0;
-  if (dir === 'pop' && scrollMemo.has(location.hash)) {
+  if (way === 'pop' && scrollMemo.has(location.hash)) {
     const y = scrollMemo.get(location.hash);
     requestAnimationFrame(() => { if (lastRoute?.hash === location.hash) main.scrollTop = y; });
   }
@@ -790,6 +796,7 @@ async function startShell() {
   // A nav-bar back button pops (slides the other way), whatever the depth arithmetic says.
   document.addEventListener('click', (e) => { if (e.target.closest?.('[data-nav="back"]')) pendingDir = 'pop'; }, true);
   addEventListener('hashchange', route);
+  initSwipeBack(); // iOS edge swipe back/forward (lib/swipe-back.js)
   document.getElementById('boot')?.remove();
   rebuild();
   askUnitsOnce();

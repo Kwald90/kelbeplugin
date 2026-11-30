@@ -1,5 +1,6 @@
 import Capacitor
 import UIKit
+import WebKit
 
 /// Fishtape's bridge view controller. It registers the plugins that live in this app target
 /// (Capacitor's way for local plugins; npm plugins such as Filesystem and Share register themselves),
@@ -24,5 +25,27 @@ class MainViewController: CAPBridgeViewController {
         webView?.isOpaque = false
         webView?.backgroundColor = background
         webView?.scrollView.backgroundColor = background
+
+        // Swipe in from the left edge to go back a screen, from the right edge to go forward, like
+        // Safari. The app's routes are history entries (#/jobs/…), so WebKit's own gesture works.
+        // The page turns it off while a drawing surface is showing (electrical-app/js/lib/swipe-back.js
+        // posts true/false to "ftSwipeBack") so a Pencil stroke at the edge stays a stroke.
+        webView?.allowsBackForwardNavigationGestures = true
+        webView?.configuration.userContentController.add(SwipeBackHandler(self), name: "ftSwipeBack")
+    }
+
+    fileprivate func setSwipeBack(_ on: Bool) {
+        webView?.allowsBackForwardNavigationGestures = on
+    }
+}
+
+/// The content controller keeps its handlers alive, so this holds the view controller weakly.
+private final class SwipeBackHandler: NSObject, WKScriptMessageHandler {
+    private weak var owner: MainViewController?
+    init(_ owner: MainViewController) { self.owner = owner }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let on = message.body as? Bool else { return }
+        owner?.setSwipeBack(on)
     }
 }

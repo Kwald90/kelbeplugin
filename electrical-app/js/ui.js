@@ -530,6 +530,8 @@ export function formGrid(fields) { return h('div', { class: 'form-grid' }, field
 // ---------- overlays ----------
 const openStack = [];
 if (typeof document !== 'undefined') document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openStack.length) openStack[openStack.length - 1](); });
+/** Close every open sheet and dialog, top first (an iOS edge swipe back leaves the screen they were on). */
+export function closeOverlays() { for (const close of [...openStack].reverse()) close(); }
 
 const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 const isCompact = () => { try { return matchMedia('(max-width: 760px)').matches; } catch { return false; } };

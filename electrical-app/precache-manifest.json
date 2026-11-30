@@ -218,6 +218,7 @@
   "./js/lib/submittals.js",
   "./js/lib/supplier-mail-ui.js",
   "./js/lib/supplier-mail.js",
+  "./js/lib/swipe-back.js",
   "./js/lib/tax.js",
   "./js/lib/testing.js",
   "./js/lib/tickets.js",
