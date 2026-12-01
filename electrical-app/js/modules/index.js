@@ -54,6 +54,8 @@ import materials from './materials.js';
 import purchasing from './purchasing.js';
 import quickbooks from './quickbooks.js';
 import books from './books.js';
+// The general ledger (docs/releases/accounting-gl.md): on whenever Books is (ALWAYS_ON), Pro like Books.
+import ledger from './ledger.js';
 // Field tickets, job costing and month-end were built (with their module switches in lib/modules.js
 // and their plan tiers in plans.js) but never registered here, so #/tickets, #/reports and
 // #/monthend fell through to the dashboard.
@@ -66,7 +68,7 @@ export const GROUPS = {
 };
 
 export const MODULES = [
-  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, quickbooks, books, inventory, pricelists,
+  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, quickbooks, books, ledger, inventory, pricelists,
   employees, time, labour, sops, safety, compliance, security, calcs, bending, measure, panels, controlpanels, walkthroughs, testing, punchlist, dailylog, faverification, irinspection, rfis, submittals, drawingrevisions, procurement, settings, integrations, assistant, billing,
   importer, developer, onboarding, notifications, help,
 ];

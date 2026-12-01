@@ -14,6 +14,7 @@ import { QBO_COLLECTIONS, qboAfterDelete, qboAfterWrite } from '../qbo/hooks.js'
 import { readQboConfig } from '../qbo/env.js';
 import { MONEY_RECORD_KEYS } from '../qbo/map/merge.js';
 import { runWriteGuards } from './write-guards.js';
+import { afterLedgerWrite } from './ledger.js';
 
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const META_KEYS = ['id', 'version', 'changeSeq', 'deleted', 'tenantId'];
@@ -35,6 +36,8 @@ async function afterWrite(tx, coll, id, before, after, who) {
   if (coll === 'workTasks') await afterTaskWrite(tx, { id, before, after, who });
   else if (coll === 'timeEntries') await afterTimeEntryWrite(tx, { id, before, after, who });
   else if (coll === 'jobs') await afterJobWrite(tx, { id, before, after, who });
+  // The general ledger posts invoices, payments and bills (services/ledger.js; never fails the write).
+  if (coll === 'invoices' || coll === 'payments' || coll === 'bills') await afterLedgerWrite(tx, coll, id, after, who);
 }
 
 /** The engine's own writes (QuickBooks sync, docs/integrations/quickbooks.md 5.7). */
@@ -396,6 +399,7 @@ export function createRecords({ validator, config = null, db = null }) {
     await guard(tx, p, coll, id, cur.data, null, who);
     if (isQboWriter(who)) await keepHistory(tx, coll, id, { version: cur.version, deleted: false, data: cur.data }, 'overwritten', who, null);
     const row = await softDeleteRow(tx, def, id, who);
+    await afterLedgerWrite(tx, coll, id, null, who);
     await audit(tx, who, 'record.delete', coll, id, cur.data, { via: 'rest' });
     await qboDelete(tx, coll, id, cur.data, p, who);
     return { id, version: row.version, deleted: true };
@@ -542,6 +546,7 @@ export function createRecords({ validator, config = null, db = null }) {
     await runWriteGuards(tx, p, coll, cur.data, null, who, { id: m.id });
     if (!fresh) await keepHistory(tx, coll, m.id, { version: cur.version, deleted: false, data: cur.data }, 'overwritten', who, m.mid);
     const row = await softDeleteRow(tx, def, m.id, who);
+    await afterLedgerWrite(tx, coll, m.id, null, who);
     await audit(tx, who, 'record.delete', coll, m.id, cur.data, fresh ? meta : { ...meta, conflict: 'client-won' });
     await qboDelete(tx, coll, m.id, cur.data, p, who, { stale: !fresh });
     return { mid: m.mid, status: 'ok', version: row.version, changeSeq: row.change_seq };

@@ -64,6 +64,7 @@ import qboConnectRoutes from './routes/v1/qbo-connect.js';
 import qboWebhookRoutes from './routes/v1/qbo-webhook.js';
 import qboRoutes from './routes/v1/qbo.js';
 import closingRoutes from './routes/v1/closing.js';
+import ledgerRoutes from './routes/v1/ledger.js';
 import rulesRoutes from './routes/v1/rules.js';
 import supplierMailRoutes from './routes/v1/supplier-mail.js';
 import { registerAmountDueAdjuster } from './integrations/payments.js';
@@ -263,6 +264,7 @@ export async function buildApp({ config, db, email = createEmail(), oidcProvider
     await app.register(qboWebhookRoutes, deps);
     await app.register(qboRoutes, deps);
     await app.register(closingRoutes, deps);
+    await app.register(ledgerRoutes, deps);
     await app.register(rulesRoutes, deps);
     await app.register(supplierMailRoutes, deps);
   }

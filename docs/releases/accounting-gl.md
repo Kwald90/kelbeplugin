@@ -1,10 +1,37 @@
-# Fishtape Books: a general ledger for electrical contractors (design, draft 2026-12-01)
+# Fishtape Books: a general ledger for electrical contractors (design 2026-12-01)
 
 Kelvin's ask (2026-12-01): "a full Sage 300 / Sage 50 type of accounting module … all the reports, all
-the audits, KPIs". Today Fishtape runs the operational side and QuickBooks Online is the books
-(inventory in the [accounting survey](../modules/books.md); [BACKLOG.md:147](../BACKLOG.md)). This is the
-plan to replace QuickBooks. **Status: draft for review by TG Electrical's accountant before any ledger
-code is written.** Nothing here changes how QuickBooks works today.
+the audits, KPIs", built into Fishtape so QuickBooks can be cancelled ("one app, one thing"). Before this,
+Fishtape ran the operational side and QuickBooks Online was the books ([accounting survey](../modules/books.md);
+[BACKLOG.md:147](../BACKLOG.md)). This is the design and its build status.
+
+## Status
+
+**Phase 1 built 2026-12-01 (v0.29.0).** Kelvin's call: build it now, sensible defaults, no waiting on an
+accountant. What's in:
+- Migration 0189: `gl_accounts`, `gl_entries`, `gl_lines`, `gl_settings` and `gl_problems`.
+  Entries are append-only; a deferred trigger checks the balance; RLS per company.
+- `electrical-app/js/lib/ledger.js`: the posting rules, the default contractor chart, and the
+  reports (trial balance, P&L, balance sheet, account detail, KPIs), plus opening balances from a trial
+  balance.
+- `server/src/services/ledger.js`: posts on every invoice, payment and bill write
+  (`afterLedgerWrite`, never fails the write; problems go to `gl_problems`), `syncAll`, and
+  `postEntry`.
+- `server/src/routes/v1/ledger.js`: `/api/v1/ledger/*` (status, setup, accounts, account-list
+  import, entries, manual and reversing entries, opening balances, re-post, reports).
+- The Accounting screen: `#/ledger`, `electrical-app/js/modules/ledger.js`.
+- Tests: `electrical-app/tests/ledger.test.mjs` and `server/test/ledger.test.js`.
+
+Defaults chosen:
+- Accrual basis.
+- Holdback in its own receivable and payable accounts.
+- PST/RST on purchases is a cost; GST/HST are input tax credits; QST is an input tax refund.
+- Cash, cheques and card slips go to Undeposited funds; transfers go to the bank; Stripe goes to
+  Stripe clearing, net of fees.
+- Paid bills post Accounts payable → bank on the date they were paid.
+
+Next phases: bill payments and cheque runs, AP aging, bank reconciliation, GST/HST and PST returns,
+year-end close, payroll posting, budgets.
 
 ## Principles
 

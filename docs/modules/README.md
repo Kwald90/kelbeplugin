@@ -77,7 +77,8 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | [memberships](memberships.md) | `#/memberships` | Homeowner service plans, renewed by hand or billed through the company's Stripe |
 | [reports](reports.md) | `#/reports` | Job costing: profit, budget vs actual, WIP, RST worksheet, burden and break-even rates |
 | [monthend](monthend.md) | `#/monthend` | Month-end cutoff for the accountant: accruals, balances, inventory, suggested journal, CSV |
-| [books](books.md) | `#/books` | Books closing date and checklist, payroll runs, rules table, cost codes (not a ledger) |
+| [books](books.md) | `#/books` | Books closing date and checklist, payroll runs, rules table, cost codes |
+| [ledger](ledger.md) | `#/ledger` | Accounting: general ledger, chart of accounts, automatic postings, journal, opening balances, trial balance, P&L, balance sheet, KPIs |
 | [purchasing](purchasing.md) | `#/purchasing` | Supplier bills and receipts, suppliers, purchase orders, receiving, supplier invoices by email |
 | [inventory](inventory.md) | `#/inventory` | Price book, stock by location, moves, counts, valuation, QR labels, auto-reorder |
 | [pricelists](pricelists.md) | `#/pricelists` | Import a distributor price file and update price-book costs |

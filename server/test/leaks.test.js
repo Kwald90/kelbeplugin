@@ -186,7 +186,9 @@ describe('public endpoints and URLs', { skip }, () => {
       // Files: DELETE ?forever=1 and GET content ?inline=1 are 0/1 flags, no data
       'forever', 'inline',
       // Supplier invoices by email: ?view= is a fixed enum (inbox/filed/...), no data
-      'view']);
+      'view',
+      // Ledger: ?accountId= is a ledger account uuid, ?asOf= a date
+      'accountId', 'asOf']);
     for (const [path, ops] of Object.entries(spec.paths)) {
       for (const op of Object.values(ops)) {
         for (const p of op.parameters || []) {

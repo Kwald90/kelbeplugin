@@ -9,9 +9,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## Open
 
-- Native general ledger / Sage-level accounting: phased plan in [BACKLOG.md:147](BACKLOG.md)
-  (job costing and AP, then bank feeds, reconciliation, ledger and statements, then payroll
-  through a Canadian provider). Today [books](modules/books.md) is month-end controls, not a ledger.
+- Accounting phases 2-5 ([design](releases/accounting-gl.md)): bill payments and cheque runs, AP aging, bank
+  reconciliation, GST/HST and PST returns, year-end close, payroll posting, budgets.
 - Photo checklists: push notifications to the phone (needs Apple push), per-item numbering ("box 17 of 40").
 - Watch-a-worker notifications (follow one person's clock-ins, tasks and tickets).
 - HQ improvements ([hq](modules/hq.md)).
@@ -20,6 +19,11 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-01
 
+- **Accounting: a general ledger in Fishtape** ([ledger](modules/ledger.md), design and status in
+  [releases/accounting-gl.md](releases/accounting-gl.md)). Chart of accounts (contractor default, QuickBooks
+  account-list import), automatic double-entry postings from invoices, payments, bills and receipts (edits and
+  voids reverse; append-only, balance checked by the database), manual and opening entries (QuickBooks trial
+  balance import), trial balance, P&L, balance sheet, account detail, KPIs. Migration 0189. v0.29.0.
 - **Master-rule fixes found by the docs pass** ([walkthroughs](modules/walkthroughs.md), [deploy](modules/deploy.md)).
   AI walkthrough transcription now has a cap (WALKTHROUGH_TRANSCRIBE_PER_DAY per company per 24 h, default 20,
   then 429; rule C.3; test `server/test/walkthrough-transcribe-cap.test.js`). The staging deploy's exposure gate

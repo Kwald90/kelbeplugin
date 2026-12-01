@@ -53,7 +53,7 @@ export const FEATURE_PLAN = {
   employees: 'pro', time: 'pro', labour: 'pro', sops: 'pro', safety: 'pro', materials: 'pro',
   inventory: 'pro', compliance: 'pro', sequences: 'pro', security: 'pro', integrations: 'pro',
   workplan: 'pro', kpis: 'pro', quickbooks: 'pro', purchasing: 'pro',
-  books: 'pro', tickets: 'pro', reports: 'pro', 'reports.wip': 'pro', monthend: 'pro',
+  books: 'pro', ledger: 'pro', tickets: 'pro', reports: 'pro', 'reports.wip': 'pro', monthend: 'pro',
   walkthroughs: 'pro', files: 'pro', assemblies: 'pro', service: 'pro', memberships: 'pro', testing: 'pro', pricelists: 'pro',
   controlpanels: 'pro',
   punchlist: 'pro', dailylog: 'pro',

@@ -24,6 +24,7 @@
 !electrical-app/js/lib/rules.js
 !electrical-app/js/lib/closing.js
 !electrical-app/js/lib/photo-proof.js
+!electrical-app/js/lib/ledger.js
 !electrical-app/js/lib/cost-codes.js
 !electrical-app/js/lib/exemption.js
 !electrical-app/js/lib/signing.js

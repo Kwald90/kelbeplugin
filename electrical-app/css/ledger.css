@@ -1,0 +1,102 @@
+/* Accounting: the general ledger (modules/ledger.js). Tokens only, so dark mode follows tokens.css.
+   Loaded by the module (planning-ui loadCss), not index.html. */
+
+.ledger { display: flex; flex-direction: column; }
+.lg-seg { margin: 0 0 var(--s5); }
+.lg-seg .segment-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-body { display: flex; flex-direction: column; min-width: 0; }
+.lg-muted { color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
+.lg-neg { color: var(--danger); }
+.lg-ok { color: var(--success); }
+
+/* Overview */
+.lg-intro p { margin: 0 0 var(--s3); }
+.lg-intro p:last-child { margin-bottom: 0; }
+.lg-kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+
+/* Reports */
+.lg-pickers .mx-inline { min-height: var(--tap); max-width: 52vw; }
+.lg-report { display: flex; flex-direction: column; min-width: 0; margin: 0 0 var(--s5); }
+.lg-report-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2) var(--s3); margin: 0 0 var(--s3); }
+.lg-report-head h2 { margin: 0; font-size: var(--fs-title3); line-height: var(--lh-title3); font-weight: 700; }
+.lg-balanced { display: inline-flex; align-items: center; gap: var(--s1); padding: 2px var(--s2); border-radius: var(--r-pill); font-size: var(--fs-footnote); font-weight: 600; }
+.lg-balanced.is-ok { background: var(--success-soft); color: var(--success); }
+.lg-balanced.is-off { background: var(--danger-soft); color: var(--danger); }
+.lg-table table { width: 100%; }
+.lg-table td, .lg-table th { white-space: nowrap; }
+.lg-table td:first-child { white-space: normal; min-width: 9rem; }
+.lg-table .num { font-variant-numeric: tabular-nums; }
+.lg-table tr.lg-head th { padding-top: var(--s4); font-size: var(--fs-footnote); color: var(--text); text-transform: none; background: var(--surface-2); }
+.lg-table tr.lg-total td { font-weight: 600; border-top: 1px solid var(--border); }
+.lg-table tr.lg-grand td { font-weight: 700; border-top: 2px solid var(--text); background: var(--surface-2); }
+.lg-acct {
+  display: inline-flex; align-items: center; min-height: var(--tap); margin: -10px 0; padding: 0;
+  border: 0; background: none; color: var(--info); font: inherit; text-align: left; cursor: pointer;
+}
+.lg-acct:hover { text-decoration: underline; }
+.lg-acct:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; border-radius: 4px; }
+
+/* Journal */
+.lg-entry { border-bottom: .5px solid var(--separator); }
+.lg-entry:last-child { border-bottom: 0; }
+.lg-entry-head {
+  display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: var(--s3);
+  width: 100%; min-height: var(--row); padding: var(--s2) var(--s4); border: 0; background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.lg-entry-head:active { background: var(--fill); }
+.lg-entry-head:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+.lg-entry-date { color: var(--text-muted); font-size: var(--fs-footnote); font-variant-numeric: tabular-nums; min-width: 3.5rem; }
+.lg-entry-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lg-entry-memo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-entry-sub { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.lg-entry-total { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lg-entry-chev { display: grid; color: var(--text-muted); transition: transform .15s ease; }
+.lg-entry-head[aria-expanded="true"] .lg-entry-chev { transform: rotate(180deg); }
+.lg-entry-lines { display: flex; flex-direction: column; gap: var(--s2); padding: 0 var(--s4) var(--s4); }
+.lg-entry-lines[hidden] { display: none; }
+.lg-entry-lines .table-wrap { border-radius: var(--r-sm); }
+.lg-entry-meta { margin: 0; }
+.lg-entry-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.lg-entry-actions .btn { min-height: var(--tap); }
+
+/* New journal entry */
+.lg-lines { display: flex; flex-direction: column; gap: var(--s3); }
+.lg-line {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) var(--tap); gap: var(--s2);
+  align-items: end; padding: 0 0 var(--s3); border-bottom: .5px solid var(--separator);
+}
+.lg-line .field { margin: 0; min-width: 0; }
+.lg-line select, .lg-line input { width: 100%; min-height: var(--tap); }
+.lg-line .btn.icon { min-width: var(--tap); min-height: var(--tap); }
+.lg-totals { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-group); background: var(--surface-2); font-size: var(--fs-subhead); }
+.lg-totals strong { font-variant-numeric: tabular-nums; }
+.lg-problems ul { margin: 0; padding: var(--s3) var(--s4) var(--s3) var(--s6); border-radius: var(--r-group); background: var(--danger-soft); color: var(--danger); }
+
+/* Setup */
+.lg-steps { margin: 0; padding-left: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
+.lg-opening-result { display: flex; flex-direction: column; gap: var(--s3); margin: 0 0 var(--s5); }
+.lg-opening-result:empty { display: none; }
+.lg-opening-result > .btn { align-self: flex-start; min-height: var(--tap); }
+
+/* Phones (390pt): a journal line wraps to account on top, debit / credit / remove underneath. */
+@media (max-width: 640px) {
+  .lg-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--tap); }
+  .lg-line .lg-line-account { grid-column: 1 / -1; }
+  .lg-entry-head { grid-template-columns: auto 1fr auto; padding: var(--s2) var(--s3); }
+  .lg-entry-chev { display: none; }
+  .lg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lg-pickers .mx-inline { max-width: 48vw; }
+}
+
+/* Printing a report (doc-view printNode): plain rows, totals ruled. */
+.lg-print .doc-lines { width: 100%; border-collapse: collapse; }
+.lg-print .doc-lines td, .lg-print .doc-lines th { padding: 4px 6px; }
+.lg-print .doc-lines .right { text-align: right; font-variant-numeric: tabular-nums; }
+.lg-print tr.lg-head th { text-align: left; padding-top: 10px; }
+.lg-print tr.lg-total td { font-weight: 600; border-top: 1px solid #999; }
+.lg-print tr.lg-grand td { font-weight: 700; border-top: 2px solid #000; }
+
+@media print {
+  .lg-seg, .lg-pickers { display: none; }
+}
