@@ -250,6 +250,27 @@ export const TARGETS = {
       { key: 'active', label: 'Active', type: 'bool', aliases: ['active', 'status', 'enabled'] },
     ],
   },
+  // Suppliers (purchasing). Supplier invoices by email match on these names and addresses, so a
+  // QuickBooks vendor list brought in here lets EECOL, Nedco and the rest file themselves.
+  vendors: {
+    label: 'Suppliers', collection: 'vendors', perm: 'invoices',
+    fields: [
+      { key: 'name', label: 'Name', required: true, type: 'text', max: 100, aliases: ['name', 'vendor', 'vendor name', 'supplier', 'supplier name', 'display name', 'display name as'] },
+      { key: 'companyName', label: 'Company name', type: 'text', max: 100, aliases: ['company', 'company name', 'business name', 'legal name'] },
+      { key: 'contact', label: 'Contact person', type: 'text', max: 200, aliases: ['full name', 'contact', 'contact name', 'contact person', 'rep', 'sales rep'] },
+      { key: 'email', label: 'Email', type: 'email', aliases: ['email', 'e-mail', 'email address', 'main email', 'emails'] },
+      { key: 'phone', label: 'Phone', type: 'phone', aliases: ['phone', 'phone numbers', 'phone number', 'main phone', 'mobile', 'cell', 'telephone'] },
+      { key: 'address', label: 'Address', type: 'text', max: 500, aliases: ['address', 'billing address', 'mailing address', 'full address'] },
+      { key: 'street', label: 'Street', type: 'text', aliases: ['street', 'street address', 'address line 1', 'billing street', 'street 1', 'address 1', 'street1'] },
+      { key: 'street2', label: 'Street line 2', type: 'text', aliases: ['street 2', 'address line 2', 'address 2', 'street2'] },
+      { key: 'city', label: 'City', type: 'text', aliases: ['city', 'town', 'billing city'] },
+      { key: 'province', label: 'Province', type: 'text', aliases: ['province', 'state', 'province state', 'region', 'province territory', 'billing state'] },
+      { key: 'postal', label: 'Postal code', type: 'text', aliases: ['postal code', 'zip', 'zip code', 'postcode', 'postal', 'billing zip'] },
+      { key: 'accountNumber', label: 'Your account number', type: 'text', max: 60, aliases: ['account number', 'account no', 'acct no', 'acct number', 'customer number', 'our account number'] },
+      { key: 'terms', label: 'Terms', type: 'text', max: 60, aliases: ['terms', 'payment terms'] },
+      { key: 'notes', label: 'Notes', type: 'text', max: 20000, aliases: ['notes', 'note', 'memo', 'comments'] },
+    ],
+  },
 };
 
 // ---- presets -------------------------------------------------------------------------
@@ -362,6 +383,34 @@ export const PRESETS = [
   },
   { id: 'generic-jobs', target: 'jobs', label: 'Jobs (any spreadsheet)', source: 'Generic', headers: {}, signature: [] },
   { id: 'generic-employees', target: 'employees', label: 'Employees (any spreadsheet)', source: 'Generic', headers: {}, signature: [] },
+  {
+    // QuickBooks Online: Payroll (or Expenses) > Employees > Export, or the Employee Contact List report
+    // (Reports > Employee Contact List > Export to Excel). Report column names; the payroll export adds
+    // Status / Pay rate / Hire date, also matched. VERIFY against a real export.
+    id: 'qbo-employees', target: 'employees', label: 'QuickBooks Online employees', source: 'QuickBooks Online', verified: '2026-12-01',
+    signature: ['Employee', 'Phone Numbers', 'Email', 'Full Name', 'Address'],
+    headers: {
+      name: ['Employee', 'Full Name', 'Name', 'Display Name'], firstName: ['First Name'], lastName: ['Last Name'],
+      email: ['Email', 'Email Address'], phone: ['Phone Numbers', 'Phone', 'Mobile', 'Phone number'],
+      role: ['Title', 'Job title'], rateCents: ['Pay rate', 'Pay Rate', 'Hourly rate'], active: ['Status', 'Active'],
+    },
+  },
+  { id: 'generic-vendors', target: 'vendors', label: 'Suppliers (any spreadsheet)', source: 'Generic', headers: {}, signature: [] },
+  {
+    // QuickBooks Online: Expenses > Vendors (or Get paid & pay > Vendors) > Export to Excel, or the
+    // Vendor Contact List report. "Vendor" is the display name, "Full Name" the contact person,
+    // "Account #" your account with them. Import-template names (Name, Company, Account No.) also
+    // matched. VERIFY against a real export.
+    id: 'qbo-vendors', target: 'vendors', label: 'QuickBooks Online vendors', source: 'QuickBooks Online', verified: '2026-12-01',
+    signature: ['Vendor', 'Phone Numbers', 'Email', 'Full Name', 'Address', 'Account #'],
+    headers: {
+      name: ['Vendor', 'Display Name As', 'Display Name', 'Name'], companyName: ['Company Name', 'Company'], contact: ['Full Name', 'Contact'],
+      email: ['Email', 'Email Address'], phone: ['Phone Numbers', 'Phone', 'Phone number', 'Mobile'],
+      address: ['Address', 'Billing Address'], street: ['Street', 'Billing Street'], city: ['City', 'Billing City'],
+      province: ['Province/Territory', 'Province', 'State', 'Billing State'], postal: ['Postal Code', 'ZIP', 'Billing Zip'],
+      accountNumber: ['Account #', 'Account No.', 'Account Number', 'Account No'], terms: ['Terms'], notes: ['Notes', 'Note'],
+    },
+  },
 ];
 
 export const presetById = (id) => PRESETS.find((p) => p.id === id) || null;
@@ -488,14 +537,7 @@ export function normalizeRow(row, map, targetId, { dateOrder = 'mdy', presetId =
   if (targetId === 'clients') {
     const person = [out.firstName, out.lastName].filter(Boolean).join(' ');
     const name = out.name || out.company || person;
-    const lines = out.address ? [out.address] : [];
-    if (!out.address) {
-      const street = [out.street, out.street2].filter(Boolean).join(' ');
-      const prov = out.province ? (PROV.test(out.province) ? out.province.toUpperCase() : out.province) : '';
-      const cityLine = [out.city, [prov, out.postal ? out.postal.toUpperCase() : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-      if (street) lines.push(street);
-      if (cityLine) lines.push(cityLine);
-    }
+    const lines = addressLines(out);
     const notes = [out.notes, out.company && out.name && nameKey(out.company) !== nameKey(out.name) ? `Company: ${out.company}` : null, person && name !== person && out.name ? `Contact: ${person}` : null].filter(Boolean).join('\n');
     record = {
       name: clip(name || '', 200), type: out.type || normalizeClientType('', { company: preset?.typeFrom === 'company' ? out.company : null }),
@@ -531,6 +573,16 @@ export function normalizeRow(row, map, targetId, { dateOrder = 'mdy', presetId =
     };
     if (!record.name) errors.push('No name for this person');
     if (record.role === 'owner' || record.role === 'admin') warnings.push(`Role ${record.role}: employee records don't grant access; members do (Account)`);
+  } else if (targetId === 'vendors') {
+    const name = out.name || out.companyName || '';
+    const notes = [out.notes, out.contact && nameKey(out.contact) !== nameKey(name) ? `Contact: ${out.contact}` : null].filter(Boolean).join('\n');
+    record = {
+      name: clip(name, 100), companyName: out.companyName && nameKey(out.companyName) !== nameKey(name) ? out.companyName : '',
+      email: out.email || '', phone: out.phone || '', address: clip(addressLines(out).join(', '), 500),
+      accountNumber: out.accountNumber || '', terms: out.terms || '', notes: clip(notes, 20000), t5018: false, meSubtrade: false, active: true,
+    };
+    if (!record.name) errors.push('No name for this supplier');
+    if (record.terms && !/\bnet\s*\d{1,3}\b/i.test(record.terms) && !/due on receipt/i.test(record.terms)) warnings.push(`Terms "${record.terms}" kept as written; only "Net 30" style terms set a bill's due date`);
   }
   // Record fields the file actually gave (an "update existing" import changes only these).
   const from = SOURCES[targetId] || {};
@@ -538,11 +590,24 @@ export function normalizeRow(row, map, targetId, { dateOrder = 'mdy', presetId =
   return { record: errors.length ? null : record, errors, warnings, extra, provided };
 }
 
+/** One address from a single column, or from street / city / province / postal parts. */
+function addressLines(out) {
+  if (out.address) return [out.address];
+  const lines = [];
+  const street = [out.street, out.street2].filter(Boolean).join(' ');
+  const prov = out.province ? (PROV.test(out.province) ? out.province.toUpperCase() : out.province) : '';
+  const cityLine = [out.city, [prov, out.postal ? out.postal.toUpperCase() : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  if (street) lines.push(street);
+  if (cityLine) lines.push(cityLine);
+  return lines;
+}
+
 /** Which input fields each record field is built from (when not simply the same name). */
 const SOURCES = {
   clients: { name: ['name', 'company', 'firstName', 'lastName'], address: ['address', 'street', 'street2', 'city', 'province', 'postal'], notes: ['notes', 'company', 'firstName', 'lastName'] },
   items: { name: ['name', 'description'] },
   employees: { name: ['name', 'firstName', 'lastName'] },
+  vendors: { name: ['name', 'companyName'], address: ['address', 'street', 'street2', 'city', 'province', 'postal'], notes: ['notes', 'contact'], t5018: [], meSubtrade: [], active: [] },
 };
 
 /** Extra columns a preset lists for one field (all of Jobber's phone columns), as indexes. */
@@ -561,7 +626,7 @@ export function altColumns(headers, presetId) {
 
 /**
  * Keys a record is matched on. Clients: email, phone, then name. Items: SKU, else name.
- * Jobs: number, else title + client. Employees: email, else name.
+ * Jobs: number, else title + client. Employees and suppliers: email, else name.
  */
 export function matchKeys(targetId, r, extra = {}) {
   const k = [];
@@ -574,7 +639,7 @@ export function matchKeys(targetId, r, extra = {}) {
   } else if (targetId === 'jobs') {
     if (r.number) k.push(`#:${skuKey(r.number)}`);
     else if (r.title) k.push(`t:${nameKey(r.title)}|${r.clientId || nameKey(extra.client)}`);
-  } else if (targetId === 'employees') {
+  } else if (targetId === 'employees' || targetId === 'vendors') {
     if (r.email) k.push(`e:${normEmail(r.email)}`);
     if (r.name) k.push(`n:${nameKey(r.name)}`);
   }
@@ -652,6 +717,7 @@ export function templateRows(targetId) {
     items: ['Duplex receptacle 15A TR', 'DEV-REC-15', '', 'Devices', 'ea', '2.45', '12.00', '0.45', '40', ''],
     jobs: ['Panel upgrade 100A to 200A', '', 'Linden Residence', 'home@example.com', '9 Linden Ct, Regina, SK', 'scheduled', '2026-11-03', '2026-11-04', 'Permit applied'],
     employees: ['Sam Rivera', '', '', 'Foreman', 'sam@example.com', '306-555-0199', 'ME-12345', '2027-03-31', '52.00', 'yes'],
+    vendors: ['EECOL Electric Regina', 'EECOL Electric Corp.', 'Counter sales', 'regina@eecol.example', '306-555-0110', '', '1020 Park St', '', 'Regina', 'SK', 'S4N 4N5', 'TG-10442', 'Net 30', 'Main supplier'],
   }[targetId];
   return [TARGETS[targetId].fields.map((f) => f.label), ex];
 }

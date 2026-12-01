@@ -48,6 +48,10 @@
 .imp-howto[open] > summary::after { transform: rotate(-135deg); }
 .imp-howto ol, .imp-steps ol { margin: 0; padding: 0 var(--s4) var(--s4) calc(var(--s4) + var(--s5)); display: flex; flex-direction: column; gap: var(--s2); }
 .imp-steps .adm-form ol { padding: 0 0 0 var(--s5); }
+/* "Moving from QuickBooks Online?" steps: each title picks that import. */
+.imp-qbo > p { padding: 0 var(--s4) var(--s4); }
+.imp-qbo button[data-qbo-step] { appearance: none; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-align: left; }
+.imp-qbo button[data-qbo-step]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .imp-map-group .table-wrap { margin: 0; border: 0; border-radius: 0; }
 .imp-map select { width: 100%; min-width: 160px; }
 .imp-sample { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

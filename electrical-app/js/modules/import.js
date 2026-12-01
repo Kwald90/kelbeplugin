@@ -33,16 +33,16 @@ function chooseStep(ctx, w, go) {
   const { h } = ui;
   const targets = Object.entries(TARGETS).filter(([, t]) => auth.can(t.perm));
   if (!targets.some(([id]) => id === w.target)) w.target = targets[0]?.[0] || null;
-  if (!w.target) return ui.empty({ icon: 'lock', title: 'Nothing to import', text: 'Your role cannot add clients, items, jobs or employees.' });
+  if (!w.target) return ui.empty({ icon: 'lock', title: 'Nothing to import', text: 'Your role cannot add clients, items, jobs, employees or suppliers.' });
   const presets = presetsFor(w.target);
   if (!presets.some((p) => p.id === w.presetId)) w.presetId = presets.find((p) => p.source === 'Generic')?.id || presets[0].id;
   const pick = async () => {
     const file = await ui.pickFile('.csv,.tsv,.txt,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     if (file) readFile(ctx, w, file, go);
   };
-  const ICON = { clients: 'users', items: 'box', jobs: 'briefcase', employees: 'id-card' };
-  const TONE = { clients: 'blue', items: 'teal', jobs: 'orange', employees: 'purple' };
-  const HINT = { clients: 'Customers and contacts', items: 'Materials, devices and labour items', jobs: 'Open and past jobs', employees: 'Crew and office' };
+  const ICON = { clients: 'users', items: 'box', jobs: 'briefcase', employees: 'id-card', vendors: 'truck' };
+  const TONE = { clients: 'blue', items: 'teal', jobs: 'orange', employees: 'purple', vendors: 'green' };
+  const HINT = { clients: 'Customers and contacts', items: 'Materials, devices and labour items', jobs: 'Open and past jobs', employees: 'Crew and office', vendors: 'Wholesalers and subtrades (supplier invoices by email match these)' };
   const targetRows = targets.map(([id, t]) => {
     const on = w.target === id;
     const row = ui.listRow({ icon: ICON[id], tone: TONE[id], title: t.label, subtitle: HINT[id], chevron: false,
@@ -59,6 +59,7 @@ function chooseStep(ctx, w, go) {
   targetGroup.querySelector('.ios-list').setAttribute('role', 'radiogroup');
   targetGroup.querySelector('.ios-list').setAttribute('aria-label', 'What to import');
   return h('div', null,
+    fromQuickBooks(ctx, w, go),
     targetGroup,
     ui.listGroup({ header: 'Your file', className: 'adm-form-group', footer: 'CSV, tab-separated or Excel (.xlsx, first sheet). We recognise exports from Jobber, QuickBooks Online, Housecall Pro, Xero and Sage; any spreadsheet with a header row works too.' },
       h('div', { class: 'adm-form' }, h('label', { class: 'field' }, h('span', null, 'Exported from'),
@@ -69,6 +70,27 @@ function chooseStep(ctx, w, go) {
     howTo(ui, w.presetId),
     ui.actionBar({ label: 'Choose a file', icon: 'upload', onClick: pick }));
 }
+/** The QuickBooks Online move, in order. Each step picks its import and preset (docs/office/quickbooks-import.md). */
+const QBO_STEPS = [
+  { target: 'clients', preset: 'qbo-customers', title: 'Customers', text: 'Sales → Customers → Export to Excel' },
+  { target: 'items', preset: 'qbo-products', title: 'Products and services', text: 'Sales → Products and services → Export to Excel' },
+  { target: 'vendors', preset: 'qbo-vendors', title: 'Vendors → Suppliers', text: 'Expenses → Vendors → Export to Excel' },
+  { target: 'employees', preset: 'qbo-employees', title: 'Employees', text: 'Payroll → Employees, or the Employee Contact List report' },
+];
+function fromQuickBooks(ctx, w, go) {
+  const { ui, auth } = ctx;
+  const { h } = ui;
+  const steps = QBO_STEPS.filter((s) => auth.can(TARGETS[s.target].perm));
+  if (!steps.length) return null;
+  const open = w.presetId?.startsWith('qbo') || w.qboOpen;
+  return h('details', { class: 'imp-howto imp-qbo', open: open || null, onToggle: (e) => { w.qboOpen = e.target.open; } },
+    h('summary', null, 'Moving from QuickBooks Online? Do these in order'),
+    h('ol', null, steps.map((s) => h('li', null,
+      h('button', { type: 'button', class: 'link', dataset: { qboStep: s.preset }, onClick: () => { w.target = s.target; w.presetId = s.preset; w.qboOpen = true; go(); } }, s.title),
+      h('span', { class: 'muted' }, ` — ${s.text}. Choose the .xlsx file; columns are matched for you.`)))),
+    h('p', { class: 'muted', style: { margin: '0.5rem 0 0' } },
+      'Each import shows a preview first (new, update, skip) and can be undone from History. Open invoices, bills and balances stay in QuickBooks: finish collecting them there, or enter what is still owing as opening invoices and bills in Fishtape.'));
+}
 function howTo(ui, presetId) {
   const { h } = ui;
   const p = presetById(presetId);
@@ -76,6 +98,8 @@ function howTo(ui, presetId) {
     'jobber-clients': ['In Jobber, open Clients.', 'More Actions → Export Clients. Jobber emails you a CSV.', 'Choose that file here.'],
     'qbo-customers': ['In QuickBooks Online, go to Sales → Customers (or Get paid & pay → Customers).', 'Use the Export to Excel icon above the list, or run the Customer Contact List report and export it.', 'Choose the .xlsx or a CSV saved from it.'],
     'qbo-products': ['In QuickBooks Online, go to Sales → Products and services.', 'Use the Export to Excel icon above the list.', 'Choose the .xlsx here. Sales price becomes the sell price, purchase cost the cost.'],
+    'qbo-vendors': ['In QuickBooks Online, go to Expenses → Vendors (or Get paid & pay → Vendors).', 'Use the Export to Excel icon above the list, or run Reports → Vendor Contact List → Export to Excel.', 'Choose the .xlsx here. "Account #" becomes your account number with that supplier; "Net 30" terms set bill due dates.'],
+    'qbo-employees': ['In QuickBooks Online, go to Payroll → Employees (or Reports → Employee Contact List).', 'Export to Excel.', 'Choose the .xlsx here. Pay rate becomes the hourly cost rate. Employee records do not give anyone a login; invite people under Account.'],
     'hcp-customers': ['In Housecall Pro, open Customers.', 'Actions → Export (admins only). The CSV arrives by email.', 'Choose that file here.'],
     'xero-contacts': ['In Xero, go to Contacts → All contacts.', 'Import → Download template to see the columns, or export your contact list to CSV. Keep Xero\'s column headings as they are.', 'Choose that file here.'],
     'xero-items': ['In Xero, go to Products and services (or Inventory items).', 'Import → Download template, or export the items list to CSV.', 'Choose it here. Sales price becomes the sell price, purchase price the cost.'],
@@ -183,6 +207,7 @@ function summaryCell(target, it) {
   if (target === 'clients') return [r.name, r.email, r.phone].filter(Boolean).join(' · ');
   if (target === 'items') return [r.sku, r.name, r.unit, r.priceCents != null ? `$${(r.priceCents / 100).toFixed(2)}` : null].filter(Boolean).join(' · ');
   if (target === 'jobs') return [r.number, r.title, it.extra?.client, r.status].filter(Boolean).join(' · ');
+  if (target === 'vendors') return [r.name, r.email, r.accountNumber ? `acct ${r.accountNumber}` : null, r.terms].filter(Boolean).join(' · ');
   return [r.name, r.role, r.email].filter(Boolean).join(' · ');
 }
 
@@ -487,7 +512,7 @@ export default {
     const { h } = ui;
     const tab = ['export', 'history'].includes(ctx.params[0]) ? ctx.params[0] : 'import';
     const body = h('div', { class: 'imp-body' });
-    root.append(ui.page({ title: 'Import & export', subtitle: 'Bring your clients, price book, jobs and crew in; send invoices and payments to your bookkeeping', className: 'is-reading imp-page' },
+    root.append(ui.page({ title: 'Import & export', subtitle: 'Bring your clients, price book, suppliers, jobs and crew in; send invoices and payments to your bookkeeping', className: 'is-reading imp-page' },
       h('div', { class: 'imp-seg' }, ui.segmented([{ id: 'import', label: 'Import' }, { id: 'export', label: 'Export' }, { id: 'history', label: 'History' }], tab,
         (t) => ctx.nav(t === 'import' ? '#/import' : `#/import/${t}`), { label: 'Import or export' })),
       body));

@@ -208,6 +208,50 @@ test('QuickBooks products: mapping, money, units and quantity on hand', () => {
   assert.ok(bad.errors.some((e) => /not an amount/.test(e)));
 });
 
+test('QuickBooks vendors become suppliers; QuickBooks employees; files are told apart', () => {
+  const vh = ['Vendor', 'Phone Numbers', 'Email', 'Full Name', 'Address', 'Account #'];
+  const eh = ['Employee', 'Phone Numbers', 'Email', 'Full Name', 'Address'];
+  assert.equal(I.detectPreset(vh).id, 'qbo-vendors');
+  assert.equal(I.detectPreset(eh).id, 'qbo-employees');
+  assert.equal(I.detectPreset(['Customer', 'Phone Numbers', 'Email', 'Full Name', 'Billing Address']).id, 'qbo-customers');
+  assert.equal(I.detectPreset(['Vendor', 'Phone Numbers', 'Email', 'Full Name', 'Address']).id, 'qbo-vendors', 'no Account # column');
+  const vm = I.autoMap(vh, 'vendors', 'qbo-vendors');
+  assert.equal(vm.name, 0); assert.equal(vm.contact, 3); assert.equal(vm.accountNumber, 5);
+  const v = I.normalizeRow(['EECOL Electric Regina', '306-555-0110', 'Regina@EECOL.example', 'Dana Price', '1020 Park St, Regina, SK S4N 4N5', 'TG-10442'], vm, 'vendors', { presetId: 'qbo-vendors' });
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.record.name, 'EECOL Electric Regina');
+  assert.equal(v.record.email, 'regina@eecol.example');
+  assert.equal(v.record.accountNumber, 'TG-10442');
+  assert.equal(v.record.address, '1020 Park St, Regina, SK S4N 4N5');
+  assert.match(v.record.notes, /Contact: Dana Price/);
+  assert.equal(v.record.active, true);
+  assert.equal(v.record.t5018, false);
+  // Template-style export with parts and terms; odd terms kept with a warning.
+  const tm = I.autoMap(['Name', 'Company', 'Street', 'City', 'Province', 'Postal Code', 'Account No.', 'Terms'], 'vendors', 'qbo-vendors');
+  const t = I.normalizeRow(['Nedco', 'Nedco (Rexel)', '5 Ross Ave', 'Regina', 'sk', 's4n 1a1', '88', 'Net 30'], tm, 'vendors', { presetId: 'qbo-vendors' });
+  assert.deepEqual(t.errors, []);
+  assert.equal(t.record.companyName, 'Nedco (Rexel)');
+  assert.equal(t.record.address, '5 Ross Ave, Regina, SK S4N 1A1');
+  assert.equal(t.record.terms, 'Net 30');
+  assert.deepEqual(t.warnings, []);
+  const odd = I.normalizeRow(['Guillevin', '', '', '', '', '', '', '2% 10'], tm, 'vendors', { presetId: 'qbo-vendors' });
+  assert.ok(odd.warnings.some((w) => /Terms/.test(w)));
+  assert.equal(I.normalizeRow(['', '', '', '', '', '', '', ''], tm, 'vendors').record, null);
+  // Duplicates by email, then name; an update never touches flags the file can't carry.
+  const state = I.newPlanState('vendors', [{ id: 'v1', name: 'EECOL Electric Regina', email: '', t5018: true }]);
+  const plan = I.planRows([['EECOL Electric Regina', '', 'new@eecol.example', '', '', 'TG-1']], { targetId: 'vendors', map: vm, state, mode: 'update', presetId: 'qbo-vendors' });
+  assert.equal(plan.items[0].action, 'update');
+  const patch = I.mergePatch('vendors', { name: 'EECOL Electric Regina', email: '', t5018: true, active: true }, plan.items[0].record, plan.items[0].provided);
+  assert.deepEqual(patch, { email: 'new@eecol.example', accountNumber: 'TG-1' });
+  // Employees: name, phone, pay rate, status.
+  const em = I.autoMap([...eh, 'Pay rate', 'Status'], 'employees', 'qbo-employees');
+  const e = I.normalizeRow(['Travis Green', '306-555-0101', 'travis@tg.example', 'Travis Green', '1 Main St', '$45.00', 'Active'], em, 'employees', { presetId: 'qbo-employees' });
+  assert.deepEqual(e.errors, []);
+  assert.equal(e.record.name, 'Travis Green');
+  assert.equal(e.record.rateCents, 4500);
+  assert.equal(e.record.active, true);
+});
+
 test('Jobber clients: name, address from parts, first of several phones, company type', () => {
   const headers = ['J-ID', 'Display Name', 'First Name', 'Last Name', 'Company Name', 'Is Company?', 'Main Phone', 'Mobile Phone', 'Email', 'Billing Street', 'Billing City', 'Billing Province', 'Billing Postal Code', 'Tags', 'Note'];
   const map = I.autoMap(headers, 'clients', 'jobber-clients');

@@ -14,7 +14,9 @@ were checked on **2026-10-19**; "updated" is the page's own date where it shows 
 - Dates: ISO, `a/b/yyyy` (order detected from values over 12, else asked), "Oct 19, 2026",
   Excel serials.
 - Duplicates: clients by email, phone (last 10 digits) or name; items by SKU (else name); jobs by
-  number; employees by email or name. "Skip" (default) or "Update" (only fields the file has).
+  number; employees and suppliers by email or name. "Skip" (default) or "Update" (only fields the
+  file has).
+- The step-by-step move from QuickBooks Online for office staff: [office/quickbooks-import.md](../office/quickbooks-import.md).
 
 ## Presets
 
@@ -23,6 +25,8 @@ were checked on **2026-10-19**; "updated" is the page's own date where it shows 
 | Jobber clients | help.getjobber.com 360045644734 (export, updated 2026-08-06) and 360034980534 (import headers, 2026-08-06) | Jobber publishes only some export columns (J-ID, Is Company?, Archived, Tags, custom fields); the rest follow its import headers. A client with several properties appears on several rows: the duplicate rows are skipped. |
 | QuickBooks Online customers | Intuit community "export customer data to Excel" (CA, ~3 weeks before 2026-10-19); Customer Contact List report columns | Intuit does not publish the export headers: matched loosely with aliases. **VERIFY** with a real export. |
 | QuickBooks Online products and services | Intuit L4o3mXx2u_US_en_US (updated 2026-05-26) | Import template column names; the list export's shorter names are also matched. **VERIFY** the export headers with a real file. |
+| QuickBooks Online vendors → Suppliers | Vendor Contact List report columns (Vendor, Phone Numbers, Email, Full Name, Address, Account #) and the vendor import template (Name, Company, Street, City, Province/Territory, Postal Code, Account No., Terms); added 2026-12-01 | "Vendor" → name, "Full Name" → "Contact: …" in notes, "Account #" → your account number, "Net 30" terms set bill due dates (other terms kept with a warning). T5018 / subtrade flags stay off. **VERIFY** with a real export. |
+| QuickBooks Online employees | Employee Contact List report (Employee, Phone Numbers, Email, Full Name, Address) plus the payroll list's Status / Pay rate; added 2026-12-01 | Pay rate → hourly cost rate. No logins are created. **VERIFY** with a real export. |
 | Housecall Pro customers | help.housecallpro.com 6797101 (export, 2026-07-21), 6584603 (import fields, 2026-01-23) | Export columns follow the list view's column setting; matched by field names. |
 | Generic (each target) | — | Any spreadsheet with a header row; a template download per target. |
 
