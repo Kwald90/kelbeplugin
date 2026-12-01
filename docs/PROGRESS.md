@@ -1,0 +1,146 @@
+# Progress log
+
+Newest first. One entry per change that shipped: date, module(s), what changed, commit or tag,
+where it is deployed, and what is still open. Module names link to [docs/modules](modules/README.md).
+
+History before 2026-12-01 was rebuilt from `git log --first-parent` and the release tags on the
+main line. Those entries do not record where each release was deployed; the tag is the release.
+Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
+
+## Open
+
+- Native general ledger / Sage-level accounting: phased plan in [BACKLOG.md:147](BACKLOG.md)
+  (job costing and AP, then bank feeds, reconciliation, ledger and statements, then payroll
+  through a Canadian provider). Today [books](modules/books.md) is month-end controls, not a ledger.
+- Job photo requirements and QC review (required photos per job or task, an office review step).
+- Watch-a-worker notifications (follow one person's clock-ins, tasks and tickets).
+- HQ improvements ([hq](modules/hq.md)).
+- Off-site backups: copy the production backups off the server and prove a restore
+  ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
+
+## 2026-12-01
+
+- **QuickBooks Online import: suppliers and employees** ([import](modules/import.md),
+  [quickbooks](modules/quickbooks.md)). New import presets for QuickBooks Online supplier and
+  employee exports, and a step-by-step guide: [office/quickbooks-import.md](office/quickbooks-import.md).
+  Commit `2ccf264`. Pushed and in a TestFlight build. Not yet on the production server.
+- **Email receiving on** ([email](modules/email.md)). `inbox.fishtapehq.com` MX points to SendGrid
+  Inbound Parse, which posts to the signed inbound webhook. The secrets are saved in HQ platform
+  keys. Server configuration only, no code change.
+- **iOS edge swipe back** ([mobile](modules/mobile.md)). Swipe in from the left edge to go back
+  (and from the right edge to go forward), like Safari. Commit `ab11b87` (committed 2026-11-29).
+
+## 2026-11-29
+
+- **v0.27.0** ([purchasing](modules/purchasing.md), [email](modules/email.md)). Supplier invoices
+  by email: EECOL invoices are matched to the PO and filed to the job; the stop time follows the PO.
+  The inbound mail webhook now requires a signature. See [office/supplier-email.md](office/supplier-email.md).
+- **v0.26.1** ([security](modules/security.md)). The company audit log is always reachable for
+  owners; the public site phone menu no longer overflows; e2e fixes.
+- **v0.26.0** (all screens, [time](modules/time.md), [tickets](modules/tickets.md),
+  [reports](modules/reports.md), [monthend](modules/monthend.md)). Apple-style redesign of every
+  screen. Automatic day: home, site and supplier geofences, km, auto clock. Field tickets, job
+  costing reports and month-end are registered and reachable.
+
+## 2026-11-25
+
+- **v0.25.0 to v0.25.2** ([schedule](modules/schedule.md), [files](modules/files.md),
+  [drawings](modules/drawings.md), [bending](modules/bending.md), [calcs](modules/calcs.md),
+  [panels](modules/panels.md), [wireruns](modules/wireruns.md), [deploy](modules/deploy.md)).
+  Schedule day/week/month views with start and end times; app-wide "Working on" job filter and
+  most-used ordering; Drive-style Files with AI filing; drawing smoothness, colours and gestures;
+  calculator and bending picture cards; AR wire-run video with resumable upload; TG panel sheet
+  with .xlsx import/export; job-site video served through signed short-lived links.
+  Deploy kit for the dotmoose VPS: host profile, container nginx, exposure gate fails the deploy.
+  v0.25.1 and v0.25.2 fixed redirects and the container nginx config behind the front door.
+
+## 2026-11-11
+
+- **v0.24.3 to v0.24.7** ([assistant](modules/assistant.md), [import](modules/import.md),
+  [hq](modules/hq.md), [mobile](modules/mobile.md)). Gemini retries and model fallover on 503;
+  `cec_lookup` tool for the assistant; Xero and Sage import presets; HQ create-company drops the
+  retired Enterprise plan. First Android APK builds (android-v0.24.3, v0.24.6, v0.24.7 with
+  `allowBackup=false`). Compliance tasks and an HQ-only API process mode (commit `73c1f19`).
+
+## 2026-11-10
+
+- **v0.23.1 to v0.24.1** ([assistant](modules/assistant.md), [calcs](modules/calcs.md)). AI shows
+  the real upstream error; default Gemini model moved off the retired 2.5; Gemini 3.x tool-loop fix.
+  v0.24.0: calculators grouped into a hub with a jump picker.
+
+## 2026-11-09
+
+- **v0.23.0** ([measure](modules/measure.md)). AR tape area and perimeter mode.
+- **v0.21.0, v0.22.0** ([measure](modules/measure.md), [assistant](modules/assistant.md)). AR tape
+  as its own feature with saved measurements; AI provider toggle (Claude, Gemini, auto).
+- **v0.20.0, v0.20.1** ([assistant](modules/assistant.md)). Assistant on Gemini through a provider
+  adapter, re-enabled; navigation crowding hotfix.
+- **v0.19.0** ([dashboard](modules/dashboard.md), [onboarding](modules/onboarding.md)). Global
+  quick-find search and a guided residential set-up step.
+- **v0.18.0** ([getpaid](modules/getpaid.md)). Get paid: quote, sign, invoice, pay in one flow.
+- **v0.17.0** ([servicerequests](modules/servicerequests.md), [memberships](modules/memberships.md)).
+  Residential service lane: online booking and its inbox, ETA and review emails, membership plans.
+- **v0.16.0** ([faverification](modules/faverification.md), [irinspection](modules/irinspection.md),
+  [rfis](modules/rfis.md), [submittals](modules/submittals.md),
+  [drawingrevisions](modules/drawingrevisions.md), [procurement](modules/procurement.md),
+  [calcs](modules/calcs.md)). Wave 2: fire-alarm S537 verification, IR inspection, RFI and
+  submittal logs, drawing register, procurement log, solar/ESS/generator calculators.
+- **v0.15.0** ([punchlist](modules/punchlist.md), [dailylog](modules/dailylog.md),
+  [controlpanels](modules/controlpanels.md), [calcs](modules/calcs.md),
+  [servicerequests](modules/servicerequests.md)). Wave 1: engineering calculator pack, control
+  panels, service-request foundation, punch list and daily log; service worker cache v66.
+
+## 2026-11-02 to 2026-11-07
+
+- **v0.14.0 to v0.14.22** ([inventory](modules/inventory.md), [labour](modules/labour.md),
+  [estimates](modules/estimates.md), [bending](modules/bending.md),
+  [walkthroughs](modules/walkthroughs.md), [dashboard](modules/dashboard.md)). Inventory
+  auto-reorder, QR stickers and barcode scanning; certified payroll export; opt-in crew productivity
+  on estimates; saddle presets and per-bend photos; a long series of hand-bender diagram fixes;
+  native iOS live transcription for walkthroughs; editable quick actions; My-location map fix.
+- **v0.13.0 to v0.13.2** ([labour](modules/labour.md), [hq](modules/hq.md),
+  [walkthroughs](modules/walkthroughs.md)). Labour levels and apprentice hours; HQ marketing hub
+  and 75-day funnel; Gemini walkthrough transcription.
+- **v0.12.0** ([walkthroughs](modules/walkthroughs.md)). Walkthrough video synced to the server,
+  transcoded, with in-video photo capture.
+- **v0.11.20, v0.11.21** ([billing](modules/billing.md), [walkthroughs](modules/walkthroughs.md),
+  [assemblies](modules/assemblies.md), [service](modules/service.md), [testing](modules/testing.md),
+  [pricelists](modules/pricelists.md)). Five ERP features (commit `7cc2a29`): walkthroughs,
+  assemblies, service agreements, test and commissioning, price-list import. New pricing tiers.
+
+## 2026-10-23 to 2026-10-29
+
+- **v0.11.0 to v0.11.19** ([sops](modules/sops.md), [panels](modules/panels.md),
+  [purchasing](modules/purchasing.md)). v0.11.0 job standards on SOPs
+  ([releases/job-standards.md](releases/job-standards.md)). Then panel schedules: tandems,
+  quad breakers, manufacturer/line/size picker, Canadian Square D part numbers, QR label and a
+  branded one-page print ([releases/panel-print.md](releases/panel-print.md)). Snap a receipt from
+  the wheel (v0.11.18); pinch-zoom allowed (v0.11.19).
+- **v0.10.0, v0.10.1** ([onboarding](modules/onboarding.md), [panels](modules/panels.md)). UX sprint
+  two (onboarding, quote guidance, navigation, iOS privacy manifest) with offline precache; panel
+  templates and phase colours.
+- **v0.9.1** (service worker `electrical-app/sw.js`). Full offline precache of every screen and guide.
+
+## 2026-10-19 to 2026-10-21
+
+- **v0.9.0** ([tickets](modules/tickets.md), [invoices](modules/invoices.md),
+  [reports](modules/reports.md), [books](modules/books.md)). Release 1 "Get paid and know the
+  margin": signed tickets, deposits, collections, prompt payment, job costing, month-end lock,
+  Manitoba RST fixes, off-site backup drill. Contract: [releases/r1-get-paid.md](releases/r1-get-paid.md).
+- **v0.8.0** ([quickbooks](modules/quickbooks.md), [purchasing](modules/purchasing.md)).
+  QuickBooks Online two-way sync (off until Intuit keys are set), purchasing, Stripe fees and payouts.
+- **v0.7.0, v0.7.1** ([time](modules/time.md)). GPS clock-in with consent, travel time, automatic
+  timesheets with provincial overtime, payroll exports; fixes for 33 review findings.
+- **v0.6.0 to v0.6.2** ([drawings](modules/drawings.md), [settings](modules/settings.md),
+  [materials](modules/materials.md)). Drawing attribution, history, per-item merge, cost impact and
+  change orders; module switches; T&M and fixed billing; material requests; eraser and gestures.
+- **v0.5.0, v0.5.1** ([account](modules/account.md), [drawings](modules/drawings.md)). Public
+  site, password change, settings layout; pen strokes no longer cut out.
+- **v0.4.0** ([hq](modules/hq.md)). HQ finance, invoicing, developer, AI, settings, users,
+  announcements, help centre, audit log.
+- **v0.3.0** ([onboarding](modules/onboarding.md), [import](modules/import.md),
+  [notifications](modules/notifications.md), [developer](modules/developer.md)). Onboarding,
+  import and QuickBooks export, notifications, developer API keys.
+- **v0.2.0** ([safety](modules/safety.md), [workplan](modules/workplan.md), [email](modules/email.md)).
+  Safety, work plans, SendGrid and HQ Mail, landing page, sign-up.
+- **v0.1.0**. First production release (staging-tested).

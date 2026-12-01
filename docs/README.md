@@ -3,6 +3,10 @@
 Start with the [build plan](BUILD-PLAN.md) (decisions, the 13 layers, contracts, who owns
 what) and the [backlog](BACKLOG.md) (what's open, and what needs Kelvin).
 
+To find the code for any screen or area, use the [module index](modules/README.md) (one file per
+module: screens, routes, code with line refs, data, tests, gaps). What shipped and when is in the
+[progress log](PROGRESS.md).
+
 | folder | what's in it | start with |
 | --- | --- | --- |
 | [ux/](ux/) | Customer experience design, roadmap, customer journey and active sprint | [UX programme](ux/README.md) |
