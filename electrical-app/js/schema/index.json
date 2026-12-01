@@ -68,6 +68,7 @@
     "drawingRevisions": "./drawingRevisions.json",
     "procurementItems": "./procurementItems.json",
     "serviceMemberships": "./serviceMemberships.json",
-    "measurements": "./measurements.json"
+    "measurements": "./measurements.json",
+    "photoRequirements": "./photoRequirements.json"
   }
 }
