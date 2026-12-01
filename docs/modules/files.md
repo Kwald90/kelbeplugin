@@ -14,6 +14,10 @@ Files holds plans, permits, quotes, invoices, photos, specs, contracts and lette
 (Routes from the header of `electrical-app/js/modules/files.js:1-15`; parsed by `parseLoc()` in `electrical-app/js/lib/files-tree.js:21`.)
 
 ## Server routes/API
+
+- Checklist photos (2026-12-01, migration 0188): upload headers `X-Proof-Req`, `X-Caption`, `X-Taken-At`, `X-Geo`;
+  `PATCH /api/v1/files/:id { caption }`; `POST /api/v1/files/:id/review`. The upload queue carries `proof`; `startProofUploader`
+  sends checklist photos app-wide. See [field/photo-proof.md](../field/photo-proof.md).
 Files are not a synced collection. They go through their own routes in `server/src/routes/v1/files.js` (signed-in sessions only, no API keys, line 31):
 - `GET /api/v1/files` : every file and folder the person may see, plus storage use (files.js:108)
 - `POST /api/v1/files` : upload one file as a raw body, name and place in headers (files.js:127)

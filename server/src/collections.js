@@ -22,6 +22,7 @@ export const COLLECTIONS = [
   'rfis', 'submittals',
   'drawingRevisions', 'procurementItems',
   'serviceMemberships', 'measurements',
+  'photoRequirements',
 ];
 
 /** auditLog is not a table: it is a view over audit_events (append-only, server-written). */
@@ -272,6 +273,14 @@ const DEFS = {
   measurements: {
     table: 'measurements', gen: [JOB, CLIENT], read: ['jobs'], write: ['jobs'],
     portal: null, maxBytes: 64 * KB, migration: '0183',
+  },
+  // Photo checklists (migration 0187, docs/field/photo-proof.md): "photograph at least 10 of the 40
+  // boxes before cover-up". Foremen and the office set them (managerWrite); the crew's photos are files
+  // in the job's Photos folder that point at the requirement (files.req_id, migration 0188). Recording
+  // a passed inspection checks them (services/write-guards.js).
+  photoRequirements: {
+    table: 'photo_requirements', gen: [JOB, STATUS], read: ['jobs', 'today'], write: ['jobs'], managerWrite: true,
+    portal: null, maxBytes: 32 * KB, migration: '0187',
   },
 };
 

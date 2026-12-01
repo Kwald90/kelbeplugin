@@ -686,7 +686,7 @@ export function confirmDialog(message, { title = 'Are you sure?', okLabel = 'Con
 export function promptDialog(message, { title = 'Enter a value', value = '', okLabel = 'OK' } = {}) {
   return new Promise((resolve) => {
     let done = false;
-    const input = h('input', { class: 'input', value, onKeydown: (e) => { if (e.key === 'Enter') ok(); } });
+    const input = h('input', { class: 'input', value, onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } } });
     const ok = () => { done = true; resolve(input.value); s.close(); };
     const s = openSheet({ title, dialog: true, body: h('label', { class: 'field' }, h('span', null, message), input),
       actions: [button('Cancel', { variant: 'ghost', onClick: () => s.close() }), button(okLabel, { variant: 'primary', onClick: ok })],

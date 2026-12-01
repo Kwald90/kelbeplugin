@@ -144,6 +144,7 @@ export const COLLECTION_FEATURES = {
   // Residential service plans / memberships (Fully Loaded and up): recurring plans sold to homeowners.
   serviceMemberships: ['memberships'],
   measurements: ['measure'],
+  photoRequirements: ['files'],
   // Test & commissioning reports (Fully Loaded and up).
   commissioningTests: ['testing'],
   // Control panels — industrial / controls panel builds (Fully Loaded and up).

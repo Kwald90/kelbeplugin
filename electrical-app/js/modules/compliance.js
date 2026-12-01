@@ -10,6 +10,7 @@ import { provinceName } from '../lib/tax.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
 import { loadCss } from '../lib/planning-ui.js';
+import { inspectionShortfalls } from '../lib/photo-proof-ui.js';
 
 // NEC 2023 checklist templates (article numbers); local amendments may differ,
 // so the inspector's reading wins.
@@ -273,7 +274,7 @@ export default {
 
     function editInspection(i) {
       const permits = store.list('permits');
-      ui.formSheet({
+      const sheet = ui.formSheet({
         title: i ? 'Inspection' : 'Schedule inspection',
         fields: [
           { label: 'Job', name: 'jobId', type: 'select', rank: 'jobs', value: i?.jobId ?? (jobFilter || jobFocus(store, auth)), options: jobOpts(), span: true },
@@ -285,7 +286,23 @@ export default {
           { label: 'Notes / corrections', name: 'notes', type: 'textarea', value: i?.notes, span: true },
         ],
         danger: i ? { label: 'Delete', onClick: () => store.remove('inspections', i.id) } : null,
-        onSubmit: (v) => { v.jobId = v.jobId || null; v.permitId = v.permitId || null; if (i) store.update('inspections', i.id, v); else store.add('inspections', v); ui.toast('Inspection saved', 'success'); },
+        onSubmit: (v) => {
+          v.jobId = v.jobId || null; v.permitId = v.permitId || null;
+          const save = () => { if (i) store.update('inspections', i.id, v); else store.add('inspections', v); ui.toast('Inspection saved', 'success'); };
+          // A passed inspection needs the job's photo checklists for that type (docs/field/photo-proof.md);
+          // the server checks the same rule.
+          const gated = ['passed', 'partial'].includes(v.result) && (!i || i.result !== v.result || i.type !== v.type || i.jobId !== v.jobId)
+            && v.jobId && store.count('photoRequirements', (r) => r.jobId === v.jobId) > 0;
+          if (!gated) { save(); return; }
+          inspectionShortfalls(store, v).then((short) => {
+            if (short.length) {
+              ui.toast(`Photos still needed first: ${short.map((x) => `${x.title} (${x.have} of ${x.need})`).join('; ')}. Take them on the job's Photos tab, or a foreman can waive the checklist.`, 'error', 7000);
+              return;
+            }
+            save(); sheet.close();
+          });
+          return false;
+        },
       });
     }
 

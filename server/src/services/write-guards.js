@@ -25,6 +25,7 @@ import { loadLocks } from './period-lock.js';
 import { POSTED_COLLECTIONS, lockProblem, postingFor, lockDay, addDay, dayIn } from '../../../electrical-app/js/lib/closing.js';
 import { SIGNED_KEYS, SNAPSHOT_BUILDERS, signedContent, snapshotOf, signatureCovers, sameSnapshot } from '../../../electrical-app/js/lib/signing.js';
 import { ruleIdentity } from '../../../electrical-app/js/lib/rules.js';
+import { proofShortfalls } from '../../../electrical-app/js/lib/photo-proof.js';
 
 /** Collections the period lock looks at. */
 const LOCK_COLLECTIONS = new Set(['invoices', 'jobs', ...POSTED_COLLECTIONS]);
@@ -120,9 +121,33 @@ export async function runWriteGuards(tx, p, coll, before, after, who, opts = {})
     case 'stockCounts':
       await vanCountRule(tx, p, before, out);
       break;
+    case 'inspections':
+      await photoProofGate(tx, before, out);
+      break;
     default:
   }
   return out;
+}
+
+/**
+ * Photo checklists (docs/field/photo-proof.md): recording an inspection as passed (or partly passed)
+ * needs every photo checklist on that job tied to that inspection type to have its photos, or a
+ * foreman's waiver. Booking one never does (planning ahead is fine). Flagged and deleted photos
+ * don't count. 409 photos_missing names what is short.
+ */
+async function photoProofGate(tx, before, after) {
+  if (!after?.jobId || !['passed', 'partial'].includes(after.result)) return;
+  if (before && before.result === after.result && before.jobId === after.jobId && before.type === after.type) return;
+  const { rows } = await tx.query(
+    `SELECT r.id, r.data, (SELECT count(*)::int FROM files f WHERE f.tenant_id = r.tenant_id AND f.req_id = r.id
+                             AND f.deleted_at IS NULL AND coalesce(f.review, 'pending') <> 'flagged') AS have
+       FROM photo_requirements r
+      WHERE r.tenant_id = $1 AND r.job_id = $2 AND r.deleted_at IS NULL`, [tx.tenantId, after.jobId]);
+  const short = proofShortfalls(rows.map((r) => ({ ...r.data, id: r.id })), Object.fromEntries(rows.map((r) => [r.id, r.have])), after.type);
+  if (short.length) {
+    throw new ApiError(409, 'photos_missing', `Photos are still needed before this inspection can be recorded as passed: ${short.map((s) => `${s.title} (${s.have} of ${s.need})`).join('; ')}. Take them, or a foreman can waive the checklist with a reason.`,
+      { shortfalls: short });
+  }
 }
 
 // ---- notifications -------------------------------------------------------------------------

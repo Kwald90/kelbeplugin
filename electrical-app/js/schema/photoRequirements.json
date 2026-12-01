@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://fishtapehq.com/schema/photoRequirements.json",
+  "title": "Photo checklist",
+  "description": "Photos a job needs as proof, e.g. at least 10 of the 40 boxes before cover-up (docs/field/photo-proof.md). The photos are files in the job's Photos folder that point at this record. Recording an inspection of the matching type as passed needs the photos, or a foreman's waiver. Known fields are typed; extra fields are allowed.",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "createdAt": { "type": ["string", "null"], "maxLength": 40, "pattern": "^(\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})?)?)?$" },
+    "updatedAt": { "type": ["string", "null"], "maxLength": 40, "pattern": "^(\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})?)?)?$" },
+    "jobId": { "type": ["string", "null"], "maxLength": 128 },
+    "title": { "type": ["string", "null"], "maxLength": 120 },
+    "stage": { "type": ["string", "null"], "enum": ["cover-up", "rough-in", "service", "final", "other", null], "description": "When the photos are needed." },
+    "inspectionType": { "type": ["string", "null"], "enum": ["", "none", "rough-in", "service", "final", null], "description": "The inspection these photos gate; empty = the stage's own (cover-up and rough-in: rough-in), 'none' = no gate." },
+    "total": { "type": ["integer", "null"], "minimum": 0, "maximum": 100000, "description": "How many items there are (e.g. 40 boxes); 0 when not counted." },
+    "need": { "type": ["integer", "null"], "minimum": 1, "maximum": 500, "description": "How many photos are required." },
+    "dueDate": { "type": ["string", "null"], "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$" },
+    "assignees": { "type": ["array", "null"], "maxItems": 50, "items": { "type": "string", "maxLength": 128 }, "description": "Employees asked to take them." },
+    "instructions": { "type": ["string", "null"], "maxLength": 2000 },
+    "status": { "type": ["string", "null"], "enum": ["open", "done", null] },
+    "waiver": {
+      "type": ["object", "null"],
+      "description": "A foreman's decision that the photos are not needed, with the reason.",
+      "properties": {
+        "by": { "type": ["string", "null"], "maxLength": 128 },
+        "byName": { "type": ["string", "null"], "maxLength": 120 },
+        "at": { "type": ["string", "null"], "maxLength": 40 },
+        "reason": { "type": ["string", "null"], "maxLength": 500 }
+      }
+    },
+    "createdBy": { "type": ["string", "null"], "maxLength": 128 }
+  },
+  "additionalProperties": true
+}

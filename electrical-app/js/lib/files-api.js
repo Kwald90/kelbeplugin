@@ -69,12 +69,13 @@ function serverBackend(store) {
         return { files: [], folders: [], usage: null, companyFiles: true, canPurge: false, ...(cached || {}), offline: true };
       }
     },
-    async upload(file, place = {}, { source = 'upload' } = {}) {
+    async upload(file, place = {}, { source = 'upload', proof = null } = {}) {
       const headers = { 'Content-Type': 'application/octet-stream', 'X-Fishtape': '1', Accept: 'application/json', 'X-File-Name': encodeURIComponent(safeName(file.name || 'File')), 'X-Source': source };
       if (place.clientId) headers['X-Client-Id'] = place.clientId;
       if (place.jobId) headers['X-Job-Id'] = place.jobId;
       if (place.category) headers['X-Category'] = place.category;
       if (place.folderId) headers['X-Folder-Id'] = place.folderId;
+      Object.assign(headers, proofHeaders(proof));
       let res;
       try { res = await apiFetch(PATH, { method: 'POST', headers, body: file, credentials: 'include', cache: 'no-store' }); } catch { throw offline('upload'); }
       return readJson(res);
@@ -82,6 +83,8 @@ function serverBackend(store) {
     organize: (id, body = {}) => api.post(`${PATH}/${encodeURIComponent(id)}/organize`, body),
     move: (id, place) => api.patch(`${PATH}/${encodeURIComponent(id)}`, { move: true, clientId: place.clientId || null, jobId: place.jobId || null, category: place.category || null, folderId: place.folderId || null }),
     rename: (id, name) => api.patch(`${PATH}/${encodeURIComponent(id)}`, { name }),
+    caption: (id, caption) => api.patch(`${PATH}/${encodeURIComponent(id)}`, { caption }),
+    review: (id, status, note = '') => api.post(`${PATH}/${encodeURIComponent(id)}/review`, { status, note }),
     trash: (id) => api.del(`${PATH}/${encodeURIComponent(id)}`),
     purge: (id) => api.del(`${PATH}/${encodeURIComponent(id)}?forever=1`),
     restore: (id) => api.post(`${PATH}/${encodeURIComponent(id)}/restore`, {}),
@@ -119,11 +122,11 @@ function localBackend(store) {
   return {
     kind: 'local',
     async load() { const d = await read(); return { ...d, usage: usage(d), companyFiles: true, canPurge: true, offline: false, local: true }; },
-    async upload(file, place = {}, { source = 'upload' } = {}) {
+    async upload(file, place = {}, { source = 'upload', proof = null } = {}) {
       const d = await read();
       const buf = await file.arrayBuffer();
       const digest = globalThis.crypto?.subtle ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('') : '';
-      const dup = digest && d.files.find((f) => f.sha256 === digest && !f.deletedAt);
+      const dup = digest && d.files.find((f) => f.sha256 === digest && !f.deletedAt && (!proof || f.proof?.reqId === proof.reqId));
       if (dup) return { file: { ...dup }, duplicate: true };
       const id = newId('file');
       await putBlob(new Blob([buf], { type: mimeOf(file) }), `fl-${id}`);
@@ -132,7 +135,12 @@ function localBackend(store) {
         id, name, originalName: name, mime: mimeOf(file), ext: extOf(name), bytes: file.size, sha256: digest,
         clientId: place.clientId || null, jobId: place.jobId || null, category: place.category || null, folderId: place.folderId || null,
         ai: null, source, text: '', createdBy: store.actorId || null, createdAt: now(), updatedAt: now(), deletedAt: null,
+        proof: proof?.reqId ? {
+          reqId: proof.reqId, caption: String(proof.caption || '').slice(0, 200), takenAt: proof.takenAt || now(), geo: proof.geo || null,
+          takenBy: store.actorId || null, review: 'pending', reviewNote: '', reviewedBy: null, reviewedAt: null,
+        } : null,
       };
+      if (row.proof && !row.category) row.category = 'photos';
       if (row.jobId && !row.clientId) row.clientId = store.get('jobs', row.jobId)?.clientId || null;
       d.files.unshift(row);
       await write(d);
@@ -165,6 +173,12 @@ function localBackend(store) {
       category: place.category || null, folderId: place.folderId || null, ai: f.ai ? { ...f.ai, by: 'person' } : f.ai,
     })),
     rename: (id, name) => edit(id, (f) => { const ext = extOf(f.name); f.name = safeName(ext && extOf(name) !== ext ? `${name}.${ext}` : name); }),
+    caption: (id, caption) => edit(id, (f) => { if (!f.proof) throw new ApiError(400, 'bad_request', 'Only checklist photos have a caption.'); f.proof.caption = String(caption || '').trim().slice(0, 200); }),
+    review: (id, status, note = '') => edit(id, (f) => {
+      if (!f.proof) throw new ApiError(400, 'bad_request', 'Only checklist photos are reviewed.');
+      if (status === 'flagged' && !String(note).trim()) throw new ApiError(400, 'bad_request', 'Say what is wrong so the crew can fix it.');
+      Object.assign(f.proof, { review: status, reviewNote: String(note || '').trim().slice(0, 500), reviewedBy: store.actorId || null, reviewedAt: status === 'pending' ? null : now() });
+    }),
     trash: (id) => edit(id, (f) => { f.deletedAt = now(); }).then(() => null),
     restore: (id) => edit(id, (f, d) => { f.deletedAt = null; if (f.folderId && !d.folders.some((x) => x.id === f.folderId)) f.folderId = null; }),
     async purge(id) { const d = await read(); d.files = d.files.filter((f) => f.id !== id); await write(d); await deleteBlob(`fl-${id}`); return null; },
@@ -195,9 +209,13 @@ export function filesBackend(store) {
 
 // ---- the offline queue ---------------------------------------------------------------------------
 
+/** Queue entries being sent right now, across every queue object on the page. */
+const INFLIGHT = new Set();
+
 /**
  * Imports that could not go up yet. Each entry keeps the bytes in IndexedDB and what to do with them:
- * { id, name, size, type, place, source, text, auto, company, at, status: 'queued'|'failed', error }.
+ * { id, name, size, type, place, source, text, auto, company, proof, at, status: 'queued'|'failed', error }.
+ * proof (a checklist photo): { reqId, caption, takenAt, geo }, sent as headers (proofHeaders).
  */
 export function createQueue(store) {
   const key = () => queueKey(store.dbName);
@@ -205,11 +223,11 @@ export function createQueue(store) {
   const write = (q) => putBlob(q, key());
   return {
     list: read,
-    async add(file, { place = {}, source = 'upload', text = '', auto = true, company = false } = {}) {
+    async add(file, { place = {}, source = 'upload', text = '', auto = true, company = false, proof = null } = {}) {
       const id = `queued-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
       await putBlob(file, id);
       const q = await read();
-      q.push({ id, name: safeName(file.name || 'File'), size: file.size, type: mimeOf(file), place, source, text, auto, company, at: new Date().toISOString(), status: 'queued', error: null });
+      q.push({ id, name: safeName(file.name || 'File'), size: file.size, type: mimeOf(file), place, source, text, auto: auto && !proof, company, proof: proof || null, at: new Date().toISOString(), status: 'queued', error: null });
       await write(q);
       return id;
     },
@@ -219,14 +237,18 @@ export function createQueue(store) {
      * Send what is waiting, one at a time. `each(entry, outcome)` runs after every attempt with
      * { ok, file, result, duplicate } or { ok: false, error }. Stops at the first offline error.
      */
-    async flush(backend, each = () => {}) {
+    async flush(backend, each = () => {}, { only = null } = {}) {
       let sent = 0;
       for (const e of await read()) {
+        if (only && !only(e)) continue;
+        // Files and the photo checklist both send the queue; an entry goes up once at a time.
+        if (INFLIGHT.has(e.id)) continue;
         const blob = await getBlob(e.id);
         if (!blob) { await this.remove(e.id); continue; }
         const file = blob instanceof File ? blob : new File([blob], e.name, { type: e.type });
+        INFLIGHT.add(e.id);
         try {
-          const up = await backend.upload(file, e.place, { source: e.source });
+          const up = await backend.upload(file, e.place, { source: e.source, proof: e.proof || null });
           let org = null;
           if (e.auto && !up.duplicate && !(e.place.category || e.place.folderId)) {
             org = await backend.organize(up.file.id, { text: e.text || undefined, company: Boolean(e.company) }).catch(() => null);
@@ -238,6 +260,8 @@ export function createQueue(store) {
           if (isOfflineError(err)) { each(e, { ok: false, error: err, offline: true }); break; }
           await this.mark(e.id, { status: 'failed', error: err?.message || 'Upload failed.' });
           each(e, { ok: false, error: err });
+        } finally {
+          INFLIGHT.delete(e.id);
         }
       }
       return sent;
@@ -251,5 +275,17 @@ export function queuedAsFiles(entries) {
     id: e.id, name: e.name, originalName: e.name, mime: e.type, ext: extOf(e.name), bytes: e.size,
     clientId: e.place?.clientId || null, jobId: e.place?.jobId || null, category: e.place?.category || null, folderId: e.place?.folderId || null,
     createdAt: e.at, deletedAt: null, pending: true, status: e.status, error: e.error,
+    proof: e.proof ? { ...e.proof, review: 'pending' } : null,
   }));
+}
+
+/** Upload headers for a checklist photo's proof ({ reqId, caption, takenAt, geo: { lat, lng, acc } }). */
+export function proofHeaders(proof) {
+  if (!proof?.reqId) return {};
+  const out = { 'X-Proof-Req': String(proof.reqId) };
+  if (proof.caption) out['X-Caption'] = encodeURIComponent(String(proof.caption).slice(0, 200));
+  if (proof.takenAt) out['X-Taken-At'] = String(proof.takenAt);
+  const g = proof.geo;
+  if (g && Number.isFinite(g.lat) && Number.isFinite(g.lng)) out['X-Geo'] = [g.lat, g.lng, Number.isFinite(g.acc) ? Math.round(g.acc) : ''].join(',').replace(/,$/, '');
+  return out;
 }

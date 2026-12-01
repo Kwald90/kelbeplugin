@@ -283,7 +283,47 @@ export function fileView(r) {
     ai: r.ai || null, source: r.source, hasText: Boolean(r.text_excerpt), text: r.text_excerpt ? r.text_excerpt.slice(0, 600) : '',
     createdBy: r.created_by, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
     deletedAt: iso(r.deleted_at), deletedBy: r.deleted_by || null,
+    proof: r.req_id ? proofView(r) : null,
   };
+}
+
+/** A photo's proof details (migration 0188), or null for an ordinary file. */
+export function proofView(r) {
+  return {
+    reqId: r.req_id, caption: r.caption || '', takenAt: iso(r.taken_at), geo: r.geo || null, takenBy: r.taken_by || null,
+    review: r.review || 'pending', reviewNote: r.review_note || '', reviewedBy: r.reviewed_by || null, reviewedAt: iso(r.reviewed_at),
+  };
+}
+
+/**
+ * Proof headers on an upload (X-Proof-Req, X-Caption, X-Taken-At, X-Geo), checked. Who took it is
+ * never a header: the route stamps the signed-in member's employee id.
+ * Returns null when the upload isn't proof. Throws a message string when a header is malformed.
+ */
+export function readProofHeaders(h, { recordId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, now = Date.now() } = {}) {
+  const req = h['x-proof-req'];
+  if (req == null || req === '') return null;
+  const reqId = String(req);
+  if (!recordId.test(reqId)) throw 'That photo requirement id is not valid.';
+  let caption = '';
+  if (h['x-caption']) {
+    try { caption = decodeURIComponent(String(h['x-caption'])); } catch { throw 'The caption is not valid.'; }
+    caption = caption.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+  }
+  let takenAt = null;
+  if (h['x-taken-at']) {
+    const t = Date.parse(String(h['x-taken-at']));
+    // A phone clock can be a little off; a time more than a day ahead, or before 2020, is not believed.
+    if (!Number.isFinite(t) || t > now + 86400000 || t < Date.UTC(2020, 0, 1)) throw 'The time the photo was taken is not valid.';
+    takenAt = new Date(t).toISOString();
+  }
+  let geo = null;
+  if (h['x-geo']) {
+    const [lat, lng, acc] = String(h['x-geo']).split(',').map(Number);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw 'The photo location is not valid.';
+    geo = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, ...(Number.isFinite(acc) && acc >= 0 ? { acc: Math.round(Math.min(acc, 1e5)) } : {}) };
+  }
+  return { reqId, caption, takenAt, geo };
 }
 
 export function folderView(r) {

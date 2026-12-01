@@ -45,6 +45,7 @@ export const COLLECTIONS = [
   'rfis', 'submittals',
   'drawingRevisions', 'procurementItems',
   'serviceMemberships', 'measurements',
+  'photoRequirements',
 ];
 
 export const DEFAULT_SETTINGS = {

@@ -23,6 +23,7 @@
 # Release 1 shared libraries (docs/releases/r1-get-paid.md 2.12); harmless until a file exists.
 !electrical-app/js/lib/rules.js
 !electrical-app/js/lib/closing.js
+!electrical-app/js/lib/photo-proof.js
 !electrical-app/js/lib/cost-codes.js
 !electrical-app/js/lib/exemption.js
 !electrical-app/js/lib/signing.js

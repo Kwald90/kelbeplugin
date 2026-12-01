@@ -12,7 +12,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Native general ledger / Sage-level accounting: phased plan in [BACKLOG.md:147](BACKLOG.md)
   (job costing and AP, then bank feeds, reconciliation, ledger and statements, then payroll
   through a Canadian provider). Today [books](modules/books.md) is month-end controls, not a ledger.
-- Job photo requirements and QC review (required photos per job or task, an office review step).
+- Photo checklists: push notifications to the phone (needs Apple push), per-item numbering ("box 17 of 40").
 - Watch-a-worker notifications (follow one person's clock-ins, tasks and tickets).
 - HQ improvements ([hq](modules/hq.md)).
 - Off-site backups: copy the production backups off the server and prove a restore
@@ -20,6 +20,20 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-01
 
+- **Master-rule fixes found by the docs pass** ([walkthroughs](modules/walkthroughs.md), [deploy](modules/deploy.md)).
+  AI walkthrough transcription now has a cap (WALKTHROUGH_TRANSCRIBE_PER_DAY per company per 24 h, default 20,
+  then 429; rule C.3; test `server/test/walkthrough-transcribe-cap.test.js`). The staging deploy's exposure gate
+  now fails the deploy (records `exposure_failed`, exits 1) instead of only warning (rule A.3).
+  Still open: control panel bill-of-materials costs (`components[].unitCents`) are visible to field roles
+  (MONEY_FIELDS can't name array items yet); tickets send route not registered; public booking ignores plan and
+  module switch; API-key reads not plan-limited (see each module file's Known gaps).
+- **Photo checklists for permits and QC** ([jobs](modules/jobs.md), [files](modules/files.md),
+  [compliance](modules/compliance.md); guide [field/photo-proof.md](field/photo-proof.md)). A job asks for
+  proof photos ("at least 10 of the 40 boxes before cover-up"); the crew shoots them online or offline into
+  the job's Photos folder with caption, time, place and who took it; foremen review (OK / flag, the photo's
+  taker is notified); a permit package prints them; a passed inspection is refused while its checklist is
+  short unless waived. Migrations 0187 (photo_requirements) and 0188 (proof columns on files). Not yet on
+  the production server.
 - **QuickBooks Online import: suppliers and employees** ([import](modules/import.md),
   [quickbooks](modules/quickbooks.md)). New import presets for QuickBooks Online supplier and
   employee exports, and a step-by-step guide: [office/quickbooks-import.md](office/quickbooks-import.md).

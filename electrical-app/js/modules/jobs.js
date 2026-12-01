@@ -183,6 +183,8 @@ function checklistSheet(ctx, job, list, { title, info, extra = null, actions = [
 import { lastEdited } from './drawings.js';
 import { jobFocus, onJobFocus, isOpenJob } from '../lib/job-focus.js';
 import { chooseFocus } from '../lib/job-focus-ui.js';
+import { jobPhotosSection } from '../lib/photo-proof-ui.js';
+import { proofProgress } from '../lib/photo-proof.js';
 
 const STATUSES = ['lead', 'scheduled', 'in-progress', 'on-hold', 'complete', 'invoiced', 'cancelled'];
 const ACTIVE = new Set(['scheduled', 'in-progress', 'on-hold']);
@@ -394,7 +396,7 @@ function detailView(root, ctx, id) {
   // Crew never see prices or costs (the server strips them too): no money tab or totals.
   const showMoney = seesMoney(auth);
   const money$ = showMoney;
-  const on = (m) => (ctx.on ? ctx.on(m) : moduleOn(store.settings(), m)) && auth.can(({ materials: 'jobs', tickets: 'jobs' })[m] || m);
+  const on = (m) => (ctx.on ? ctx.on(m) : moduleOn(store.settings(), m)) && auth.can(({ materials: 'jobs', tickets: 'jobs', files: 'jobs' })[m] || m);
   const expanded = new Set();
   const disclosure = (key, label, ...children) => h('details', { class: 'job-exp-details', open: expanded.has(key),
     onToggle: (e) => { if (!e.currentTarget.isConnected) return; if (e.currentTarget.open) expanded.add(key); else expanded.delete(key); } },
@@ -407,7 +409,10 @@ function detailView(root, ctx, id) {
     drawings: { icon: 'pen', tone: 'orange' }, money: { icon: 'receipt', tone: 'green' }, changes: { icon: 'edit', tone: 'blue' },
     tickets: { icon: 'pen', tone: 'purple' }, schedule: { icon: 'calendar', tone: 'red' }, time: { icon: 'clock', tone: 'amber' },
     materials: { icon: 'truck', tone: 'teal' }, compliance: { icon: 'shield-check', tone: 'gray' }, panels: { icon: 'panel', tone: 'gray' },
+    photos: { icon: 'image', tone: 'teal' },
   };
+  // The Photos section keeps a listener and a file listing; it is torn down on every redraw.
+  let sectionCleanup = null;
 
   /** Change the status from a sheet (complete and invoiced go through the final-billing checklist). */
   function statusSheet(job) {
@@ -423,6 +428,7 @@ function detailView(root, ctx, id) {
 
   const draw = () => {
     const job = store.get('jobs', id);
+    sectionCleanup?.(); sectionCleanup = null;
     ui.clear(host);
     if (!job) {
       host.append(ui.page({ title: 'Job not found', back: { href: '#/jobs', label: 'Jobs' } }, ui.empty({ icon: 'briefcase', title: 'This job no longer exists', action: ui.button('Back to jobs', { href: '#/jobs' }) })));
@@ -436,8 +442,11 @@ function detailView(root, ctx, id) {
     const nReq = store.count('materialRequests', (r) => r.jobId === job.id && !['fulfilled', 'cancelled'].includes(r.status));
     const nTickets = on('tickets') ? store.count('fieldTickets', (t) => t.jobId === job.id && t.status !== 'void') : 0;
     const nDrawings = on('drawings') ? store.count('drawings', (d) => d.jobId === job.id) : 0;
+    // Photo checklists on the job that aren't waived (progress needs the file listing, so it shows inside).
+    const nPhotoReqs = on('files') ? store.count('photoRequirements', (r) => r.jobId === job.id && !proofProgress(r).waived) : 0;
     const sections = [
       on('drawings') ? { id: 'drawings', label: 'Drawings', count: nDrawings } : null,
+      on('files') ? { id: 'photos', label: 'Photos', count: nPhotoReqs } : null,
       (on('estimates') || on('invoices')) && money$ ? { id: 'money', label: moneyLabel } : null,
       { id: 'changes', label: 'Change orders', count: job.changeOrders?.length || 0 },
       on('tickets') ? { id: 'tickets', label: 'Field tickets', count: nTickets } : null,
@@ -454,7 +463,8 @@ function detailView(root, ctx, id) {
     if (tab !== 'overview') {
       const sec = sections.find((t) => t.id === tab);
       const panel = h('div', { class: 'ops-tabpanel' });
-      const renderers = { drawings, money, changes, tickets, schedule, time, materials, compliance, panels };
+      const photos = (el, j) => { sectionCleanup = jobPhotosSection(ctx, j, el, { reqId: ctx.query.req || null }); };
+      const renderers = { drawings, money, changes, tickets, schedule, time, materials, compliance, panels, photos };
       renderers[tab](panel, job, m);
       host.append(ui.page({ title: sec.label, subtitle: `${job.number} · ${job.title}`, back: { href: href('overview'), label: job.number || 'Job' }, className: 'job-section-page' },
         h('div', { class: 'ops-tabs-row' }, ui.tabs([{ id: 'overview', label: 'Overview' }, ...sections.map((t) => ({ id: t.id, label: t.count ? `${t.label} ${t.count}` : t.label }))], tab, (t) => nav(href(t)))),
@@ -1112,7 +1122,7 @@ function detailView(root, ctx, id) {
   draw();
   const offs = ['jobs', 'estimates', 'invoices', 'payments', 'timeEntries', 'schedule', 'drawings', 'permits', 'inspections', 'stockMoves', 'jobSafety', 'materialRequests', 'fieldTickets', 'clients', 'workTasks', 'employees', 'items'].map((c) => store.on(c, draw));
   offs.push(onJobFocus(draw));
-  return () => offs.forEach((f) => f());
+  return () => { offs.forEach((f) => f()); sectionCleanup?.(); };
 }
 
 export default {

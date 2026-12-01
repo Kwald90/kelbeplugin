@@ -172,6 +172,7 @@ export const COLLECTION_SWITCHES = {
   assets: ['service'],
   serviceMemberships: ['memberships'],
   measurements: ['measure'],
+  photoRequirements: ['files'],
   commissioningTests: ['testing'],
   punchItems: ['punchlist'],
   dailyLogs: ['dailylog'],

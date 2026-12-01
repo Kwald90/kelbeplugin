@@ -27,6 +27,7 @@ import { noteUse, rankByUse, topUsed, setUsageUser } from './lib/usage-rank.js';
 import { usageFromChange, noteJobUse } from './lib/job-focus.js';
 import { focusChip } from './lib/job-focus-ui.js';
 import { initSwipeBack, swipedJustNow } from './lib/swipe-back.js';
+import { startProofUploader } from './lib/photo-proof-ui.js';
 
 const { h, icon } = ui;
 const put = (el, ...kids) => h(ui.clear(el), null, ...kids);
@@ -797,6 +798,7 @@ async function startShell() {
   document.addEventListener('click', (e) => { if (e.target.closest?.('[data-nav="back"]')) pendingDir = 'pop'; }, true);
   addEventListener('hashchange', route);
   initSwipeBack(); // iOS edge swipe back/forward (lib/swipe-back.js)
+  startProofUploader(store); // checklist photos taken offline go up when the connection is back
   document.getElementById('boot')?.remove();
   rebuild();
   askUnitsOnce();

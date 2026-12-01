@@ -21,8 +21,9 @@ import { readAiConfig } from '../../ai/config.js';
 import { classifyFile } from '../../services/files-ai.js';
 import {
   INLINE_TYPES, RECORD_ID, canSeeCategory, canSeeCompanyFiles, canSeeRow, contentDisposition, fileView, filesSettings,
-  fmtGb, fmtSize, folderView, headerName, openStored, receiveFile, removeStored, textOf, validCategory,
+  fmtGb, fmtSize, folderView, headerName, openStored, readProofHeaders, receiveFile, removeStored, textOf, validCategory,
 } from '../../services/files.js';
+import { notify } from '../../services/notify.js';
 import {
   AUTO_FILE_CONFIDENCE, isCompanyCategory, safeName, extOf, categoryLabel,
 } from '../../../../electrical-app/js/lib/files-classify.js';
@@ -130,7 +131,7 @@ export default async function filesRoutes(app, { db, config }) {
     preHandler: writeGuard,
     schema: {
       tags, summary: 'Upload one file (raw body, Content-Type application/octet-stream)',
-      description: 'Headers: X-File-Name (URI-encoded), optional X-Client-Id, X-Job-Id, X-Category, X-Folder-Id, X-Source. The type is checked from the bytes. A file already stored (same contents) is not stored twice.',
+      description: 'Headers: X-File-Name (URI-encoded), optional X-Client-Id, X-Job-Id, X-Category, X-Folder-Id, X-Source. The type is checked from the bytes. A file already stored (same contents) is not stored twice. A photo for a photo requirement also sends X-Proof-Req (the requirement id; needs X-Job-Id), and optionally X-Caption (URI-encoded), X-Taken-At (ISO time) and X-Geo ("lat,lng,accuracy").',
       response: errorResponses,
     },
   }, async (req, reply) => {
@@ -138,13 +139,20 @@ export default async function filesRoutes(app, { db, config }) {
     needUse(p);
     const h = req.headers;
     const name = headerName(h['x-file-name']);
+    let proof = null;
+    try { proof = readProofHeaders(h); } catch (msg) { throw badRequest(String(msg)); }
     const placeIn = {
       clientId: idOrNull(h['x-client-id'], 'customer'), jobId: idOrNull(h['x-job-id'], 'job'),
-      category: h['x-category'] ? String(h['x-category']) : null, folderId: h['x-folder-id'] ? String(h['x-folder-id']) : null,
+      category: h['x-category'] ? String(h['x-category']) : (proof ? 'photos' : null), folderId: h['x-folder-id'] ? String(h['x-folder-id']) : null,
     };
+    if (proof && !placeIn.jobId) throw badRequest('A checklist photo belongs to a job: send X-Job-Id.');
     const source = SOURCES.includes(String(h['x-source'] || '')) ? String(h['x-source']) : 'upload';
     const place = await inTenant(req, async (tx) => {
       const pl = await checkPlace(tx, p, placeIn);
+      if (proof) {
+        const r = (await tx.query('SELECT data FROM photo_requirements WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL', [tx.tenantId, proof.reqId])).rows[0];
+        if (!r || r.data?.jobId !== pl.jobId) throw notFound('That photo checklist is not on this job (it may have been removed).');
+      }
       const u = await usage(tx);
       if (u.bytes >= store.quotaBytes) throw new ApiError(413, 'quota_exceeded', `Your company has used its ${fmtGb(store.quotaBytes)} of file storage. Empty Recently deleted or remove files you no longer need.`);
       return pl;
@@ -160,16 +168,23 @@ export default async function filesRoutes(app, { db, config }) {
         if (u.bytes + got.bytes > store.quotaBytes) {
           throw new ApiError(413, 'quota_exceeded', `This file would take your company past its ${fmtGb(store.quotaBytes)} of file storage (${fmtGb(u.bytes)} used). Empty Recently deleted or remove files you no longer need.`);
         }
-        const dup = (await tx.query('SELECT * FROM files WHERE tenant_id = $1 AND sha256 = $2 AND bytes = $3 AND deleted_at IS NULL LIMIT 1', [tx.tenantId, got.sha256, got.bytes])).rows[0];
+        // The same bytes are stored once. A checklist photo only counts as a repeat of a photo already on
+        // the same checklist (the same picture sent twice from an offline queue); otherwise it is its own row.
+        const dup = (await tx.query(
+          `SELECT * FROM files WHERE tenant_id = $1 AND sha256 = $2 AND bytes = $3 AND deleted_at IS NULL ${proof ? 'AND req_id = $4' : ''} LIMIT 1`,
+          proof ? [tx.tenantId, got.sha256, got.bytes, proof.reqId] : [tx.tenantId, got.sha256, got.bytes])).rows[0];
         if (dup && canSeeRow(p, dup)) return { row: dup, duplicate: true };
+        if (proof && !String(got.mime).startsWith('image/')) throw new ApiError(415, 'not_a_photo', 'Checklist photos must be pictures (JPEG, PNG, HEIC or WebP).');
         const fixedName = extOf(name) === got.ext || ['jpg', 'jpeg', 'tif', 'tiff', 'heic', 'heif', 'm4v', 'mov', 'mp4'].includes(extOf(name)) ? name : safeName(`${name}.${got.ext}`);
         const ins = (await tx.query(
-          `INSERT INTO files (tenant_id, name, original_name, mime, ext, bytes, sha256, storage_key, client_id, job_id, category, folder_id, text_excerpt, source, created_by, updated_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15) RETURNING *`,
+          `INSERT INTO files (tenant_id, name, original_name, mime, ext, bytes, sha256, storage_key, client_id, job_id, category, folder_id, text_excerpt, source, created_by, updated_by,
+                              req_id, caption, taken_at, geo, taken_by, review)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $19, $20, $21) RETURNING *`,
           [tx.tenantId, fixedName, name, got.mime, got.ext, got.bytes, got.sha256, got.key, place.clientId, place.jobId, place.category, place.folderId,
-            textOf(got.head, got.mime) || null, source, p.userId || null])).rows[0];
-        await audit(tx, req, 'file.upload', ins, `Uploaded ${ins.name} (${fmtSize(ins.bytes)}) to ${place.category ? categoryLabel(place.category) : 'the Inbox'}`,
-          { bytes: Number(ins.bytes), mime: ins.mime, clientId: ins.client_id, jobId: ins.job_id, category: ins.category, source });
+            textOf(got.head, got.mime) || null, source, p.userId || null,
+            proof?.reqId || null, proof?.caption || null, proof?.takenAt || null, proof?.geo || null, proof ? (p.employeeId || null) : null, proof ? 'pending' : null])).rows[0];
+        await audit(tx, req, 'file.upload', ins, `Uploaded ${ins.name} (${fmtSize(ins.bytes)}) to ${place.category ? categoryLabel(place.category) : 'the Inbox'}${proof ? ' for a photo checklist' : ''}`,
+          { bytes: Number(ins.bytes), mime: ins.mime, clientId: ins.client_id, jobId: ins.job_id, category: ins.category, source, ...(proof ? { reqId: proof.reqId } : {}) });
         return { row: ins, duplicate: false };
       }, { write: true });
     } catch (e) {
@@ -257,6 +272,7 @@ export default async function filesRoutes(app, { db, config }) {
           clientId: { type: ['string', 'null'], maxLength: 128 }, jobId: { type: ['string', 'null'], maxLength: 128 },
           category: { type: ['string', 'null'], maxLength: 32 }, folderId: { type: ['string', 'null'], maxLength: 36 },
           move: { type: 'boolean' },
+          caption: { type: 'string', maxLength: 200 },
         },
       },
       response: errorResponses,
@@ -267,6 +283,15 @@ export default async function filesRoutes(app, { db, config }) {
     const b = req.body || {};
     return inTenant(req, async (tx) => {
       const r = await loadFile(tx, p, req.params.id);
+      // A checklist photo's caption ("Kitchen box 3"): the person who took it, or a manager.
+      if (b.caption != null) {
+        if (!r.req_id) throw badRequest('Only checklist photos have a caption.');
+        if (!p.isManager && r.created_by !== p.userId) throw forbidden('Only the person who took this photo, or a foreman or the office, can change its caption.');
+        const caption = String(b.caption).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+        const u = (await tx.query('UPDATE files SET caption = $2, updated_at = now(), updated_by = $3 WHERE id = $1 RETURNING *', [r.id, caption || null, p.userId || null])).rows[0];
+        if (b.name == null && !b.move) return { file: fileView(u) };
+        Object.assign(r, u);
+      }
       const changes = [];
       let name = r.name;
       if (b.name != null) {
@@ -286,6 +311,51 @@ export default async function filesRoutes(app, { db, config }) {
           WHERE id = $1 RETURNING *`,
         [r.id, name, place.clientId, place.jobId, place.category, place.folderId, ai, p.userId || null])).rows[0];
       if (changes.length) await audit(tx, req, 'file.update', u, `${r.name}: ${changes.join(', ')}`, { from: { clientId: r.client_id, jobId: r.job_id, category: r.category, folderId: r.folder_id }, to: place });
+      return { file: fileView(u) };
+    }, { write: true });
+  });
+
+  // ---- checklist photo review (docs/field/photo-proof.md) ----------------------------------------
+
+  app.post('/api/v1/files/:id/review', {
+    config: session,
+    preHandler: writeGuard,
+    schema: {
+      tags, summary: 'Review a checklist photo: ok, or flagged with a note (foremen and the office)',
+      params: uuidParam,
+      body: {
+        type: 'object', additionalProperties: false, required: ['status'],
+        properties: { status: { type: 'string', enum: ['ok', 'flagged', 'pending'] }, note: { type: 'string', maxLength: 500 } },
+      },
+      response: errorResponses,
+    },
+  }, async (req) => {
+    const p = req.principal;
+    needUse(p);
+    if (!p.isManager) throw forbidden('Only a foreman or the office reviews checklist photos.');
+    const { status } = req.body;
+    const note = String(req.body.note || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 500);
+    if (status === 'flagged' && !note) throw badRequest('Say what is wrong so the crew can fix it.');
+    return inTenant(req, async (tx) => {
+      const r = await loadFile(tx, p, req.params.id);
+      if (!r.req_id) throw badRequest('Only checklist photos are reviewed.');
+      const u = (await tx.query(
+        `UPDATE files SET review = $2, review_note = $3, reviewed_by = $4, reviewed_at = CASE WHEN $2 = 'pending' THEN NULL ELSE now() END, updated_at = now(), updated_by = $4
+          WHERE id = $1 RETURNING *`,
+        [r.id, status, status === 'flagged' ? note : (note || null), p.userId || null])).rows[0];
+      const what = r.caption ? `"${r.caption}"` : r.name;
+      await audit(tx, req, `file.review.${status}`, u, status === 'flagged' ? `Flagged checklist photo ${what}: ${note}` : `Checklist photo ${what} marked ${status === 'ok' ? 'OK' : 'for review again'}`,
+        { reqId: r.req_id, jobId: r.job_id, status });
+      if (status === 'flagged') {
+        const job = (await tx.query('SELECT data->>\'name\' AS name, data->>\'title\' AS title FROM jobs WHERE tenant_id = $1 AND id = $2', [tx.tenantId, r.job_id])).rows[0];
+        const target = r.taken_by ? { employeeId: r.taken_by } : r.created_by ? { userId: r.created_by } : null;
+        if (target) {
+          await notify(tx, {
+            ...target, kind: 'photo_flagged', title: `A checklist photo needs another look${job ? ` · ${job.title || job.name}` : ''}`, body: `${what}: ${note}`,
+            link: `#/jobs/${encodeURIComponent(r.job_id)}?tab=photos&req=${encodeURIComponent(r.req_id)}`, ref: `photo-flag:${r.id}:${Date.now()}`,
+          });
+        }
+      }
       return { file: fileView(u) };
     }, { write: true });
   });

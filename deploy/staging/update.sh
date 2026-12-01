@@ -101,8 +101,9 @@ record() { # result message
 
 image_exists() { docker image inspect "$IMAGE_REPO:$1" >/dev/null 2>&1; }
 
-# After a successful deploy: is anything sensitive served, is any header missing? Warns only
-# (the release is already live); output kept for the evidence bundle.
+# After a successful deploy: is anything sensitive served, is any header missing? The release is
+# already live, so this doesn't roll back, but a failure fails the deploy loudly (master rule A.3):
+# recorded as exposure_failed, printed, and the script exits 1. Output kept for the evidence bundle.
 exposure_check() {
   # When the installed nginx files differ from this checkout's, install them first (nginx -t, then
   # reload; the installer restores the previous files if the test fails) so the check tests the
@@ -116,7 +117,10 @@ exposure_check() {
   if "$REPO_DIR/deploy/check-exposure.sh" "${args[@]}" > "$STATE_DIR/last-exposure-check.txt" 2>&1; then
     say "exposure check passed"
   else
-    say "WARNING: exposure check failed: $(tail -n 1 "$STATE_DIR/last-exposure-check.txt"); see $STATE_DIR/last-exposure-check.txt"
+    say "EXPOSURE GATE FAILED: $(tail -n 1 "$STATE_DIR/last-exposure-check.txt"); something private may be reachable. Fix it now; see $STATE_DIR/last-exposure-check.txt"
+    cat "$STATE_DIR/last-exposure-check.txt" >&2 || true
+    record exposure_failed "exposure gate failed after deploy: $(tail -n 1 "$STATE_DIR/last-exposure-check.txt")"
+    exit 1
   fi
 }
 

@@ -1,0 +1,120 @@
+# Fishtape Books: a general ledger for electrical contractors (design, draft 2026-12-01)
+
+Kelvin's ask (2026-12-01): "a full Sage 300 / Sage 50 type of accounting module … all the reports, all
+the audits, KPIs". Today Fishtape runs the operational side and QuickBooks Online is the books
+(inventory in the [accounting survey](../modules/books.md); [BACKLOG.md:147](../BACKLOG.md)). This is the
+plan to replace QuickBooks. **Status: draft for review by TG Electrical's accountant before any ledger
+code is written.** Nothing here changes how QuickBooks works today.
+
+## Principles
+
+1. **Double entry, append-only.** Every posting is a balanced journal entry (debits = credits, in
+   cents, per entry). Posted entries are never edited or deleted. Corrections are reversing entries.
+   Same hash-chained audit as `audit_events`.
+2. **Subledgers post automatically.** Invoices, payments, bills, bill payments, payroll runs, stock
+   moves and Stripe payouts each post their own entry when they reach a posting state. Nobody types
+   journal entries for routine work. Manual journal entries are for accountants, with a reason.
+3. **Periods close.** The existing books lock (`period_locks`, `write-guards.js`) becomes the GL
+   period close. Fiscal years have a year-end close that rolls income and expenses into retained
+   earnings.
+4. **Canadian contractor first:**
+   - GST/HST, PST/RST and QST with input tax credits;
+   - holdback receivable and payable;
+   - WIP over/under billing;
+   - T4/T5018;
+   - CRA-ready reports.
+5. **Run in parallel before switching.** For at least one full month both QuickBooks and Fishtape
+   post. The trial balances must match to the cent before QuickBooks is retired. QuickBooks stays an
+   option (export and sync stay).
+
+## Data model (new tables, tenant-scoped, RLS like the rest)
+
+| Table | Holds |
+| --- | --- |
+| `gl_accounts` | Chart of accounts: number, name, type (asset, liability, equity, income, cogs, expense), sub-type (bank, AR, AP, GST payable, ITC, holdback, WIP, retained earnings…), parent, active, tax default. Seeded with a contractor chart; importable from QuickBooks' chart (CSV). |
+| `gl_periods` | Fiscal years and months: open / closed (ties to `period_locks`). |
+| `gl_entries` | Journal header: date, period, source (`invoice:<id>`, `payment:<id>`, `bill:<id>`, `payroll:<run>`, `manual`, `reversal:<id>`, `yearend`), memo, posted_by, posted_at, reverses, hash chain. |
+| `gl_lines` | Lines: entry, account, debit_cents, credit_cents, job_id, cost_code, class/department, tax code, customer/vendor. CHECK one side only. |
+| `bank_accounts` / `bank_lines` / `bank_recs` | Bank and card accounts, imported statement lines (CSV/OFX, later a feed), reconciliations with their cleared lines and difference. |
+| `bill_payments` | Paying suppliers: cheque/EFT/card, applied to bills, cheque numbers, void. |
+| `tax_returns` | GST/HST (and PST/RST) return periods: lines 101–115 worked out, filed date, payment. |
+| `budgets` | Annual budgets per account (and per job from the estimate, which exists already). |
+
+A trigger refuses any `gl_entries` row whose lines don't balance, and any posting into a closed period.
+
+## Posting rules (the heart: one function per source, pure, tested)
+
+| Source | Debit | Credit |
+| --- | --- | --- |
+| Invoice sent | AR (total) | Income by line type (labour, material, other), GST/HST payable, PST payable; holdback retained → Holdback receivable instead of AR |
+| Deposit invoice | AR | Customer deposits (liability) |
+| Payment received | Bank / Undeposited / Stripe clearing | AR |
+| Stripe payout | Bank, Stripe fees | Stripe clearing |
+| Supplier bill | Materials/subtrade cost (job, cost code), ITC receivable | AP; holdback payable when retained |
+| Bill payment | AP | Bank |
+| Paid receipt (card) | Cost, ITC | Credit card liability |
+| Stock received / used | Inventory / Job cost | GRNI / Inventory |
+| Payroll run (from provider) | Wages expense by job (from time entries), employer CPP/EI/WCB | Wages payable, source deductions payable |
+| WIP month-end | Over/under billing adjustment (from `costing.js` WIP) | Billings in excess / costs in excess |
+| RST self-assessment | Cost | RST payable |
+
+`lib/month-end.js` already builds the accrual journal and `lib/costing.js` the WIP figures. Those become
+real postings instead of a CSV.
+
+## Reports (Sage 50/300 parity list)
+
+- **Financial:** trial balance; balance sheet; income statement (comparative, by month, by job or
+  department); cash flow; GL detail; journal listing.
+- **Receivables:** aging (exists, moves onto the GL), customer statements (exist), sales by customer
+  or item.
+- **Payables:** aging, vendor history, cash requirements, cheque register, T5018.
+- **Tax:** GST/HST return worksheet (net tax, ITCs), PST/RST, QST.
+- **Bank:** reconciliation report, outstanding items.
+- **Jobs:** job profit (exists), WIP schedule (exists, now tied to the GL), committed cost, budget vs
+  actual.
+- **Payroll:** payroll journal / register, remittance summary (from the provider's run).
+- **Audit:**
+  - entries by user and date;
+  - changes after close (refused writes log, exists);
+  - reversals;
+  - the hash-chain verification (exists in HQ).
+
+## KPIs (dashboard)
+
+The KPIs are below. Each is drillable to the entries behind it.
+- Gross margin % by month and by job type.
+- Revenue per labour hour.
+- Backlog (signed, not yet billed).
+- Working capital and the current ratio.
+- DSO (exists) and DPO.
+- Cash runway.
+- Overhead recovery vs break-even (`reports.js` break-even exists).
+- Over/under billing.
+- Holdback outstanding.
+- Tax owing.
+
+## Phases
+
+1. **Ledger core.** The chart of accounts (import from QuickBooks), the tables, posting engine,
+   invoices/payments/bills posting, and trial balance, P&L, balance sheet and GL detail. Shadow mode:
+   it posts, but QuickBooks stays the books.
+2. **AP and bank.** Bill payments and cheque runs, AP aging, bank/card accounts, statement import and
+   reconciliation.
+3. **Tax and period close.** GST/HST and PST/RST returns, year-end close, budgets, comparatives.
+4. **Payroll posting and KPIs.** Payroll runs from the provider (Wagepoint/Payworks) post to the GL;
+   the KPI dashboard.
+5. **Cut-over.** A month of parallel running, the trial balances reconciled, opening balances
+   confirmed by the accountant, then QuickBooks becomes optional.
+
+Each phase ships behind the `books` module switch, with unit tests for every posting rule (balanced,
+right accounts, tax and holdback) and server tests for the trigger, RLS and period lock.
+
+## Questions for the accountant
+
+1. Chart of accounts: import QuickBooks' as-is, or start from a standard contractor chart and map?
+2. Revenue recognition for fixed-price jobs: percentage-of-completion (WIP entries monthly) or completed
+   contract? Fishtape computes both today.
+3. Holdback: separate receivable/payable accounts (recommended), or a memo?
+4. Payroll: post summary entries from the provider's journal, or per employee?
+5. Inventory: perpetual (stock moves post) or periodic (count adjustments only)?
+6. The cut-over date and who signs off the opening balances.

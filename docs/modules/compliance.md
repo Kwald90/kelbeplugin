@@ -51,6 +51,9 @@ The office and the crew track each permit from application to close, book rough-
 - Sibling modules: [security](security.md) (shares the checklist editor), [employees](employees.md) (licences), [jobs](jobs.md), [safety](safety.md)
 
 ## Known gaps / next upgrades
+
+- Since 2026-12-01 recording an inspection as passed/partial checks the job's photo checklists for that type
+  (client `inspectionShortfalls`, server `photoProofGate` → 409 `photos_missing`); see [field/photo-proof.md](../field/photo-proof.md).
 - Permits on new jobs: ask "Does this job need a permit?", pick the authority (City of Winnipeg inside the city, Manitoba Hydro outside), list the needed inspections and remind when each is due; today the authority is by province only (docs/BACKLOG.md:144; docs/releases/gap-analysis-2026-10.md:156-165). Inspection deadline figures are VERIFY.
 - WCB, insurance and a compliance calendar: certificate PDFs, sending a packet to a GC, subcontractor clearance letters, T5018 (docs/releases/gap-analysis-2026-10.md:143-155).
 - The code book card shows "check edition" when a province's adopted edition is not confirmed (`adoption.verify`, electrical-app/js/lib/cec/provinces.js; shown at electrical-app/js/modules/compliance.js:319).

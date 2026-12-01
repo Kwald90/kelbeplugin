@@ -21,6 +21,8 @@ import {
 } from '../../services/walkthrough-media.js';
 
 const tags = ['walkthroughs'];
+/** AI transcriptions per company per 24 hours (master rule C.3: anything that spends AI credits has a cap). */
+const transcribePerDay = () => Math.max(1, Number.parseInt(process.env.WALKTHROUGH_TRANSCRIBE_PER_DAY || '20', 10) || 20);
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const uuidParam = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
 
@@ -122,6 +124,16 @@ export default async function walkthroughMediaRoutes(app, { db, config }) {
       if (!r) return null;
       if (!r.output_file && !r.original_file) throw new ApiError(409, 'no_video', 'There is no stored video to transcribe.');
       if (r.transcribe_status === 'processing') return r; // already queued; just report it
+      // AI spend needs a cap as well as a signed-in member (master rule C.3): transcriptions per company
+      // per 24 h, WALKTHROUGH_TRANSCRIBE_PER_DAY (default 20). The lock serialises two taps racing.
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext($1 || ':wt-transcribe'))", [p.tenantId]);
+      const used = (await tx.query(
+        "SELECT count(*)::int AS n FROM jobs_queue WHERE tenant_id = $1 AND kind = 'walkthrough_transcribe' AND created_at > now() - interval '24 hours'",
+        [p.tenantId])).rows[0].n;
+      const cap = transcribePerDay();
+      if (used >= cap) {
+        throw new ApiError(429, 'transcribe_limit', `Your company has used its ${cap} AI transcriptions for the last 24 hours. Try again tomorrow, or ask Fishtape support to raise the limit.`);
+      }
       const updated = (await tx.query(
         "UPDATE walkthrough_media SET transcribe_status = 'processing', transcribe_error = NULL, updated_at = now() WHERE id = $1 RETURNING *",
         [req.params.id])).rows[0];

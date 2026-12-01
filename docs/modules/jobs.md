@@ -6,6 +6,9 @@ The job list and the job page: status, crew, contract, money, change orders and 
 Jobs is the record most other screens point at (schedule, time, materials, tickets, drawings, invoices). The office creates and edits jobs; crew open them read-mostly for the address, crew, notes and their own work. It is the reference screen for the Apple-style flow in [the flow guide](../ux/flow-guide.md). Changing status to complete or invoiced runs the final-billing checklist, and the server refuses `invoiced` without it.
 
 ## Screens
+
+- `#/jobs/<id>?tab=photos` (`&req=<id>` opens one): photo checklists, see [field/photo-proof.md](../field/photo-proof.md).
+  Code: `js/lib/photo-proof-ui.js` (`jobPhotosSection`), rules `js/lib/photo-proof.js`; collection `photoRequirements`.
 - `#/jobs` : list with search and segments Active, Leads, Closed, All; Active groups by status with the "Working on" job pinned (jobs.js:290)
 - `#/jobs?status=<status>` : opens the list on one exact status (links from Import and reports, jobs.js:294)
 - `#/jobs?new=1` : opens the new-job form (managers, jobs.js:360)
