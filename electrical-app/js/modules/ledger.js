@@ -1,9 +1,12 @@
 // Accounting (#/ledger): Fishtape's general ledger (docs/releases/accounting-gl.md, docs/modules/ledger.md).
 //   #/ledger            Overview: turn the ledger on; once on, the headline numbers and posting problems
+//   #/ledger/pay        AP aging; pay bills by cheque or EFT, print cheques and remittances, void (lib/ledger-ops-ui.js)
+//   #/ledger/bank[/id]  reconcile bank and card accounts to statements (import, match, tick, finish)
+//   #/ledger/tax        GST/HST, PST and QST returns: preview, file, record payment, undo the latest
 //   #/ledger/reports    trial balance, profit and loss, balance sheet, account detail (CSV and print)
 //   #/ledger/journal    every entry, newest first; manual journal entries and reversals
 //   #/ledger/accounts   the chart of accounts; add, edit, import QuickBooks' Account List
-//   #/ledger/setup      start date, opening balances from a QuickBooks trial balance, re-post everything
+//   #/ledger/setup      start date, year-end close, opening balances from a QuickBooks trial balance, re-post everything
 // The ledger lives on the server (/api/v1/ledger). Nothing here is computed from the store or works
 // offline, and the demo shows an empty state without calling the API. Amounts are integer cents;
 // signed cents are debit-positive. Anything that posts (turning it on, manual entries, reversals,
@@ -12,9 +15,10 @@ import { TYPE_LABEL, ACCOUNT_TYPES, manualEntryProblems, typeFromQuickBooks, par
 import { rowsFromBuffer, toCSV } from '../lib/csv.js';
 import { loadCss } from '../lib/planning-ui.js';
 import { summary, note, card, plural } from '../lib/money-ui.js';
+import { MFA_TEXT, accountLabel, errorText, get, send, once, put, loadingRow, loadFailed, dateInput, notOnYet, accountOptions, printAlone } from '../lib/ledger-ui.js';
+import { payBillsTab, bankTab, taxTab, yearEndBlock } from '../lib/ledger-ops-ui.js';
 
-const API = '/api/v1/ledger';
-export const MFA_TEXT = 'Turn on and verify two-step sign-in first (Account)';
+export { MFA_TEXT, accountLabel, errorText };
 const FILE_TYPES = '.csv,.tsv,.txt,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MAX_FILE = 10 * 1024 * 1024;
 
@@ -44,7 +48,7 @@ export default {
     const draw = () => {
       const body = h('div', { class: 'lg-body' }, loadingRow(ui));
       ui.clear(host).append(shell(
-        h('div', { class: 'lg-seg' }, ui.segmented(TABS.map(({ id, label }) => ({ id, label })), tab, (id) => ctx.nav(TABS.find((t) => t.id === id).href), { label: 'Accounting section' })),
+        h('nav', { class: 'lg-seg', 'aria-label': 'Accounting section' }, ui.tabs(TABS.map(({ id, label }) => ({ id, label })), tab, (id) => ctx.nav(TABS.find((t) => t.id === id).href))),
         body));
       const env = { status: null, redraw: draw, live: () => alive && body.isConnected };
       get(ctx, '/status').then((status) => {
@@ -61,12 +65,15 @@ export default {
 
 const TABS = [
   { id: 'overview', label: 'Overview', href: '#/ledger' },
+  { id: 'pay', label: 'Pay bills', href: '#/ledger/pay' },
+  { id: 'bank', label: 'Bank', href: '#/ledger/bank' },
+  { id: 'tax', label: 'Tax', href: '#/ledger/tax' },
   { id: 'reports', label: 'Reports', href: '#/ledger/reports' },
   { id: 'journal', label: 'Journal', href: '#/ledger/journal' },
   { id: 'accounts', label: 'Accounts', href: '#/ledger/accounts' },
   { id: 'setup', label: 'Setup', href: '#/ledger/setup' },
 ];
-const DRAW = { overview: overviewTab, reports: reportsTab, journal: journalTab, accounts: accountsTab, setup: setupTab };
+const DRAW = { overview: overviewTab, pay: payBillsTab, bank: bankTab, tax: taxTab, reports: reportsTab, journal: journalTab, accounts: accountsTab, setup: setupTab };
 
 // ---- pure helpers (tests/ledger-ui.test.mjs) ----------------------------------------------------
 
@@ -89,16 +96,10 @@ export function fiscalYearStart(day, mmdd) {
   return start <= day ? start : `${y - 1}-${md}`;
 }
 
-/** An account as people read it: '1200 Accounts receivable'. Reports may send the object or a name. */
-export function accountLabel(a) {
-  if (a == null) return '';
-  if (typeof a !== 'object') return String(a);
-  return [a.number, a.name].filter(Boolean).join(' ');
-}
 const accountIdOf = (a) => (a && typeof a === 'object' ? a.id || null : null);
 
-export const SOURCE_LABEL = { invoice: 'Invoice', payment: 'Payment', bill: 'Bill', billpay: 'Bill paid', manual: 'Manual', opening: 'Opening', reversal: 'Reversal', yearend: 'Year end', other: 'Other' };
-const SOURCE_TONE = { invoice: 'info', payment: 'success', bill: 'warning', billpay: 'success', manual: 'accent', opening: 'neutral', reversal: 'danger', yearend: 'neutral', other: 'neutral' };
+export const SOURCE_LABEL = { invoice: 'Invoice', payment: 'Payment', bill: 'Bill', billpay: 'Bill paid', cheque: 'Cheque', bankline: 'Bank', taxreturn: 'Tax return', taxpay: 'Tax paid', manual: 'Manual', opening: 'Opening', reversal: 'Reversal', yearend: 'Year end', other: 'Other' };
+const SOURCE_TONE = { invoice: 'info', payment: 'success', bill: 'warning', billpay: 'success', cheque: 'success', bankline: 'neutral', taxreturn: 'accent', taxpay: 'success', manual: 'accent', opening: 'neutral', reversal: 'danger', yearend: 'neutral', other: 'neutral' };
 /** What posted an entry: an entry that reverses another is a Reversal, whatever its source. */
 export function sourceKind(entry) {
   if (entry?.reverses) return 'reversal';
@@ -111,6 +112,9 @@ export function sourceHref(source) {
   if (!id) return null;
   if (k === 'invoice') return `#/invoices/${id}`;
   if (k === 'bill' || k === 'billpay') return `#/purchasing/bills/${id}`;
+  if (k === 'cheque') return '#/ledger/pay';
+  if (k === 'bankline') return '#/ledger/bank';
+  if (k === 'taxreturn' || k === 'taxpay') return '#/ledger/tax';
   return null;
 }
 /** 'Invoice 1042' for a source, using the synced record's number when this device has it. */
@@ -139,12 +143,6 @@ export function syncText(r) {
   const parts = [`${n(r?.posted)} posted`, `${n(r?.reversed)} reversed`, `${n(r?.unchanged)} unchanged`];
   if (n(r?.problems)) parts.push(plural(n(r.problems), 'problem'));
   return parts.join(', ');
-}
-/** The toast for a failed call. */
-export function errorText(e, what = 'That') {
-  if (e?.code === 'mfa_required') return MFA_TEXT;
-  if (e?.code === 'offline' || e?.status === 0) return `${what} needs a connection. Try again when you are online.`;
-  return e?.message || `${what} did not work.`;
 }
 
 const cellText = (v) => String(v ?? '').trim();
@@ -287,44 +285,9 @@ export function reportCsv(model) {
 
 // ---- small UI helpers -----------------------------------------------------------------------------
 
-const get = (ctx, path) => ctx.app.api.get(`${API}${path}`);
-/** A call that changes something: toasts its own failure (and marks the error so it isn't toasted twice). */
-async function send(ctx, method, path, body, what) {
-  try { return await ctx.app.api[method](`${API}${path}`, body); } catch (e) {
-    ctx.ui.toast(errorText(e, what), 'error', 5000);
-    if (e && typeof e === 'object') e.shown = true;
-    throw e;
-  }
-}
-/** A click handler that runs once at a time and disables its button meanwhile (no double posting). */
-function once(ui, fn) {
-  let running = false;
-  return async (e) => {
-    if (running) return;
-    running = true;
-    const btn = e?.currentTarget instanceof HTMLElement ? e.currentTarget : null;
-    if (btn) btn.disabled = true;
-    try { await fn(e); } catch (err) { if (!err?.shown) ui.toast(err?.message || 'That did not work.', 'error', 5000); } finally {
-      running = false;
-      if (btn) btn.disabled = false;
-    }
-  };
-}
-/** Element.append, minus null/false children and with arrays flattened (append would print "null"). */
-const put = (el, ...kids) => { el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false)); return el; };
 const today = (ui) => ui.today();
 const fmt = (ui, c) => ui.fmtMoney(c);
-const loadingRow = (ui) => ui.listGroup({}, ui.listRow({ title: 'Loading…', chevron: false }));
-function loadFailed(ui, e, retry) {
-  const missing = e?.status === 404;
-  return ui.h('div', null,
-    note(ui, missing ? 'Accounting is not available on your company’s server yet.' : errorText(e, 'Loading the ledger'), { tone: 'warning' }),
-    missing ? null : ui.button('Try again', { icon: 'redo', onClick: retry }));
-}
-/** A date input for listRow accessories. */
-const dateInput = (ui, name, value, label, onChange) => ui.h('input', { type: 'date', class: 'mx-inline', name, value: value || '', 'aria-label': label, onChange: onChange ? (e) => onChange(e.target.value) : null });
 const sortedAccounts = (list) => sortAccounts(list || []);
-const notOnYet = (ctx) => ctx.ui.empty({ icon: 'book', title: 'The ledger is off', text: 'Turn it on from Overview first.', action: ctx.ui.button('Overview', { variant: 'primary', href: '#/ledger' }), compact: true });
 
 // ---- overview -----------------------------------------------------------------------------------
 
@@ -513,13 +476,6 @@ function reportsTab(body, ctx, env) {
   load();
 }
 
-function accountOptions(h, accounts, selected) {
-  return ACCOUNT_TYPES.map((t) => {
-    const list = accounts.filter((a) => a.type === t);
-    return list.length ? h('optgroup', { label: TYPE_LABEL[t] }, list.map((a) => h('option', { value: a.id, selected: a.id === selected }, `${accountLabel(a)}${a.active === false ? ' (inactive)' : ''}`))) : null;
-  });
-}
-
 function balancedMark(ui, balanced, model) {
   if (balanced == null) return null;
   const { h } = ui;
@@ -561,8 +517,7 @@ function printReport(ui, model, company) {
         : h('tr', { class: `lg-${r.kind}` }, r.cells.map((c, i) => h('td', { class: model.columns[i].align === 'right' ? 'right' : null }, val(c)))))))),
     model.balanced == null ? null : h('p', { class: 'doc-small' }, model.balanced ? 'Balanced.' : 'Out of balance.'),
     h('p', { class: 'doc-small' }, `Printed ${ui.fmtDateTime(new Date().toISOString())}`));
-  // doc-view is heavy (tax, store, integrations): load it only to print.
-  import('../lib/doc-view.js').then(({ printNode }) => printNode(node)).catch(() => ui.toast('Printing is not available here.', 'error'));
+  printAlone(ui, node);
 }
 
 // ---- journal ------------------------------------------------------------------------------------
@@ -587,6 +542,7 @@ function journalTab(body, ctx, env) {
   }).catch((err) => { if (env.live()) ui.clear(listHost).append(note(ui, errorText(err, 'Loading the journal'), { tone: 'warning' })); });
 }
 
+const OPEN_LABEL = { invoice: 'Open the invoice', bill: 'Open the bill', billpay: 'Open the bill', cheque: 'Pay bills', bankline: 'Bank', taxreturn: 'Tax returns', taxpay: 'Tax returns' };
 let entrySeq = 0;
 /** One entry: a button that opens its lines in place (account, debit, credit) and its actions. */
 function entryRow(ctx, e, byId, env) {
@@ -604,7 +560,7 @@ function entryRow(ctx, e, byId, env) {
         h('td', { class: 'right num' }, l.creditCents ? fmt(ui, l.creditCents) : '')))))),
     h('p', { class: 'lg-muted lg-entry-meta' }, [e.postedByName ? `Posted by ${e.postedByName}` : 'Posted automatically', e.createdAt ? ui.fmtDateTime(e.createdAt) : null, e.reversedBy ? 'Reversed' : null].filter(Boolean).join(' · ')),
     h('div', { class: 'lg-entry-actions' },
-      href ? ui.button(String(e.source).startsWith('invoice:') ? 'Open the invoice' : 'Open the bill', { size: 'sm', href }) : null,
+      href ? ui.button(OPEN_LABEL[kind] || 'Open', { size: 'sm', href }) : null,
       canReverse(e) ? ui.button('Reverse', { size: 'sm', variant: 'danger', icon: 'undo', onClick: once(ui, () => reverseEntry(ctx, e, env)) }) : null));
   const head = h('button', {
     type: 'button', class: 'lg-entry-head', 'aria-expanded': 'false', 'aria-controls': id,
@@ -811,6 +767,7 @@ function setupTab(body, ctx, env) {
       ui.listRow({ icon: 'book', tone: 'teal', title: 'Accounts', value: String(s.accountCount ?? 0), href: '#/ledger/accounts' }),
       ui.listRow({ icon: 'list', tone: 'gray', title: 'Journal entries', value: String(s.entryCount ?? 0), href: '#/ledger/journal' }),
       ui.listRow({ icon: 'lock', tone: 'orange', title: 'Books closed through', value: s.booksThrough ? ui.fmtDate(s.booksThrough) : 'Not closed', href: '#/books' })),
+    yearEndBlock(ctx, env),
     openingBlock(ctx, env),
     repostBlock(ctx, env));
 }

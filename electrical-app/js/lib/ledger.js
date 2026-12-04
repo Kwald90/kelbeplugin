@@ -38,6 +38,9 @@ export const DEFAULT_CHART = [
   { number: '2100', name: 'GST/HST payable', type: 'liability', key: 'tax.gst' },
   { number: '2110', name: 'PST / RST payable', type: 'liability', key: 'tax.pst' },
   { number: '2120', name: 'QST payable', type: 'liability', key: 'tax.qst' },
+  { number: '2130', name: 'GST/HST owing (filed returns)', type: 'liability', key: 'tax.remit.gst' },
+  { number: '2140', name: 'PST owing (filed returns)', type: 'liability', key: 'tax.remit.pst' },
+  { number: '2150', name: 'QST owing (filed returns)', type: 'liability', key: 'tax.remit.qst' },
   { number: '2200', name: 'Customer deposits', type: 'liability', key: 'deposits' },
   { number: '2300', name: 'Wages payable', type: 'liability', key: 'wages.payable' },
   { number: '2310', name: 'Source deductions payable', type: 'liability', key: 'payroll.remit' },
@@ -218,14 +221,20 @@ function spread(lines, cents) {
   });
 }
 
-/** Paying a bill (status paid): Dr Accounts payable, Cr what paid it (bank unless the bill says). */
+/**
+ * Paying a bill (status paid): Dr Accounts payable, Cr what paid it (bank unless the bill says), on
+ * the payment's date (`payment.date`, set by Mark paid). A bill paid in a payment run (a cheque or EFT
+ * from Accounting → Pay bills, `payment.paymentId`) posts nothing here: the run posted one entry for
+ * the whole cheque (source 'cheque:<id>'), so the bank line matches the bank statement.
+ */
 export function postBillPayment(b) {
   if (!b || b.kind === 'receipt' || b.status !== 'paid') return null;
+  if (b.payment?.paymentId) return null;
   const total = billTotals(b).totalCents;
   if (!total) return null;
   const base = { vendorId: b.vendorId || null };
   return {
-    date: day(b.paidOn) || day(b.paidAt) || day(b.updatedAt) || day(b.date),
+    date: day(b.payment?.date) || day(b.paidOn) || day(b.paidAt) || day(b.updatedAt) || day(b.date),
     memo: `Paid bill${b.number ? ` ${b.number}` : ''}`,
     lines: compact([dr('ap', total, base), cr(PAID_WITH_KEY[b.paidWith] || 'bank', total, base)]),
   };
@@ -284,7 +293,9 @@ export function trialBalance(accounts, lines, { asOf = null } = {}) {
 
 /** Income statement for a period: income, cost of sales, gross profit, expenses, net income (positive = profit). */
 export function profitAndLoss(accounts, lines, { from, to }) {
-  const bal = balances(lines, { from, to });
+  // A year-end close moves the year's income and expenses to retained earnings; the statement for that
+  // year still shows them (closing entries, and their reversals, carry source 'yearend').
+  const bal = balances(lines.filter((l) => l.source !== 'yearend'), { from, to });
   const section = (type) => {
     const rows = sortAccounts(accounts.filter((a) => a.type === type)).map((a) => ({ account: a, cents: natural(a, bal.get(a.id) || 0) })).filter((r) => r.cents);
     return { rows, totalCents: rows.reduce((s, r) => s + r.cents, 0) };

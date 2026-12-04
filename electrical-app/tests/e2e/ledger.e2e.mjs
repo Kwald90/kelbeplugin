@@ -4,7 +4,9 @@
 //     invoice, payment and bill go up by sync push before the ledger is on; then the owner turns the
 //     ledger on from the first of the month (Overview), reads the headline numbers, the trial balance,
 //     profit and loss, balance sheet and an account's detail, posts and reverses a manual journal
-//     entry, reads the chart, and imports opening balances from a trial-balance CSV (Setup).
+//     entry, reads the chart, and imports opening balances from a trial-balance CSV (Setup); pays the
+//     bill by cheque (Pay bills), reconciles the bank to a statement (Bank), and previews the month's
+//     GST/HST return (Tax).
 //   then the same owner at phone width (390 x 844): no screen scrolls sideways.
 // No browser console errors or uncaught exceptions anywhere.
 //
@@ -304,7 +306,7 @@ try {
   });
 
   await step('Reports: trial balance, profit & loss, balance sheet, account detail', async () => {
-    await own.evaluate('document.querySelector("main .lg-seg .segment[data-id=reports]").click(); true');
+    await own.click('Reports', 'main .lg-seg');
     await own.waitFor('location.hash.startsWith("#/ledger/reports") && !!document.querySelector("main .lg-report h2")', 'the trial balance');
     if (await own.evaluate('document.querySelector("main .lg-report h2").textContent') !== 'Trial balance') throw new Error('not the trial balance');
     await own.waitFor('!!document.querySelector("main .lg-balanced.is-ok")', 'Balanced on the trial balance');
@@ -391,7 +393,7 @@ try {
   });
 
   await step('Accounts: the chart grouped by type', async () => {
-    await own.evaluate('document.querySelector("main .lg-seg .segment[data-id=accounts]").click(); true');
+    await own.click('Accounts', 'main .lg-seg');
     await own.waitFor('location.hash.startsWith("#/ledger/accounts") && document.querySelectorAll("main .lg-chart").length >= 6', 'the chart');
     const heads = await own.evaluate('[...document.querySelectorAll("main .lg-chart")].map((g) => g.querySelector(".ios-group-header, header, h2, h3")?.textContent || g.textContent.slice(0, 30))');
     const want = ['Assets', 'Liabilities', 'Equity', 'Income', 'Cost of sales', 'Expenses'];
@@ -433,6 +435,86 @@ try {
     return `opening dated ${dateVal}: ${J(pv)}; TB ${total[1]} = ${total[2]}, bank ${bank[1]}`;
   });
 
+  await step('Pay bills: aging, tick NED-77, pay by cheque, void-proof register', async () => {
+    await own.click('Pay bills', 'main .lg-seg');
+    await own.waitFor('location.hash.startsWith("#/ledger/pay") && !!document.querySelector("main [data-bill=bill-e2e]")', 'the open bill');
+    const k = await tiles(own);
+    if (k['Owed to suppliers'] !== await money(BILL_TOTAL, true)) throw new Error(`aging tiles ${J(k)}`);
+    const firstNo = await own.evaluate('document.querySelector("main input[name=firstNumber]").value');
+    if (firstNo !== '1') throw new Error(`first cheque number ${firstNo}`);
+    await own.fill('main input[name=firstNumber]', 1001);
+    await own.evaluate('document.querySelector("main [data-bill=bill-e2e] input[type=checkbox]").click(); true');
+    const tot = await own.evaluate('document.querySelector("main .lg-pay-total").textContent');
+    if (!tot.includes(await money(BILL_TOTAL))) throw new Error(`selection total: ${tot}`);
+    await noStray(own, 'Pay bills');
+    await own.shot('l14-pay-bills');
+    await own.click('Pay selected bills', 'main');
+    await own.waitFor('!!document.querySelector("[role=dialog]")', 'the confirm dialog');
+    await own.click('Pay', '[role=dialog]');
+    await own.waitFor('[...document.querySelectorAll("[role=dialog]")].some((d) => d.getAttribute("aria-label") === "Bills paid")', 'the result sheet');
+    await own.shot('l15-bills-paid');
+    await own.click('Done', '[role=dialog]');
+    const pm = await row("SELECT number, method, status, amount_cents::int AS c FROM gl_payments WHERE tenant_id = $1", [tg]);
+    if (pm.length !== 1 || String(pm[0].number) !== '1001' || pm[0].method !== 'cheque' || pm[0].status !== 'issued' || pm[0].c !== BILL_TOTAL) throw new Error(`gl_payments ${J(pm)}`);
+    const b = (await row("SELECT data->>'status' AS s, data->'payment'->>'number' AS n FROM bills WHERE tenant_id = $1 AND id = 'bill-e2e'", [tg]))[0];
+    if (b.s !== 'paid' || b.n !== '1001') throw new Error(`bill ${J(b)}`);
+    const e = await row("SELECT count(*)::int AS n FROM gl_entries WHERE tenant_id = $1 AND source LIKE 'cheque:%'", [tg]);
+    if (e[0].n !== 1) throw new Error(`${e[0].n} cheque entries`);
+    await own.waitFor('/Nothing to pay/.test(document.querySelector("main").textContent) && /1001/.test(document.querySelector("main").textContent)', 'the emptied list and the register');
+    return `cheque 1001 for ${await money(BILL_TOTAL)}; bill paid; one cheque entry`;
+  });
+
+  await step('Bank: reconcile the chequing account to a statement; finish when the difference is zero', async () => {
+    const bankId = (await row("SELECT id FROM gl_accounts WHERE tenant_id = $1 AND key = 'bank'", [tg]))[0].id;
+    const bal = (await row('SELECT COALESCE(sum(l.cents), 0)::int AS c FROM gl_lines l WHERE l.tenant_id = $1 AND l.account_id = $2', [tg, bankId]))[0].c;
+    if (bal !== PAID + 250000 - BILL_TOTAL) throw new Error(`bank balance ${bal}`);
+    await own.click('Bank', 'main .lg-seg');
+    await own.waitFor(`location.hash.startsWith("#/ledger/bank") && !!document.querySelector("main [data-account='${bankId}']")`, 'the bank account row');
+    await own.evaluate(`document.querySelector("main [data-account='${bankId}']").click(); true`);
+    await own.waitFor('!!document.querySelector("[role=dialog] input[name=statementBalance]")', 'the statement sheet');
+    await own.fill('[role=dialog] input[name=statementDate]', today);
+    await own.fill('[role=dialog] input[name=statementBalance]', (bal / 100).toFixed(2));
+    await own.click('Start', '[role=dialog]');
+    await own.waitFor('/^#\\/ledger\\/bank\\/.+/.test(location.hash) && !!document.querySelector("main .lg-tick")', 'the reconciliation');
+    const off = await own.evaluate('document.querySelector("main .action-bar [data-primary=ledger-rec-finish]").textContent.trim()');
+    if (!/^Off by/.test(off)) throw new Error(`before ticking the bar says ${J(off)}`);
+    for (let i = 0; i < 4; i++) {
+      const left = await own.evaluate('[...document.querySelectorAll("main .lg-tick input[type=checkbox]")].filter((c) => !c.checked).length');
+      if (!left) break;
+      await own.click('Tick all', 'main');
+      await sleep(600);
+    }
+    await own.waitFor('document.querySelector("main .action-bar [data-primary=ledger-rec-finish]").textContent.trim() === "Finish"', 'a zero difference');
+    await noStray(own, 'the reconciliation');
+    await own.shot('l16-rec-balanced');
+    await own.click('Finish', 'main .action-bar');
+    await own.waitFor('!!document.querySelector("main .lg-balanced.is-ok")', 'Reconciled');
+    const r = await row("SELECT status, statement_cents::int AS s, cleared_cents::int AS c FROM gl_recs WHERE tenant_id = $1", [tg]);
+    if (r.length !== 1 || r[0].status !== 'done' || r[0].s !== bal || r[0].c !== bal) throw new Error(`gl_recs ${J(r)}`);
+    const n = (await row('SELECT count(*)::int AS n FROM gl_cleared WHERE tenant_id = $1', [tg]))[0].n;
+    await own.shot('l17-rec-done');
+    return `statement ${await money(bal)}; ${n} lines cleared; reconciled`;
+  });
+
+  await step('Tax: the GST/HST return for this month so far (preview; it files once the month ends)', async () => {
+    await own.click('Tax', 'main .lg-seg');
+    await own.waitFor('location.hash.startsWith("#/ledger/tax") && !!document.querySelector("main select[name=kind]")', 'the tax tab');
+    await own.fill('main input[name=from]', first);
+    await own.fill('main input[name=to]', today);
+    await own.waitFor('!!document.querySelector("main .lg-table tr.lg-grand")', 'the return lines');
+    await own.waitFor(`(() => { const t = [...document.querySelectorAll("main .lg-table tbody tr")].map((r) => r.textContent); return t.some((x) => x.startsWith("105")); })()`, 'line 105');
+    const lines = await own.evaluate('[...document.querySelectorAll("main .lg-table tbody tr")].map((r) => [...r.children].map((c) => c.textContent.trim()))');
+    const get = (no) => lines.find((l) => l[0] === no)?.[2];
+    if (get('105') !== await money(GST)) throw new Error(`line 105 ${get('105')} (${J(lines)})`);
+    if (get('108') !== await money(BILL_GST)) throw new Error(`line 108 ${get('108')} (${J(lines)})`);
+    if (get('109') !== await money(GST - BILL_GST)) throw new Error(`line 109 ${get('109')} (${J(lines)})`);
+    const btn = await own.evaluate('[...document.querySelectorAll("main button")].find((b) => /period has not ended|File this return/.test(b.textContent))?.textContent.trim()');
+    if (!/period has not ended/.test(btn || '') && today.slice(8) !== '01') throw new Error(`file button: ${btn}`);
+    await noStray(own, 'Tax');
+    await own.shot('l18-tax-preview');
+    return `105 ${get('105')}, 108 ${get('108')}, 109 ${get('109')}`;
+  });
+
   await step('phone width (390 px): no screen scrolls sideways', async () => {
     await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     const out = [];
@@ -445,6 +527,9 @@ try {
       ['#/ledger/journal', 'main .lg-entry'],
       ['#/ledger/accounts', 'main .lg-chart'],
       ['#/ledger/setup', 'main .lg-steps'],
+      ['#/ledger/pay', 'main .lg-kpis'],
+      ['#/ledger/bank', 'main .ios-row'],
+      ['#/ledger/tax', 'main select[name=kind]'],
     ];
     const bad = [];
     for (const [hash, ready] of views) {

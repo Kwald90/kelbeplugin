@@ -30,8 +30,21 @@ Defaults chosen:
   Stripe clearing, net of fees.
 - Paid bills post Accounts payable → bank on the date they were paid.
 
-Next phases: bill payments and cheque runs, AP aging, bank reconciliation, GST/HST and PST returns,
-year-end close, payroll posting, budgets.
+**Phases 2 and 3 built 2026-12-04 (v0.30.0)**, except budgets and comparatives:
+- Pay bills: AP aging, cheque and EFT runs (one payment per supplier, entry source `cheque:<id>`),
+  printed cheques and remittances, void (reverses the entry, reopens the bills). While QuickBooks
+  Online is connected it pays the bills and the run is refused.
+- Bank reconciliation for any balance sheet account: statement import (CSV, OFX/QFX), auto-match
+  by amount within 10 days, ticks, record bank fees and interest from statement lines, finish at
+  zero difference, reopen the latest.
+- GST/HST, PST and QST returns from the tax account balances (GST/HST lines 101, 105, 108, 109),
+  filing posts the net to 2130/2140/2150, payment or refund posts from the bank, optional book lock.
+- Year-end close: income and expenses closed to retained earnings on the fiscal year end, optional
+  book lock, reopen with a reason.
+- Migration 0190; routes in `server/src/routes/v1/ledger-ops.js`; rules in
+  `electrical-app/js/lib/ledger-ops.js`; screens in `electrical-app/js/lib/ledger-ops-ui.js`.
+
+Next: budgets and comparatives, payroll posting (phase 4), then cut-over.
 
 ## Principles
 

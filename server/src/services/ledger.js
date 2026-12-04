@@ -50,9 +50,11 @@ async function openDate(tx, date) {
 
 /**
  * Post one entry. lines: [{ key | accountId, cents (debit +), jobId, clientId, vendorId, memo }].
- * Throws ApiError 422 when a key has no account or the lines don't balance.
+ * Throws ApiError 422 when a key has no account or the lines don't balance. A date in the closed
+ * period moves to the first open day, except with exactDate (the year-end close and its reopening,
+ * which belong on the year's last day whatever is closed).
  */
-export async function postEntry(tx, { date, memo = '', source, reverses = null, lines, postedBy = null, actor = 'system', keys = null }) {
+export async function postEntry(tx, { date, memo = '', source, reverses = null, lines, postedBy = null, actor = 'system', keys = null, exactDate = false }) {
   const byKey = keys || await accountsByKey(tx);
   const resolved = compact(lines).map((l) => {
     const accountId = l.accountId || byKey.get(l.key);
@@ -60,7 +62,7 @@ export async function postEntry(tx, { date, memo = '', source, reverses = null, 
     return { ...l, accountId };
   });
   if (resolved.length < 2 || sumCents(resolved) !== 0) throw new ApiError(422, 'ledger_unbalanced', 'The entry does not balance.');
-  const d = await openDate(tx, date);
+  const d = exactDate ? date : await openDate(tx, date);
   const e = (await tx.query(
     'INSERT INTO gl_entries (tenant_id, date, memo, source, reverses, posted_by, actor) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, to_char(date, \'YYYY-MM-DD\') AS date',
     [tx.tenantId, d, String(memo).slice(0, 500), source, reverses, postedBy, actor])).rows[0];
@@ -69,6 +71,19 @@ export async function postEntry(tx, { date, memo = '', source, reverses = null, 
       [tx.tenantId, e.id, l.accountId, l.cents, l.jobId || null, l.clientId || null, l.vendorId || null, l.memo ? String(l.memo).slice(0, 300) : null]);
   }
   return e;
+}
+
+/**
+ * Reverse one entry (all its lines, signs flipped) under the same source. Returns the reversal, or
+ * null when it was reversed already.
+ */
+export async function reverseEntry(tx, entryId, { date = null, memo = null, postedBy = null, actor = 'user', exactDate = false } = {}) {
+  const e = (await tx.query("SELECT id, source, memo, to_char(date, 'YYYY-MM-DD') AS date FROM gl_entries WHERE tenant_id = $1 AND id = $2", [tx.tenantId, entryId])).rows[0];
+  if (!e) return null;
+  if ((await tx.query('SELECT 1 FROM gl_entries WHERE reverses = $1', [e.id])).rows[0]) return null;
+  const lines = (await tx.query('SELECT account_id, cents::bigint AS cents, job_id, client_id, vendor_id FROM gl_lines WHERE entry_id = $1', [e.id])).rows
+    .map((l) => ({ accountId: l.account_id, cents: -Number(l.cents), jobId: l.job_id, clientId: l.client_id, vendorId: l.vendor_id }));
+  return postEntry(tx, { date: date || e.date, memo: (memo || `Reversal of: ${e.memo}`).slice(0, 500), source: e.source, reverses: e.id, lines, postedBy, actor, exactDate });
 }
 
 /** The live (not reversed) entry a source posted last, with its lines by key, or null. */
@@ -166,11 +181,11 @@ export async function syncAll(tx, { who = null } = {}) {
 /** Every ledger line with its entry's date (for the reports), optionally up to a date. */
 export async function ledgerLines(tx, { to = null } = {}) {
   const { rows } = await tx.query(
-    `SELECT l.account_id, l.cents::bigint AS cents, to_char(e.date, 'YYYY-MM-DD') AS date, e.id AS entry_id, e.memo, e.source, e.seq
+    `SELECT l.id, l.account_id, l.cents::bigint AS cents, to_char(e.date, 'YYYY-MM-DD') AS date, e.id AS entry_id, e.memo, e.source, e.seq
        FROM gl_lines l JOIN gl_entries e ON e.id = l.entry_id
       WHERE l.tenant_id = $1 AND ($2::date IS NULL OR e.date <= $2::date)
       ORDER BY e.date, e.seq`, [tx.tenantId, to]);
-  return rows.map((r) => ({ accountId: r.account_id, cents: Number(r.cents), date: r.date, entryId: r.entry_id, memo: r.memo, source: r.source }));
+  return rows.map((r) => ({ id: Number(r.id), accountId: r.account_id, cents: Number(r.cents), date: r.date, entryId: r.entry_id, memo: r.memo, source: r.source }));
 }
 
 export async function ledgerAccounts(tx) {

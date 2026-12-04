@@ -21,11 +21,11 @@ const MAX_LINES = 200;
 const today = () => new Date().toISOString().slice(0, 10);
 
 const sessionOf = (p) => p?.kind === 'session' && !p.crew;
-function requireReader(req) {
+export function requireReader(req) {
   const p = req.principal;
   if (!sessionOf(p) || !p.perms.has('invoices')) throw forbidden('Accounting is for the office, signed in.');
 }
-function requireBooksAdmin(req) {
+export function requireBooksAdmin(req) {
   const p = req.principal;
   if (!sessionOf(p) || !ADMIN_ROLES.includes(p.role)) throw forbidden('Only an owner or admin can change the books.');
   if (!req.auth?.session?.mfa_verified_at) throw new ApiError(403, 'mfa_required', 'Turn on and verify two-step sign-in to change the books.', { mfa: 'enrol', link: '#/account' });

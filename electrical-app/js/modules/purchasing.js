@@ -523,7 +523,7 @@ function renderBill(root, ctx, id) {
     };
     // The one big action: enter a draft; mark an open bill paid (only without QuickBooks, 4.10).
     const primary = doc.status === 'draft' ? { label: doc.kind === 'receipt' ? 'Save receipt' : 'Enter bill', icon: 'check', onClick: enter, dataset: { primary: 'enter' } }
-      : doc.kind === 'bill' && doc.status === 'open' && !paidBy ? { label: 'Mark paid', icon: 'dollar', onClick: () => { setStatus('paid'); ui.toast('Marked paid', 'success'); }, dataset: { primary: 'paid' } }
+      : doc.kind === 'bill' && doc.status === 'open' && !paidBy ? { label: 'Mark paid', icon: 'dollar', onClick: () => { setStatus('paid', { payment: { date: ui.today(), method: 'manual' } }); ui.toast('Marked paid', 'success'); }, dataset: { primary: 'paid' } }
         : null;
     ui.clear(barHost);
     if (primary) barHost.append(ui.actionBar(primary));
@@ -548,10 +548,13 @@ function renderBill(root, ctx, id) {
       // Only for a company with QuickBooks: without it, Mark paid is the whole story.
       doc.kind === 'bill' && ['open', 'paid'].includes(doc.status) && paidBy ? h('p', { class: 'muted pu-note', dataset: { qboPaid: '1' } }, paidBy === 'quickbooks'
         ? 'Pay this bill in QuickBooks: it is marked paid here when the payment comes back.'
-        : 'Pay this bill in QuickBooks: it is marked paid here when QuickBooks sync runs again.') : null);
+        : 'Pay this bill in QuickBooks: it is marked paid here when QuickBooks sync runs again.') : null,
+      // Paid in a payment run (Accounting → Pay bills): the cheque is the payment; voiding it reopens the bill.
+      doc.status === 'paid' && doc.payment?.paymentId ? h('p', { class: 'muted pu-note', dataset: { paidByRun: '1' } },
+        `Paid by ${doc.payment.method === 'cheque' && doc.payment.number ? `cheque ${doc.payment.number}` : 'EFT'}${doc.payment.date ? ` on ${ui.fmtDate(doc.payment.date)}` : ''}. To undo it, void the payment in Accounting → Pay bills.`) : null);
     // What else can be done, and where it leads: rows under the status (Void and Delete go last, in red).
     const rows = [
-      doc.kind === 'bill' && doc.status === 'paid' && !paidBy ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Mark unpaid', onClick: () => setStatus('open') }) : null,
+      doc.kind === 'bill' && doc.status === 'paid' && !paidBy && !doc.payment?.paymentId ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Mark unpaid', onClick: () => setStatus('open', { payment: null }) }) : null,
       isLockedNow && ['open', 'paid'].includes(doc.status) && !doc.reversesId ? ui.listRow({ icon: 'undo', tone: 'blue', title: REVERSAL_ACTION.bills, onClick: credit }) : null,
       doc.status === 'void' && !isLockedNow ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Restore', subtitle: 'Back to a draft', onClick: () => setStatus('draft') }) : null,
       doc.reversesId && store.get('bills', doc.reversesId) ? ui.listRow({ icon: 'file-text', tone: 'gray', title: 'The bill it credits', href: '#/purchasing/bills/' + doc.reversesId }) : null,

@@ -2,8 +2,8 @@
    Loaded by the module (planning-ui loadCss), not index.html. */
 
 .ledger { display: flex; flex-direction: column; }
-.lg-seg { margin: 0 0 var(--s5); }
-.lg-seg .segment-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-seg { margin: 0 0 var(--s5); min-width: 0; }
+.lg-seg .tabs { max-width: 100%; }
 .lg-body { display: flex; flex-direction: column; min-width: 0; }
 .lg-muted { color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
 .lg-neg { color: var(--danger); }
@@ -73,6 +73,22 @@
 .lg-totals strong { font-variant-numeric: tabular-nums; }
 .lg-problems ul { margin: 0; padding: var(--s3) var(--s4) var(--s3) var(--s6); border-radius: var(--r-group); background: var(--danger-soft); color: var(--danger); }
 
+/* Pay bills, bank reconciliation: rows with a tick box (a <label>, so the whole row toggles) */
+.lg-tick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--s3); cursor: pointer; }
+.lg-tick input[type="checkbox"] { width: 22px; height: 22px; margin: 0; accent-color: var(--accent-fill); }
+.lg-tick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lg-tick-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); overflow: hidden; text-overflow: ellipsis; }
+.lg-tick-sub { color: var(--text-muted); font-size: var(--fs-footnote); }
+.lg-tick-amt { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lg-tick-open { display: grid; place-items: center; min-width: var(--tap); min-height: var(--tap); margin: -10px -8px -10px 0; color: var(--text-muted); }
+.lg-tick:has(input:checked) { background: var(--accent-soft, var(--fill)); }
+.lg-all { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--tap); font-size: var(--fs-subhead); cursor: pointer; }
+.lg-all input { width: 20px; height: 20px; margin: 0; }
+.lg-pay-tools { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s4); }
+.lg-pay-tools .btn { min-height: var(--tap); }
+.lg-pay-total { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); font-size: var(--fs-subhead); }
+.lg-pay-total strong { font-variant-numeric: tabular-nums; }
+
 /* Setup */
 .lg-steps { margin: 0; padding-left: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
 .lg-opening-result { display: flex; flex-direction: column; gap: var(--s3); margin: 0 0 var(--s5); }
@@ -87,6 +103,8 @@
   .lg-entry-chev { display: none; }
   .lg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lg-pickers .mx-inline { max-width: 48vw; }
+  .lg-tick { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .lg-tick-open { display: none; }
 }
 
 /* Printing a report (doc-view printNode): plain rows, totals ruled. */
@@ -100,3 +118,25 @@
 @media print {
   .lg-seg, .lg-pickers { display: none; }
 }
+
+/* Cheques on three-part stock (cheque at the top, two stubs), one per page; remittance advices. */
+.lg-cq-page { break-after: page; page-break-after: always; }
+.lg-cq-page:last-child { break-after: auto; page-break-after: auto; }
+.lg-cq { position: relative; height: 3.5in; padding: .3in .35in; box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; color: #000; }
+.lg-cq-co { display: flex; flex-direction: column; font-size: 11pt; }
+.lg-cq-co span { font-size: 9pt; }
+.lg-cq-no { position: absolute; top: .3in; right: .35in; font-size: 11pt; font-weight: 700; }
+.lg-cq-date { position: absolute; top: .75in; right: .35in; display: grid; grid-template-columns: auto auto; gap: 0 8px; align-items: baseline; }
+.lg-cq-ymd { font-size: 12pt; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.lg-cq-hint { grid-column: 2; font-size: 6pt; letter-spacing: .1em; color: #444; }
+.lg-cq-label { font-size: 7pt; color: #444; letter-spacing: .05em; }
+.lg-cq-words { position: absolute; top: 1.35in; left: .35in; right: 2in; overflow: hidden; white-space: nowrap; font-size: 10.5pt; }
+.lg-cq-amount { position: absolute; top: 1.3in; right: .35in; padding: 2px 8px; border: 1px solid #000; font-size: 12pt; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lg-cq-payee { position: absolute; top: 1.75in; left: .35in; display: flex; flex-direction: column; gap: 2px; font-size: 11pt; }
+.lg-cq-memo { position: absolute; bottom: .35in; left: .35in; font-size: 9pt; }
+.lg-cq-stub { height: 3.5in; padding: .25in .35in; box-sizing: border-box; border-top: 1px dashed #999; font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #000; overflow: hidden; }
+.lg-cq-stub-head { display: flex; justify-content: space-between; margin: 0 0 6px; font-size: 10pt; }
+.lg-cq-stub .doc-lines, .lg-cq-page .doc-lines { width: 100%; border-collapse: collapse; }
+.lg-cq-stub .doc-lines th, .lg-cq-stub .doc-lines td { padding: 2px 4px; text-align: left; }
+.lg-cq-stub .doc-lines .right, .lg-cq-page .doc-lines .right { text-align: right; font-variant-numeric: tabular-nums; }
+.lg-cq-stub tfoot th { border-top: 1px solid #000; }

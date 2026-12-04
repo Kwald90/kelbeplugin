@@ -26,7 +26,7 @@ export const LOCK_SAFE_FIELDS = {
   invoices: ['status', 'payLink', 'sentAt', 'promptPayment', 'disputes',
     'holdback.retainedByCustomerCents', 'holdback.retainedRecordedAt', 'holdback.retainedRecordedBy', 'updatedAt'],
   payments: ['stripe', 'updatedAt'],
-  bills: ['status', 'varianceAck', 'updatedAt'],
+  bills: ['status', 'payment', 'varianceAck', 'updatedAt'],
   // Hours in a closed month that no payroll run took are "late hours": they stay approvable (and an
   // off-site flag reviewable) so the next run can pay them; the hours themselves change by correction.
   timeEntries: ['approved', 'approvedAt', 'approvedBy', 'flag', 'updatedAt'],

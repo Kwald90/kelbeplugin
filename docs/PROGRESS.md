@@ -9,13 +9,22 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## Open
 
-- Accounting phases 2-5 ([design](releases/accounting-gl.md)): bill payments and cheque runs, AP aging, bank
-  reconciliation, GST/HST and PST returns, year-end close, payroll posting, budgets.
+- Accounting ([design](releases/accounting-gl.md)): budgets and comparatives, payroll posting, cut-over; cheque
+  MICR/alignment, EFT bank files, partial payments in a run.
 - Photo checklists: push notifications to the phone (needs Apple push), per-item numbering ("box 17 of 40").
 - Watch-a-worker notifications (follow one person's clock-ins, tasks and tickets).
 - HQ improvements ([hq](modules/hq.md)).
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
+
+## 2026-12-04
+
+- **Accounting: pay bills, bank reconciliation, tax returns, year-end close** ([ledger](modules/ledger.md),
+  [design](releases/accounting-gl.md)). New tabs Pay bills (AP aging, cheque/EFT runs, printed cheques and
+  remittances, void), Bank (statement import CSV/OFX, auto-match, ticks, record fees, finish/reopen) and Tax
+  (GST/HST, PST, QST returns from the ledger, file, pay, undo); year-end close in Setup. While QuickBooks Online
+  is connected it keeps paying bills. Migration 0190 (`gl_payments`, `gl_bank_lines`, `gl_recs`, `gl_cleared`,
+  `gl_tax_returns`). Owner/admin with two-step sign-in for every write, all audited. v0.30.0, production.
 
 ## 2026-12-01
 
