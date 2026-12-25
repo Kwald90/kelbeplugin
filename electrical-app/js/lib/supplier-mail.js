@@ -16,13 +16,16 @@
 // is cut to a length, and nothing is evaluated.
 
 const MAX_TEXT = 400_000;
-const MAX_LINES = 200;
+export const MAX_LINES = 200;
 
 // ---- known wholesalers ------------------------------------------------------------------------
 
 /** Canadian electrical wholesalers whose emails we recognise. `words` are matched as whole words. */
 export const SUPPLIERS = Object.freeze([
   { key: 'eecol', name: 'EECOL Electric', domains: ['eecol.com'], words: ['eecol'] },
+  { key: 'anixter', name: 'Anixter', domains: ['anixter.com'], words: ['anixter'] },
+  // No confirmed email domain: recognised by name only, so its emails always wait for a person.
+  { key: 'cobbes', name: "Cobbe's", domains: [], words: ["cobbe's", 'cobbes'] },
   { key: 'nedco', name: 'Nedco', domains: ['nedco.ca', 'nedco.com'], words: ['nedco'] },
   { key: 'guillevin', name: 'Guillevin', domains: ['guillevin.com'], words: ['guillevin'] },
   { key: 'westburne', name: 'Westburne', domains: ['westburne.ca'], words: ['westburne'] },
@@ -263,7 +266,7 @@ export function itemLine(line) {
   const description = toks.join(' ').replace(/\s+/g, ' ').trim().slice(0, 300);
   const amountCents = ext;
   const unitCents = Math.round(amountCents / qty);
-  return { qty, uom, partNo, description, unitCents, amountCents, priceText: per ? `${priceTok} /${per.toUpperCase()}` : priceTok, checked };
+  return { qty, uom, partNo, description, unitCents, amountCents, priceText: per ? `${priceTok} /${per.toUpperCase()}` : priceTok, price, per: div, checked };
 }
 
 // ---- one text -------------------------------------------------------------------------------------
@@ -387,7 +390,7 @@ const cleanNumber = (v) => {
 };
 
 /** Does it add up? lines = subtotal (when printed), subtotal + taxes = total. Sets out.addsUp. */
-function checkTotals(out) {
+export function checkTotals(out) {
   const linesCents = out.lines.reduce((s, l) => s + l.amountCents, 0);
   const taxCents = out.taxes.reduce((s, t) => s + t.cents, 0);
   const near = (a, b) => Math.abs(a - b) <= 2;

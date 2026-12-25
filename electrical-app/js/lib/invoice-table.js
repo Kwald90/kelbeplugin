@@ -1,0 +1,438 @@
+// Reads the item table of any supplier's invoice without a template per supplier
+// (docs/office/supplier-invoices.md). The table's own headings say which column is which; the
+// arithmetic (quantity x price / unit = amount) says whether each line was read right. Works on a
+// PDF (cells with their positions, server/src/email/pdf-text.js), an Excel sheet or a CSV (cells by
+// column). When a supplier's headings can't be recognised, a person says once which column is which
+// and that answer is kept for every later invoice with the same headings ("layouts").
+//
+//   pageRows / sheetRows          cells from a PDF page or a sheet -> rows: [{ cells: [{ s, x, x2 }] }]
+//   findHeader(rows, layouts)     the heading row and what each column is
+//   readTable(rows, layouts)      -> { header, lines, skipped, signature } or null
+//   solveLine(raw)                quantity, price, per (1, 100, 1000) and amount that agree
+//   readDocument({ text, rows })  text + table -> one reading, the same shape as supplier-mail.js
+//
+// Pure: no DOM, no network. File content is untrusted: text in, plain data out, every string and
+// list is cut to a length, and nothing is evaluated.
+import { parseSupplierText, checkTotals, MAX_LINES } from './supplier-mail.js';
+
+export const MAX_ROWS = 4000;
+const MAX_COLS = 60;
+
+/** What a column can hold. `num` columns only take numbers. Order is the order in the column picker. */
+export const COLUMN_ROLES = Object.freeze([
+  { id: 'partNo', label: 'Part number' },
+  { id: 'description', label: 'Description' },
+  { id: 'qty', label: 'Quantity', num: true },
+  { id: 'shipped', label: 'Quantity shipped', num: true },
+  { id: 'ordered', label: 'Quantity ordered', num: true },
+  { id: 'backordered', label: 'Quantity back-ordered', num: true },
+  { id: 'uom', label: 'Unit (EA, FT, M)' },
+  { id: 'price', label: 'Your price', num: true },
+  { id: 'per', label: 'Price is per (E, C, M)' },
+  { id: 'discount', label: 'Discount %', num: true },
+  { id: 'amount', label: 'Line total', num: true },
+  { id: 'mfrNo', label: 'Manufacturer number' },
+  { id: 'upc', label: 'UPC / barcode' },
+  { id: 'lineNo', label: 'Line number' },
+  { id: 'list', label: 'List price (not used)', num: true },
+  { id: 'date', label: 'Date' },
+  { id: 'invoiceNumber', label: 'Invoice number' },
+  { id: 'po', label: 'PO' },
+  { id: 'job', label: 'Job / project' },
+  { id: 'supplier', label: 'Supplier' },
+  { id: 'ignore', label: 'Ignore this column' },
+]);
+export const ROLE_BY_ID = Object.fromEntries(COLUMN_ROLES.map((r) => [r.id, r]));
+const isNum = (role) => Boolean(ROLE_BY_ID[role]?.num);
+
+/** Heading text as a key: lower case, no accents, letters, digits, # % / kept. */
+export const headKey = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[^a-z0-9#%/]+/g, ' ').trim().slice(0, 60);
+
+// First match wins, so the narrow headings come before the broad ones.
+const HEADINGS = [
+  ['backordered', /^(?:b ?\/? ?o|bo|b ?\/? ?o qty|qty b ?\/? ?o|back ?order(?:ed)?(?: qty| quantity)?|(?:qty|quantity) back ?order(?:ed)?|en souffrance)$/],
+  ['invoiceNumber', /^(?:invoice|inv|facture)(?: ?(?:#|no|num|number|nbr))?$|^document (?:#|no|number)$/],
+  ['date', /^(?:(?:invoice|inv|order|purchase|ship|bill) )?date$|^date (?:of )?(?:invoice|purchase|purchased|ordered|shipped)$/],
+  ['po', /^(?:customer |cust |your )?(?:p ?o|purchase order)(?: ?(?:#|no|num|number))?$/],
+  ['job', /^(?:job|project|projet|job\/project)(?: ?(?:#|no|name|number))?$/],
+  ['lineNo', /^(?:ln|line|lin|ligne|seq|#|item seq)(?: ?(?:#|no|num|number))?$/],
+  ['list', /\b(?:list|msrp|retail|suggested|catalog(?:ue)? price|book price|trade price)\b/],
+  ['discount', /^(?:disc|discount|disc %|% disc|discount %|rebate|escompte)$/],
+  ['shipped', /^(?:ship|shipped|shp|shpd|expedie|livre|(?:qty|quantity|qte|quant) (?:ship|shipped|shp|shpd|inv|invoiced|billed|delivered)|(?:ship|shipped|shp|invoiced|billed|delivered) (?:qty|quantity))$/],
+  ['ordered', /^(?:ord|ordered|commande|order qty|order quantity|(?:qty|quantity|qte|quant) (?:ord|ordered|order)|(?:ord|ordered) (?:qty|quantity))$/],
+  ['qty', /^(?:qty|quantity|quan|quant|qte|quantite|units|pcs|pieces|count)$/],
+  ['per', /^(?:per|price per|price (?:uom|um|u\/m|unit|code|basis)|p\/?u|pricing (?:unit|uom)|unit code|uop)$/],
+  ['uom', /^(?:u ?\/? ?m|uom|uofm|u of m|unit(?: of (?:measure|issue|sale))?|units? meas(?:ure)?|unite|sell(?:ing)? (?:uom|unit)|measure)$/],
+  ['amount', /^(?:ext|extd|extended|extension|amount|amt|montant|line (?:total|amount)|total(?: price| amount| cost)?|(?:ext|extd|extended) (?:price|amount|amt|cost|total)|net (?:amount|amt|total)|item total|price ext(?:ended)?|value)$/],
+  ['price', /^(?:(?:unit|net|your|sell|selling|customer|my|each|cust|invoice|unit net|net unit|contract) ?(?:price|cost|prc)|price|cost|rate|prix|prix unitaire|unit ?\$|price ?\/ ?unit|price each|cost each|unit)$/],
+  ['mfrNo', /^(?:mfr|mfg|manufacturer|manuf|vendor|oem)(?: ?(?:#|no|num|number|part|part ?#|part no|part number|cat|cat ?#|cat no|catalog|catalogue|item|code))+$|^model(?: ?(?:#|no|number))?$/],
+  ['upc', /^(?:upc|ean|barcode|bar code|gtin)(?: ?(?:#|no|code|number))?$/],
+  ['partNo', /^(?:(?:part|item|product|prod|material|stock|cat|catalog|catalogue|order|article|supplier|our|your|supplier part|customer part)(?: ?\/ ?(?:part|item|product))? ?(?:#|no|num|number|nbr|code|id)|part|item|product|sku|code|catalog|catalogue|material|article|item ?\/ ?part|supplier part|item sku|product sku|no de produit|numero)$/],
+  ['description', /\b(?:desc|description|details?|designation|item name|product name|name|particulars)\b/],
+  ['supplier', /^(?:supplier|vendor|distributor|wholesaler|fournisseur|store|purchased from|bought from)(?: name)?$/],
+];
+
+/** What a heading says its column is, or null. */
+export function roleOf(heading) {
+  const k = headKey(heading);
+  if (!k) return null;
+  for (const [role, re] of HEADINGS) if (re.test(k)) return role;
+  // "Item Description", "Net Price (CAD)", "Qty Shipped (EA)": try again without what is in brackets.
+  const bare = headKey(String(heading).replace(/\([^)]*\)|\bcad\b|\$/gi, ' '));
+  if (bare && bare !== k) for (const [role, re] of HEADINGS) if (re.test(bare)) return role;
+  return null;
+}
+
+// ---- cells --------------------------------------------------------------------------------------
+
+const cut = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Sheet rows (string[][]) as positioned cells: every column is 100 wide. */
+export function sheetRows(rows) {
+  return (rows || []).slice(0, MAX_ROWS).map((r) => ({
+    cells: (r || []).slice(0, MAX_COLS).map((s, i) => ({ s: cut(s, 1000), x: i * 100, x2: i * 100 + 80 })).filter((c) => c.s !== ''),
+  })).filter((r) => r.cells.length);
+}
+
+const MAX_PARTS = 40;
+const packCell = (c) => [Math.round(c.x), Math.round(c.x2), cut(c.s, 400), ...(c.parts?.length > 1 ? [c.parts.slice(0, MAX_PARTS).map(packCell)] : [])];
+const unpackCell = (c) => ({ x: Number(c?.[0]) || 0, x2: Number(c?.[1]) || 0, s: cut(c?.[2], 400), ...(Array.isArray(c?.[3]) ? { parts: c[3].slice(0, MAX_PARTS).map((p) => ({ x: Number(p?.[0]) || 0, x2: Number(p?.[1]) || 0, s: cut(p?.[2], 400) })).filter((p) => p.s) } : {}) });
+/** Rows as they are stored with a document ([y, [x, x2, text, parts?], ...] per row), and back. */
+export const packRows = (rows) => (rows || []).slice(0, MAX_ROWS).map((r) => [r.y == null ? null : Math.round(r.y), ...r.cells.slice(0, MAX_COLS).map(packCell)]);
+export const unpackRows = (packed) => (Array.isArray(packed) ? packed : []).slice(0, MAX_ROWS)
+  .map((r) => ({ ...(typeof r?.[0] === 'number' ? { y: r[0] } : {}), cells: (Array.isArray(r) ? r.slice(1) : []).slice(0, MAX_COLS).map(unpackCell).filter((c) => c.s) }))
+  .filter((r) => r.cells.length);
+
+const TOTAL_WORDS = /\b(?:sub ?-?total|total|gst|hst|pst|rst|qst|tps|tvq|tax(?:es)?|amount due|balance due|freight|shipping)\b/i;
+/** Rows as text, one line per row with tabs. A bare number beside "Total" gets its cents ("240" -> "240.00"). */
+export function rowsText(rows) {
+  return rows.map((r) => {
+    const total = r.cells.some((c) => TOTAL_WORDS.test(c.s) && !/^\d/.test(c.s)) && r.cells.length <= 6;
+    return r.cells.map((c) => (total && /^-?\$?[\d,]+(?:\.\d+)?$/.test(c.s) ? Number(c.s.replace(/[$,]/g, '')).toFixed(2) : c.s)).join('\t');
+  }).join('\n');
+}
+
+// ---- numbers ------------------------------------------------------------------------------------
+
+/** "1,189.00" "$62.50/C" "(4.10)" "12.5-" "2 EA" -> { n, unit, decimals } or null when it isn't a number. */
+export function readNumber(s) {
+  const m = /^\(?\s*(-)?\s*(?:CA|CAD)?\s*\$?\s*(-)?\s*(\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d+))?\s*\)?\s*(-|CR)?\s*(?:\/|per\s+)?\s*([A-Za-z]{1,5}|1000|100)?\.?$/i.exec(String(s ?? '').trim());
+  if (!m || (m[3] == null && m[4] == null)) return null;
+  const neg = Boolean(m[1] || m[2] || m[5] || /^\(.*\)$/.test(String(s).trim()));
+  const n = Number(`${(m[3] || '0').replace(/,/g, '')}.${m[4] || '0'}`);
+  return { n: neg ? -n : n, unit: m[6] ? m[6].toUpperCase() : null, decimals: (m[4] || '').length };
+}
+
+const PER = { E: 1, EA: 1, EACH: 1, PC: 1, PCS: 1, 1: 1, C: 100, HU: 100, CF: 100, CFT: 100, CM: 100, 100: 100, M: 1000, TH: 1000, MF: 1000, MFT: 1000, 1000: 1000 };
+/** How many pieces a price covers, from the "per" column or a price suffix; null when it doesn't say. */
+export const perOf = (u) => PER[String(u ?? '').trim().toUpperCase()] ?? null;
+
+/**
+ * Work a line out from what was printed. Tries every quantity column and price unit until quantity x
+ * price / per is the printed amount; that is `checked`. Otherwise the line is kept with `flags`
+ * saying what a person should look at.
+ * @param {{ qty?: number|null, shipped?: number|null, ordered?: number|null, backordered?: number|null,
+ *   price?: number|null, decimals?: number, per?: number|null, uom?: string|null, discount?: number|null, amount?: number|null }} raw
+ */
+export function solveLine(raw) {
+  const { price = null, decimals = 2, uom = null, discount = null, amount = null } = raw;
+  const flags = [];
+  const seen = new Set();
+  const qtys = [raw.shipped, raw.qty, raw.ordered].filter((q) => q != null && q !== 0 && !seen.has(q) && seen.add(q));
+  const u = String(uom || '').toUpperCase();
+  // A price unit that is printed is believed first; the arithmetic can still overrule it.
+  const hint = raw.per ?? (u === 'C' ? 100 : null);
+  const pers = [...new Set([hint, 1, 100, 1000].filter(Boolean))];
+  const cents = amount == null ? null : Math.round(amount * 100);
+  const ext = (q, per, disc = 1) => (Math.abs(q) * price * disc * 100) / per;
+  const slack = (q, per) => Math.max(1, Math.abs(q) * 50 * 10 ** -decimals / per * 1.01);
+  if (price != null && cents != null && qtys.length) {
+    for (const disc of discount ? [1, 1 - Math.abs(discount) / 100] : [1]) {
+      for (const per of pers) {
+        for (const q of qtys) {
+          if (Math.abs(ext(q, per, disc) - Math.abs(cents)) <= slack(q, per)) {
+            return { qty: Math.abs(q) * (cents < 0 || q < 0 ? -1 : 1), price, per, amountCents: q < 0 && cents > 0 ? -cents : cents, checked: true, flags, ...(disc !== 1 ? { discountPct: Math.abs(discount) } : {}) };
+          }
+        }
+      }
+    }
+  }
+  const q0 = qtys[0] ?? null;
+  const per = hint || 1;
+  if (cents != null) {
+    if (q0 == null) flags.push('qty');
+    if (price != null && q0 != null) flags.push('math');
+    const qty = Math.abs(q0 ?? 1) * (cents < 0 ? -1 : 1);
+    return { qty, price: price ?? Math.abs(cents / 100 / (q0 ?? 1)), per: price == null ? 1 : per, amountCents: cents, checked: false, flags: price == null ? [...flags, 'price'] : flags };
+  }
+  if (price != null && q0 != null) {
+    // No line total printed: work it out, and let the subtotal check it.
+    return { qty: q0, price, per, amountCents: Math.round(ext(q0, per) * Math.sign(q0)), checked: false, flags: ['amount'] };
+  }
+  return null;
+}
+
+// ---- the heading row --------------------------------------------------------------------------------
+
+/** Headings that identify a layout: the same supplier's next invoice has the same ones. */
+export const signatureOf = (columns) => columns.map((c) => headKey(c.text)).filter(Boolean).sort().join('|').slice(0, 600);
+
+const explode = (cells) => cells.flatMap((c) => (c.parts?.length > 1 ? c.parts.map((p) => ({ ...p })) : [{ s: c.s, x: c.x, x2: c.x2 }]));
+const join = (cells) => ({ s: cells.map((c) => c.s).join(' '), x: Math.min(...cells.map((c) => c.x)), x2: Math.max(...cells.map((c) => c.x2)) });
+
+/**
+ * Heading pieces -> headings. Some PDFs write every word on its own ("Unit" "Price"), others set two
+ * columns so close they look like one ("PRICE PER"): take the split that names the most columns with
+ * the fewest pieces left over. Pieces more than `gap` apart are never one heading.
+ */
+function groupHeadings(parts, gap = 14) {
+  const cells = [...parts].sort((a, b) => a.x - b.x).slice(0, 80);
+  const best = [{ score: 0, prev: -1 }];
+  for (let i = 1; i <= cells.length; i++) {
+    for (let k = 1; k <= Math.min(4, i); k++) {
+      const g = cells.slice(i - k, i);
+      if (g.some((c, j) => j && c.x - g[j - 1].x2 > gap)) break;
+      const s = best[i - k].score + (roleOf(join(g).s) ? 10 : -3) - (k > 1 ? 0.5 : 0);
+      if (!best[i] || s > best[i].score) best[i] = { score: s, prev: i - k };
+    }
+  }
+  const out = [];
+  for (let i = cells.length; i > 0; i = best[i].prev) out.unshift(join(cells.slice(best[i].prev, i)));
+  return out;
+}
+
+/** Two heading rows stacked ("QTY" over "SHIPPED") as one: pieces that overlap are joined. */
+function stack(a, b) {
+  const out = explode(a.cells);
+  for (const c of explode(b.cells)) {
+    const over = out.filter((o) => Math.min(o.x2, c.x2) - Math.max(o.x, c.x) > 0);
+    if (over.length > 1) return null;
+    if (over.length) Object.assign(over[0], join([over[0], c])); else out.push(c);
+  }
+  return { parts: out };
+}
+
+function columnsOf(row, layouts) {
+  // Whole cells first (a sheet, or headings well apart); then the pieces inside them.
+  const whole = row.cells ? row.cells.map((c) => (roleOf(c.s) || !(c.parts?.length > 1) ? [c] : groupHeadings(c.parts))).flat() : groupHeadings(row.parts);
+  const columns = whole.map((c) => ({ text: c.s.slice(0, 80), x: c.x, x2: c.x2, role: null }));
+  const signature = signatureOf(columns);
+  const saved = layouts?.[signature];
+  if (saved?.columns) {
+    for (const c of columns) c.role = ROLE_BY_ID[saved.columns[headKey(c.text)]] ? saved.columns[headKey(c.text)] : null;
+    return { columns, signature, remembered: true };
+  }
+  const used = new Map();
+  for (const c of columns) {
+    const role = roleOf(c.text);
+    if (!role) continue;
+    const before = used.get(role);
+    // "Product" beside "Part number" is the description; a second price or total column is the later one.
+    if (before && role === 'partNo') { if (/^(?:item|product|material|article)$/.test(headKey(before.text))) { before.role = 'description'; c.role = 'partNo'; used.set('partNo', c); } else c.role = /^(?:item|product|material|article)$/.test(headKey(c.text)) ? 'description' : 'mfrNo'; continue; }
+    if (before && role === 'amount') { before.role = null; c.role = role; used.set(role, c); continue; }
+    // Two price columns and no total: the right-hand one is the extended price.
+    if (before && role === 'price' && !columns.some((x) => roleOf(x.text) === 'amount')) { c.role = 'amount'; used.set('amount', c); continue; }
+    if (before) continue;
+    c.role = role; used.set(role, c);
+  }
+  // "Unit" next to a price column and no other unit column is a unit; alone with no price it is the price.
+  const by = (r) => columns.find((c) => c.role === r);
+  const unit = columns.find((c) => headKey(c.text) === 'unit');
+  if (unit && !by('price') && by('amount')) unit.role = 'price';
+  return { columns, signature, remembered: false };
+}
+
+const usable = (columns) => {
+  const has = (r) => columns.some((c) => c.role === r);
+  return (has('partNo') || has('description')) && (has('price') || has('amount')) && columns.filter((c) => c.role && c.role !== 'ignore').length >= 3;
+};
+const score = (columns) => new Set(columns.map((c) => c.role).filter((r) => r && r !== 'ignore')).size;
+
+/**
+ * The table's heading row: { index, span, columns, signature, remembered }, or null.
+ * `layouts` is { [signature]: { columns: { [headKey]: role } } }.
+ */
+export function findHeader(rows, layouts = null) {
+  let best = null;
+  const n = Math.min(rows.length, 400);
+  for (let i = 0; i < n; i++) {
+    if (rows[i].cells.length < 2) continue;
+    const tries = [[rows[i], 1]];
+    const below = rows[i + 1];
+    if (below && [rows[i], below].every((r) => r.cells.every((c) => !/\d/.test(c.s))) && (below.y == null || below.y - rows[i].y <= 18)) { const s = stack(rows[i], below); if (s) tries.push([s, 2]); }
+    for (const [row, span] of tries) {
+      const h = columnsOf(row, layouts);
+      if (!usable(h.columns)) continue;
+      const s = score(h.columns) + (h.remembered ? 100 : 0);
+      if (!best || s > best.score) best = { index: i, span, score: s, ...h };
+    }
+    if (best && i - best.index > 60) break;
+  }
+  return best;
+}
+
+/** Rows that could be headings nobody could read, for the "which column is which?" screen: the likeliest first. */
+export function headerCandidates(rows, max = 5) {
+  return rows.slice(0, 200).map((r, index) => ({ index, r }))
+    .filter(({ r }) => r.cells.length >= 3 && r.cells.filter((c) => /[a-z]/i.test(c.s) && !/\d{3,}/.test(c.s) && c.s.length <= 30).length >= Math.ceil(r.cells.length * 0.8))
+    .map(({ index, r }) => ({ index, columns: r.cells.map((c) => ({ text: c.s.slice(0, 80), role: roleOf(c.s) })), n: r.cells.filter((c) => roleOf(c.s)).length }))
+    .sort((a, b) => b.n - a.n || b.columns.length - a.columns.length).slice(0, max);
+}
+
+// ---- the table -----------------------------------------------------------------------------------
+
+/** Which column a cell belongs to: overlap first, then the nearest edge or centre. */
+function columnFor(cell, columns) {
+  const numeric = readNumber(cell.s) != null;
+  let best = null;
+  for (const c of columns) {
+    if (isNum(c.role) && !numeric) continue;
+    const overlap = Math.min(cell.x2, c.x2) - Math.max(cell.x, c.x);
+    const edge = Math.min(Math.abs(cell.x - c.x), Math.abs(cell.x2 - c.x2), Math.abs((cell.x + cell.x2) / 2 - (c.x + c.x2) / 2));
+    const d = overlap > 0 ? edge * 0.25 : edge + 4;
+    if (!best || d < best.d) best = { c, d, overlap };
+  }
+  return best && (best.overlap > 0 || best.d < 90) ? best.c : null;
+}
+
+const PARTISH = /^[A-Z0-9][A-Z0-9\-/.#_+*]{2,39}$/i;
+const UNIT = /^(?:ea|e|each|pc|pcs|ft|feet|m|mtr|c|cft|mft|bx|box|pkg|pk|pack|rl|roll|cs|case|set|pr|pair|lot|kit|lb|lbs|kg|bag|spl|spool|reel|cn|ctn|dz|hr|lf|ml|l|gal|coil|cl|len|lg|st|jar|tub|can|btl|tube|card|cd)$/i;
+const STOP = /^\s*(?:sub ?-?total|merchandise total|total\b|invoice total|gst|hst|pst|rst|qst|tps|tvq|sales tax|total tax|amount due|balance due|thank you|terms\b|remit\b)/i;
+
+/**
+ * A cell that holds two columns' values because they sit close together ("300 300", "24 EA"): split
+ * where a number or a unit lands under a different heading. Words under a description stay whole.
+ */
+function splitCell(cell, header) {
+  if (!(cell.parts?.length > 1)) return [cell];
+  const out = [];
+  for (const p of cell.parts) {
+    const col = columnFor(p, header.columns);
+    const short = col && (isNum(col.role) || col.role === 'uom' || col.role === 'per') && (readNumber(p.s) != null || UNIT.test(p.s) || perOf(p.s) != null);
+    const cur = out[out.length - 1];
+    if (cur && !(short && cur.col !== col) && !(cur.short && cur.col !== col)) { Object.assign(cur, join([cur, p])); continue; }
+    out.push({ ...p, col, short });
+  }
+  return out;
+}
+
+function lineFromRow(row, header) {
+  const got = {};
+  for (const cell of row.cells.flatMap((c) => splitCell(c, header))) {
+    const c = columnFor(cell, header.columns);
+    if (!c || !c.role || c.role === 'ignore') continue;
+    got[c.role] = got[c.role] ? `${got[c.role]} ${cell.s}` : cell.s;
+  }
+  return got;
+}
+
+/** One row's cells by role -> a line, a wrapped description, or null. */
+export function lineFromCells(got) {
+  const num = (r) => (got[r] == null ? null : readNumber(got[r]));
+  const [qty, shipped, ordered, backordered, price, amount, discount] = ['qty', 'shipped', 'ordered', 'backordered', 'price', 'amount', 'discount'].map(num);
+  let uom = got.uom && UNIT.test(got.uom.trim()) ? got.uom.trim().toUpperCase() : null;
+  for (const q of [shipped, qty, ordered]) if (!uom && q?.unit && UNIT.test(q.unit)) uom = q.unit;
+  const per = perOf(got.per) ?? (price?.unit ? perOf(price.unit) : null);
+  let partNo = got.partNo ? cut(got.partNo, 80) : null;
+  let description = cut(got.description, 300);
+  // Part number and description that ran together, in either column.
+  if (partNo && /\s/.test(partNo)) {
+    const [first, ...rest] = partNo.split(' ');
+    if (PARTISH.test(first) && /\d/.test(first) && !description) { partNo = first; description = rest.join(' '); }
+  } else if (!partNo && description) {
+    const [first, ...rest] = description.split(' ');
+    if (rest.length && PARTISH.test(first) && /\d/.test(first) && /[-A-Z]/i.test(first) && first.length >= 4) { partNo = first; description = rest.join(' '); }
+  }
+  if (!partNo && !description) return null;
+  if (!amount && !price) return null;
+  const nothingShipped = (shipped && shipped.n === 0) || (amount && amount.n === 0 && !(shipped?.n || qty?.n));
+  if (nothingShipped) return { backorder: true, partNo, description, qty: 0, ordered: ordered?.n ?? null, backordered: backordered?.n ?? null };
+  const s = solveLine({
+    qty: qty?.n, shipped: shipped?.n, ordered: ordered?.n, backordered: backordered?.n, price: price?.n ?? null, decimals: Math.max(2, price?.decimals ?? 2),
+    per, uom, discount: discount?.n ?? null, amount: amount?.n ?? null,
+  });
+  if (!s || !s.amountCents && !s.price) return null;
+  return {
+    qty: s.qty, uom, partNo: partNo ? partNo.slice(0, 40) : null, description: description || partNo, unitCents: s.qty ? Math.round(s.amountCents / s.qty) : s.amountCents, amountCents: s.amountCents,
+    price: s.price, per: s.per, checked: s.checked, flags: s.flags,
+    ...(s.discountPct ? { discountPct: s.discountPct } : {}),
+    ...(got.mfrNo ? { mfrNo: cut(got.mfrNo, 60) } : {}), ...(got.upc ? { upc: cut(got.upc, 40).replace(/\D/g, '').slice(0, 20) } : {}),
+    ...(backordered?.n ? { backordered: backordered.n } : {}), ...(got.job ? { job: cut(got.job, 80) } : {}), ...(got.po ? { po: cut(got.po, 80) } : {}),
+    ...(got.date ? { date: cut(got.date, 40) } : {}), ...(got.invoiceNumber ? { invoiceNumber: cut(got.invoiceNumber, 40) } : {}), ...(got.supplier ? { supplier: cut(got.supplier, 100) } : {}),
+  };
+}
+
+/** The item table: { header, signature, lines, backorders, skipped }, or null when no heading row was found. */
+export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
+  const header = findHeader(rows, layouts);
+  if (!header) return null;
+  const headText = new Set(header.columns.map((c) => headKey(c.text)));
+  const out = { header: { index: header.index, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], backorders: [], skipped: 0, more: 0 };
+  let last = null;
+  let done = false;
+  for (const row of rows.slice(header.index + header.span)) {
+    const text = row.cells.map((c) => c.s).join(' ');
+    // The same headings again at the top of page 2: the table goes on.
+    if (row.cells.filter((c) => headText.has(headKey(c.s))).length >= Math.max(2, Math.ceil(row.cells.length * 0.6))) { done = false; last = null; continue; }
+    if (done) continue;
+    if (STOP.test(text) && row.cells.length <= 6 && !PARTISH.test(row.cells[0].s.replace(/total.*/i, ''))) { if (out.lines.length && !/^\s*total\s+(?:this\s+)?page/i.test(text)) done = true; last = null; continue; }
+    const got = lineFromRow(row, header);
+    const line = lineFromCells(got);
+    if (line?.backorder) { if (out.backorders.length < 100) out.backorders.push({ partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }); last = null; continue; }
+    if (line) {
+      if (out.lines.length < maxLines) out.lines.push(line); else out.more++;
+      last = line;
+      continue;
+    }
+    // Only words under the description: it wrapped onto this row.
+    const wrapped = row.cells.length <= 2 && row.cells.every((c) => readNumber(c.s) == null && ['description', 'partNo', 'mfrNo'].includes(columnFor(c, header.columns)?.role));
+    if (last && wrapped && text.length <= 120 && !/:/.test(text)) last.description = cut(`${last.description} ${text}`, 300);
+    else { last = null; if (row.cells.length >= 3) out.skipped++; }
+  }
+  return out;
+}
+
+// ---- one document ----------------------------------------------------------------------------------
+
+/** How well a set of lines explains the printed subtotal and itself. */
+function linesScore(lines, subtotalCents) {
+  if (!lines.length) return 0;
+  const sum = lines.reduce((s, l) => s + l.amountCents, 0);
+  return (subtotalCents != null && Math.abs(sum - subtotalCents) <= 2 ? 100 : 0) + (lines.filter((l) => l.checked).length / lines.length) * 20 + Math.min(lines.length, 50) / 10;
+}
+
+/**
+ * Text and table of one document -> one reading, the shape parseSupplierText returns plus
+ * `layout` (the headings found), `readBy` ('table' | 'text') and `backorders`.
+ */
+export function readDocument({ text = '', rows = null, layouts = null, hints = {} } = {}) {
+  const doc = parseSupplierText(text || (rows ? rowsText(rows) : ''), hints);
+  doc.readBy = 'text';
+  const t = rows && rows.length ? readTable(rows, layouts) : null;
+  if (t) {
+    doc.layout = { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered };
+    doc.backorders = t.backorders;
+    const printed = doc.subtotalCents ?? (doc.totalCents != null ? doc.totalCents - doc.taxes.reduce((s, x) => s + x.cents, 0) : null);
+    if (t.lines.length && (t.header.remembered || linesScore(t.lines, printed) >= linesScore(doc.lines, printed))) {
+      doc.lines = t.lines;
+      doc.readBy = 'table';
+      if (t.more) doc.warnings.push(`Only the first ${MAX_LINES} lines were read; ${t.more} more are on the invoice.`);
+    }
+  }
+  doc.warnings = doc.warnings.filter((w) => !/add up|No total/.test(w));
+  checkTotals(doc);
+  return doc;
+}
+
+/**
+ * A spreadsheet that lists many purchases (a date or an invoice number on every row) rather than being
+ * one invoice: { columns, rows: [line + date/supplier/invoiceNumber] }, or null.
+ */
+export function readPurchaseList(rows, layouts = null, { maxLines = MAX_ROWS } = {}) {
+  const t = readTable(rows, layouts, { maxLines });
+  if (!t) return null;
+  const has = (r) => t.header.columns.some((c) => c.role === r);
+  if (!has('date') && !has('invoiceNumber')) return null;
+  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, rows: t.lines, skipped: t.skipped };
+}

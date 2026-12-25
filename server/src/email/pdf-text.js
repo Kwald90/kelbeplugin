@@ -30,8 +30,12 @@ async function loadPdfJs() {
   return lib;
 }
 
-/** Pieces of text with their positions -> lines (top to bottom), cells separated by a tab. */
-export function linesFromItems(items) {
+/**
+ * Pieces of text with their positions -> rows (top to bottom), each a list of cells { s, x, x2 }: pieces
+ * close together are one cell (kept in `parts` too), a wide gap starts the next; `y` grows down the page. The positions are what puts a number under the
+ * right heading when a cell in between is empty (lib/invoice-table.js).
+ */
+export function rowsFromItems(items) {
   const rows = [];
   for (const it of items) {
     const str = String(it.str ?? '');
@@ -45,27 +49,37 @@ export function linesFromItems(items) {
   rows.sort((a, b) => b.y - a.y);
   return rows.map((r) => {
     r.items.sort((a, b) => a.x - b.x);
-    let out = '';
+    const cells = [];
     let end = null;
     for (const it of r.items) {
-      if (end != null) {
-        const gap = it.x - end;
-        out += gap > Math.max(6, it.cw * 2.2) ? '\t' : gap > it.cw * 0.25 ? ' ' : '';
-      }
-      out += it.str;
+      const gap = end == null ? Infinity : it.x - end;
+      const cur = cells[cells.length - 1];
+      if (!cur || gap > Math.max(6, it.cw * 2.2)) cells.push({ s: it.str, x: it.x, x2: it.x + it.w, parts: [{ s: it.str.trim(), x: it.x, x2: it.x + it.w }] });
+      else { cur.parts.push({ s: it.str.trim(), x: it.x, x2: it.x + it.w }); cur.s += (gap > it.cw * 0.25 ? ' ' : '') + it.str; cur.x2 = Math.max(cur.x2, it.x + it.w); }
       end = it.x + it.w;
     }
-    return out.replace(/ +/g, ' ').trim();
-  }).filter(Boolean).join('\n');
+    return { y: 0 - r.y, cells: cells.map(({ parts, ...c }) => ({ ...c, s: c.s.replace(/ +/g, ' ').trim(), ...(parts.length > 1 ? { parts } : {}) })).filter((c) => c.s) };
+  }).filter((r) => r.cells.length);
 }
+
+const rowsToText = (rows) => rows.map((r) => r.cells.map((c) => c.s).join('\t')).join('\n');
+/** The same as text: one line per row, cells separated by a tab. */
+export const linesFromItems = (items) => rowsToText(rowsFromItems(items));
 
 /**
  * The text of a PDF, or '' when it has none or can't be read (a scan, a damaged or encrypted file).
  * Never throws.
  * @param {Uint8Array} bytes
  */
-export async function pdfText(bytes, { maxPages = MAX_PAGES, timeoutMs = TIMEOUT_MS } = {}) {
-  if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_BYTES) return '';
+export async function pdfText(bytes, opts = {}) {
+  return (await pdfRead(bytes, opts)).text;
+}
+
+const NOTHING = Object.freeze({ text: '', rows: [], pages: 0, pagesRead: 0 });
+
+/** The text and the positioned rows of a PDF: { text, rows, pages, pagesRead }. Never throws; empty when unreadable. */
+export async function pdfRead(bytes, { maxPages = MAX_PAGES, timeoutMs = TIMEOUT_MS } = {}) {
+  if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_BYTES) return { ...NOTHING };
   let doc = null;
   let timer;
   const work = (async () => {
@@ -75,18 +89,21 @@ export async function pdfText(bytes, { maxPages = MAX_PAGES, timeoutMs = TIMEOUT
       disableAutoFetch: true, disableStream: true, verbosity: 0, stopAtErrors: false,
     }).promise;
     const pages = [];
+    const rows = [];
     for (let n = 1; n <= Math.min(doc.numPages, maxPages); n++) {
       const page = await doc.getPage(n);
       const tc = await page.getTextContent();
-      pages.push(linesFromItems(tc.items));
+      const r = rowsFromItems(tc.items);
+      rows.push(...r);
+      pages.push(rowsToText(r));
       page.cleanup();
     }
-    return pages.join('\n\n').slice(0, 400_000);
+    return { text: pages.join('\n\n').slice(0, 400_000), rows, pages: doc.numPages, pagesRead: pages.length };
   })();
   try {
-    return await Promise.race([work, new Promise((resolve) => { timer = setTimeout(() => resolve(''), timeoutMs); })]);
+    return await Promise.race([work, new Promise((resolve) => { timer = setTimeout(() => resolve({ ...NOTHING }), timeoutMs); })]);
   } catch {
-    return '';
+    return { ...NOTHING };
   } finally {
     clearTimeout(timer);
     work.catch(() => {}).finally(() => { doc?.destroy().catch(() => {}); });
