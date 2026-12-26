@@ -48,6 +48,8 @@ export const FEATURE_PLAN = {
   today: 'starter',
   // Supplier invoices, parts and prices: on every plan until its price is decided.
   parts: 'starter',
+  // Shelf stock, the shopping list and the toolbox go with it.
+  shelf: 'starter', toolbox: 'starter',
   // Connecting your own Claude, ChatGPT or Gemini key (it reads scanned invoices): every plan, like parts.
   'integrations.ai': 'starter',
 

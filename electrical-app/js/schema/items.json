@@ -188,6 +188,83 @@
       ],
       "maxLength": 128,
       "description": "This item is the same part as another one (items id). Its history is shown there."
+    },
+    "avgCostExact": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 100000000000,
+      "description": "Server: the same average in cents with up to 4 decimals (office only), used while it rounds to avgCostCents."
+    },
+    "spots": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "maxProperties": 200,
+      "description": "Where it sits, by locations id.",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "aisle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          },
+          "row": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          },
+          "bin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          }
+        }
+      }
+    },
+    "packs": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "maxProperties": 20,
+      "description": "How many of the item's unit are in one bought unit: { \"BOX\": 100 }.",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "exclusiveMinimum": 0,
+        "maximum": 1000000
+      }
+    },
+    "barcodes": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 20,
+      "description": "Other barcodes for the same item (each maker's box has its own).",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64
+      }
     }
   },
   "additionalProperties": true

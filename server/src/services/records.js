@@ -15,6 +15,7 @@ import { readQboConfig } from '../qbo/env.js';
 import { MONEY_RECORD_KEYS } from '../qbo/map/merge.js';
 import { runWriteGuards } from './write-guards.js';
 import { afterLedgerWrite } from './ledger.js';
+import { afterBillWrite } from './shelf.js';
 
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const META_KEYS = ['id', 'version', 'changeSeq', 'deleted', 'tenantId'];
@@ -31,8 +32,8 @@ const actorString = (actor) => `${actor.type}:${actor.id ?? ''}`;
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v ?? null));
 
-/** Per-collection follow-ups after a write, in the same transaction (notification hooks). */
-async function afterWrite(tx, coll, id, before, after, who) {
+/** Per-collection follow-ups after a write, in the same transaction (notification hooks). `records`: this service. */
+async function followUps(tx, coll, id, before, after, who, records) {
   if (coll === 'workTasks') await afterTaskWrite(tx, { id, before, after, who });
   // Customer emails follow what a person did, never what a connected app wrote (docs/ai/connectors.md).
   else if (String(who?.actor?.id ?? '').startsWith('connector:')) { /* nothing is sent */ }
@@ -40,6 +41,8 @@ async function afterWrite(tx, coll, id, before, after, who) {
   else if (coll === 'jobs') await afterJobWrite(tx, { id, before, after, who });
   // The general ledger posts invoices, payments and bills (services/ledger.js; never fails the write).
   if (coll === 'invoices' || coll === 'payments' || coll === 'bills') await afterLedgerWrite(tx, coll, id, after, who);
+  // What a bill put on the shelf goes up, down and off with it (services/shelf.js).
+  if (coll === 'bills') await afterBillWrite(tx, records, { id, before, after, who });
 }
 
 /** The engine's own writes (QuickBooks sync, docs/integrations/quickbooks.md 5.7). */
@@ -106,6 +109,8 @@ function rowTime(row) {
  * @param {{ validator: ReturnType<import('../schemas.js').createValidator> }} deps
  */
 export function createRecords({ validator, config = null, db = null }) {
+  const service = {};
+  const afterWrite = (tx, coll, id, before, after, who) => followUps(tx, coll, id, before, after, who, service);
   const toRecord = (row) => ({ ...row.data, id: row.id, version: row.version });
 
   /**
@@ -402,6 +407,7 @@ export function createRecords({ validator, config = null, db = null }) {
     if (isQboWriter(who)) await keepHistory(tx, coll, id, { version: cur.version, deleted: false, data: cur.data }, 'overwritten', who, null);
     const row = await softDeleteRow(tx, def, id, who);
     await afterLedgerWrite(tx, coll, id, null, who);
+    if (coll === 'bills') await afterBillWrite(tx, service, { id, before: cur.data, after: null, who });
     await audit(tx, who, 'record.delete', coll, id, cur.data, { via: 'rest' });
     await qboDelete(tx, coll, id, cur.data, p, who);
     return { id, version: row.version, deleted: true };
@@ -549,6 +555,7 @@ export function createRecords({ validator, config = null, db = null }) {
     if (!fresh) await keepHistory(tx, coll, m.id, { version: cur.version, deleted: false, data: cur.data }, 'overwritten', who, m.mid);
     const row = await softDeleteRow(tx, def, m.id, who);
     await afterLedgerWrite(tx, coll, m.id, null, who);
+    if (coll === 'bills') await afterBillWrite(tx, service, { id: m.id, before: cur.data, after: null, who });
     await audit(tx, who, 'record.delete', coll, m.id, cur.data, fresh ? meta : { ...meta, conflict: 'client-won' });
     await qboDelete(tx, coll, m.id, cur.data, p, who, { stale: !fresh });
     return { mid: m.mid, status: 'ok', version: row.version, changeSeq: row.change_seq };
@@ -691,5 +698,6 @@ export function createRecords({ validator, config = null, db = null }) {
     return { changes, cursor: String(last ? last.change_seq : since), more };
   }
 
-  return { getRecord, listRecords, createRecord, patchRecord, deleteRecord, restoreRecord, push, pull, prepare };
+  Object.assign(service, { getRecord, listRecords, createRecord, patchRecord, deleteRecord, restoreRecord, push, pull, prepare });
+  return service;
 }

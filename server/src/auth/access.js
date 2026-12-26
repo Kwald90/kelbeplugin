@@ -189,7 +189,7 @@ export function reviewMerge(coll, existing, next, fields) {
  * Job change orders are handled per change order (amountCents, line unitCents).
  */
 export const MONEY_FIELDS = {
-  items: ['priceCents', 'costCents', 'avgCostCents'],
+  items: ['priceCents', 'costCents', 'avgCostCents', 'avgCostExact'],
   // the company's bill rates (lib/tm.js jobRates) and the job-costing rates (Release 1)
   settings: ['labourRateCents', 'markupPct', 'billing.travelRateCents', 'costing'],
   // a T&M job's own bill rates (lib/tm.js jobRates), the contract value and the costing block
@@ -200,7 +200,8 @@ export const MONEY_FIELDS = {
   clients: ['credit.limitCents'],
   equipment: ['rateCents', 'billRateCents', 'rateHistory'],
   employees: ['rateHistory'],
-  stockMoves: ['unitCostCents'],
+  stockMoves: ['unitCostCents', 'unitCostExact'],
+  tools: ['priceCents'],
 };
 // Signatures: every key ending in Cents at any depth of the snapshot (stripMoney below).
 
@@ -351,6 +352,11 @@ export function checkWriteRules(p, coll, existing, next) {
 
   // Material requests: crew file their own, and change or withdraw them only until they are sent.
   if (coll === 'materialRequests' && !p.isManager) return materialRequestRule(p, existing, next);
+  // The toolbox: anyone on the crew says where a tool is; its history is never rewritten.
+  if (coll === 'tools' && !p.isManager) return toolRule(existing, next);
+  if (coll === 'toolMoves' && existing && !same(existing, next)) return 'The history of a tool is kept as it was written.';
+  // The shopping list: anyone writes down what is missing; ordering is for whoever buys.
+  if (coll === 'shopList' && !p.isManager) return shopRule(existing, next);
   // Location points and consents belong to one person: only they record them, whatever their role
   // (a manager can't give consent or add points for someone else). Points never change once saved.
   if (coll === 'locationPoints' || coll === 'locationConsents') {
@@ -412,7 +418,7 @@ export function checkWriteRules(p, coll, existing, next) {
     const allowed = p.perms.has('invoices') ? ['nextNumbers', ...OFFICE_SETTINGS] : ['nextNumbers'];
     const changed = changedKeys(existing, next);
     // Parts & prices: the office chooses one job an invoice or one an item, not which AI reads scans.
-    const partsOk = p.perms.has('invoices') && changedKeys(existing.parts || {}, next.parts || {}).every((k) => k === 'jobPerItem');
+    const partsOk = p.perms.has('invoices') && changedKeys(existing.parts || {}, next.parts || {}).every((k) => ['jobPerItem', 'shelf'].includes(k));
     if (changed.some((k) => !allowed.includes(k) && !(k === 'parts' && partsOk))) return 'Changing settings needs the settings permission.';
   }
   return null;
@@ -555,6 +561,24 @@ function materialRequestRule(p, existing, next) {
   return null;
 }
 
+// ---- toolbox and shopping list (docs/modules/toolbox.md, shelf.md) -----------------------
+
+/** Where a tool is: all that somebody signing it out or in may change. */
+const TOOL_PLACE = ['status', 'jobId', 'holderId', 'holderName', 'outAt', 'dueBack', 'placeNote', 'lastMoveId'];
+function toolRule(existing, next) {
+  if (!existing || !next) return 'Only the office or a foreman can add or remove tools.';
+  if (changedKeys(existing, next).some((k) => !TOOL_PLACE.includes(k))) return 'You can sign a tool out or in. Ask the office to change its details.';
+  if (next.status === 'sold' || (existing.status === 'sold' && next.status !== 'sold')) return 'Only the office can mark a tool sold.';
+  return null;
+}
+
+function shopRule(existing, next) {
+  if (existing && (existing.status || 'need') !== 'need') return 'This is ordered already. Ask the office to change it.';
+  if (next && !['need', 'done'].includes(next.status || 'need')) return 'Only the office or a foreman marks things ordered.';
+  for (const k of ['poId', 'orderedAt', 'vendorId']) if (!same(existing?.[k] ?? null, next?.[k] ?? existing?.[k] ?? null)) return 'Only the office picks the supplier and the order.';
+  return null;
+}
+
 // ---- safety (docs/safety/README.md) ------------------------------------------
 // Every role holds `safety`. Managers (owner, admin, office, foreman) do anything; everyone
 // else files their own FLHAs, near misses, incidents and inspections, signs toolbox talks for
@@ -650,8 +674,8 @@ export function restoreServerFields(p, coll, existing, next) {
   if (coll === 'settings' && sys !== 'closing') keys.push('closing');
   if (coll === 'clients' && sys !== 'receivables') keys.push('credit.hold');
   if (POSTED_COLLECTIONS.includes(coll)) keys.push('postedOn', 'late');
-  if (coll === 'stockMoves' && sys !== 'receiving') keys.push('unitCostCents');
-  if (coll === 'items' && sys !== 'receiving') keys.push('avgCostCents');
+  if (coll === 'stockMoves' && sys !== 'receiving') keys.push('unitCostCents', 'unitCostExact');
+  if (coll === 'items' && sys !== 'receiving') keys.push('avgCostCents', 'avgCostExact');
   if (coll === 'fieldTickets') keys.push('number');
   if (!keys.length) return next;
   const out = { ...next };

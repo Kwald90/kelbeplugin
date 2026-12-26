@@ -300,6 +300,31 @@
             ],
             "maxLength": 20,
             "description": "The barcode number, when the supplier prints one."
+          },
+          "shelf": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "This line is on the shelf (services/shelf.js keeps stock in line with it).",
+            "properties": {
+              "qty": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100000000,
+                "description": "In the item's own unit."
+              },
+              "locationId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            }
           }
         }
       }

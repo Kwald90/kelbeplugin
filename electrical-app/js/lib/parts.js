@@ -14,9 +14,11 @@
 //   priceChanges(parts, { since })                   what went up or down
 //   jobParts(...), jobTotals(...)                    what a job used, with prices
 //   splitLine(line, shares)                          one line across several jobs, to the cent
+//   shelfUses({ stockMoves, items }, { jobId })      what was taken off the shelf for jobs, and brought back
 //
 // Pure: no DOM, no network, no clock of its own.
 import { SUPPLIERS, domainOf } from './supplier-mail.js';
+import { exactCost, itemUnitCents } from './stock-counts.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 // eslint-disable-next-line no-control-regex
@@ -337,6 +339,41 @@ export function savings(parts, { since = '' } = {}) {
   }).filter(Boolean).sort((a, b) => b.saveCents - a.saveCents);
 }
 
+// ---- taken for a job, and brought back -----------------------------------------------------------------------------
+
+/** Out of a place and not into another: taken. */
+export const isTaken = (m) => Boolean(m?.fromLocationId) && !m.toLocationId && num(m.qty) > 0 && m.use !== 'receive' && m.use !== 'adjust' && !m.countId;
+/** Into a place from a job: brought back. */
+export const isBrought = (m) => Boolean(m?.toLocationId) && !m.fromLocationId && num(m.qty) > 0 && m.use !== 'receive' && m.use !== 'adjust' && !m.countId;
+
+/** What a move cost, in cents with decimals: the server's stamp, else the item's cost now. */
+export const moveUnit = (m, item) => exactCost(m?.unitCostExact, m?.unitCostCents) ?? itemUnitCents(item);
+
+/**
+ * Everything taken for jobs and brought back from them: [{ moveId, itemId, name, unit, qty, unitCents,
+ * cents, date, jobId, by, back }]. Returns are negative. `jobId` keeps one job's.
+ */
+export function shelfUses({ stockMoves = [], items = [] } = {}, { jobId } = {}) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const out = [];
+  for (const m of stockMoves) {
+    if (!m?.jobId || (jobId !== undefined && m.jobId !== jobId)) continue;
+    const back = !isTaken(m) && isBrought(m);
+    if (!back && !isTaken(m)) continue;
+    const item = resolveItem(m.itemId, byId);
+    const unitCents = moveUnit(m, byId.get(m.itemId));
+    const cents = Math.round(num(m.qty) * unitCents);
+    out.push({ moveId: m.id, itemId: item?.id || m.itemId || null, name: item?.name || 'Item no longer in the price book', unit: item?.unit || '', qty: back ? -num(m.qty) : num(m.qty), unitCents, cents: back ? -cents : cents, date: m.date || String(m.createdAt || '').slice(0, 10), jobId: m.jobId, by: m.by || null, back });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+/** jobId -> cents taken from the shelf (brought back taken off). */
+export function shelfByJob(sources, only) {
+  const out = new Map();
+  for (const u of shelfUses(sources, only === undefined ? {} : { jobId: only })) out.set(u.jobId, (out.get(u.jobId) || 0) + u.cents);
+  return out;
+}
+
 // ---- jobs -----------------------------------------------------------------------------------------------
 
 /** What one job used: a row per part with quantity, price range and cost, biggest cost first. */
@@ -355,17 +392,18 @@ export function jobParts(jobId, { bills = [], history = [], items = [], vendors 
 
 /**
  * A job's purchase totals: materials (from the lines), other bill lines, and the job's share of each
- * bill's tax as printed. Tax is shared by the lines' amounts, never worked out from a rate.
+ * bill's tax as printed. Tax is shared by the lines' amounts, never worked out from a rate. What was taken
+ * off the shelf for the job (shelfCents, before tax) counts as its cost, and comes off stock and shop.
  */
 export function jobTotals(jobId, sources = {}) {
   return totalsByJob(sources, jobId).get(jobId) || finish(newTotals());
 }
 
-const newTotals = () => ({ materialCents: 0, otherCents: 0, taxCents: 0, bills: 0, lines: 0, taxes: {} });
-const finish = (t) => { t.totalCents = t.materialCents + t.otherCents + t.taxCents; return t; };
+const newTotals = () => ({ materialCents: 0, otherCents: 0, taxCents: 0, shelfCents: 0, bills: 0, lines: 0, taxes: {} });
+const finish = (t) => { t.totalCents = t.materialCents + t.shelfCents + t.otherCents + t.taxCents; return t; };
 
 /** jobId -> totals in one pass over the bills; with `only`, just that job's. */
-function totalsByJob({ bills = [], history = [] } = {}, only) {
+function totalsByJob({ bills = [], history = [], stockMoves = [], items = [] } = {}, only) {
   const jobs = new Map();
   const of = (id) => { if (!jobs.has(id)) jobs.set(id, newTotals()); return jobs.get(id); };
   for (const b of bills) {
@@ -393,6 +431,11 @@ function totalsByJob({ bills = [], history = [] } = {}, only) {
       const t = of(r.jobId); t.materialCents += num(r.amountCents); t.lines++;
     }
   }
+  let taken = 0;
+  for (const [id, cents] of shelfByJob({ stockMoves, items })) { taken += cents; if (only === undefined || only === id) of(id).shelfCents = cents; }
+  // Stock that was there before the invoices were is used too: stock and shop never goes below nothing.
+  const stock = jobs.get(null);
+  if (stock && taken) stock.shelfCents = -Math.max(0, Math.min(taken, stock.materialCents));
   for (const t of jobs.values()) finish(t);
   return jobs;
 }
@@ -417,7 +460,14 @@ export function splitLine(line, shares) {
   let left = cents - out.reduce((s, x) => s + x, 0);
   const order = raw.map((x, i) => [Math.abs(x - Math.trunc(x)), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(([, i]) => i);
   for (let k = 0; left; k = (k + 1) % order.length) { out[order[k]] += Math.sign(left); left -= Math.sign(left); }
-  return shares.map((x, i) => ({ ...line, qty: num(x.qty), jobId: x.jobId || null, amountCents: out[i], unitCents: Math.round(out[i] / num(x.qty)) }));
+  return shares.map((x, i) => ({ ...line, qty: num(x.qty), jobId: x.jobId || null, amountCents: out[i], unitCents: Math.round(out[i] / num(x.qty)), ...shelfShare(line, x, total) }));
+}
+
+/** The shelf part of a split line: what goes to a job is off the shelf, the rest keeps its share. */
+function shelfShare(line, share, total) {
+  if (!line.shelf) return {};
+  if (share.jobId) return { shelf: null };
+  return { shelf: { ...line.shelf, qty: Math.round((num(line.shelf.qty) * num(share.qty) * 1000) / total) / 1000 } };
 }
 
 // ---- imported history ------------------------------------------------------------------------------------

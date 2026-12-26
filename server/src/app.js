@@ -75,6 +75,8 @@ import ledgerOpsRoutes from './routes/v1/ledger-ops.js';
 import rulesRoutes from './routes/v1/rules.js';
 import supplierMailRoutes from './routes/v1/supplier-mail.js';
 import supplierInvoiceRoutes from './routes/v1/supplier-invoices.js';
+import receivingRoutes from './routes/v1/receiving.js';
+import shelfRoutes from './routes/v1/shelf.js';
 import { registerAmountDueAdjuster } from './integrations/payments.js';
 import { amountDueAdjustment } from './qbo/engine.js';
 
@@ -284,6 +286,8 @@ export async function buildApp({ config, db, email = createEmail(), oidcProvider
     await app.register(rulesRoutes, deps);
     await app.register(supplierMailRoutes, deps);
     await app.register(supplierInvoiceRoutes, deps);
+    await app.register(receivingRoutes, deps);
+    await app.register(shelfRoutes, deps);
   }
   await app.register(hqTenantRoutes, deps);
   await app.register(hqComplianceRoutes, deps);

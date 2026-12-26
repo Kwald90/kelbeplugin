@@ -24,6 +24,7 @@ export const COLLECTIONS = [
   'serviceMemberships', 'measurements',
   'photoRequirements',
   'priceHistory',
+  'shopList', 'tools', 'toolMoves',
 ];
 
 /** auditLog is not a table: it is a view over audit_events (append-only, server-written). */
@@ -288,6 +289,20 @@ const DEFS = {
   priceHistory: {
     table: 'price_history', gen: [g('batch_id', 'batchId')], read: ['invoices'], write: ['invoices'],
     portal: null, maxBytes: 256 * KB, migration: '0193',
+  },
+  // The shopping list and the toolbox (migration 0197, docs/modules/shelf.md and toolbox.md). The whole
+  // crew reads and writes them; what somebody who isn't a manager may change is in auth/access.js.
+  shopList: {
+    table: 'shop_list', gen: [STATUS, g('item_id', 'itemId')], read: ['jobs', 'inventory'], write: ['jobs', 'inventory'],
+    portal: null, maxBytes: 16 * KB, migration: '0197',
+  },
+  tools: {
+    table: 'tools', gen: [STATUS, JOB, g('holder_id', 'holderId')], read: ['jobs', 'inventory'], write: ['jobs', 'inventory'],
+    portal: null, maxBytes: 4 * MB, migration: '0197',
+  },
+  toolMoves: {
+    table: 'tool_moves', gen: [g('tool_id', 'toolId'), JOB], read: ['jobs', 'inventory'], write: ['jobs', 'inventory'],
+    portal: null, maxBytes: 16 * KB, migration: '0197',
   },
 };
 

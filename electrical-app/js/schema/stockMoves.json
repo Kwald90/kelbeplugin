@@ -181,6 +181,23 @@
         "null"
       ],
       "description": "Server: posted after the period it belongs to was closed."
+    },
+    "unitCostExact": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": -100000000000,
+      "maximum": 100000000000,
+      "description": "Server: the same cost in cents with up to 4 decimals (office only), used while it rounds to unitCostCents."
+    },
+    "by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80,
+      "description": "Who took it or brought it back."
     }
   },
   "additionalProperties": true

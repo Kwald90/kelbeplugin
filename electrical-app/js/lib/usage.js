@@ -19,8 +19,8 @@ export const SCREENS = Object.freeze({
   monthend: 'Month-end', notifications: 'Notifications', onboarding: 'Set-up checklist', panels: 'Panel schedules', parts: 'Parts & prices',
   pricelists: 'Price lists', procurement: 'Procurement', punchlist: 'Punch list', purchasing: 'Purchasing', quickbooks: 'QuickBooks', reports: 'Job costing',
   rfis: 'RFIs', safety: 'Safety', schedule: 'Schedule', security: 'Security audit', sequences: 'Sequences', service: 'Service',
-  servicerequests: 'Service requests', settings: 'Settings', sops: 'SOPs', submittals: 'Submittals', testing: 'Testing', tickets: 'Field tickets',
-  time: 'Time clock', today: 'Today', walkthroughs: 'Walkthroughs', wireruns: 'Wire runs', workplan: 'Work plans',
+  servicerequests: 'Service requests', settings: 'Settings', shelf: 'Shelf stock', sops: 'SOPs', submittals: 'Submittals', testing: 'Testing', tickets: 'Field tickets',
+  time: 'Time clock', today: 'Today', toolbox: 'Toolbox', walkthroughs: 'Walkthroughs', wireruns: 'Wire runs', workplan: 'Work plans',
 });
 
 // Capitals in the middle of a sentence are names of people, companies and places, except these.

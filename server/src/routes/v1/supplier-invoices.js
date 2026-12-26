@@ -127,10 +127,10 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
 
   app.post('/api/v1/supplier-invoices/:id/file', opts('File a supplier invoice as a bill', {
     params: idParams,
-    body: { type: 'object', additionalProperties: false, properties: { jobId: orNull(REC), vendorId: orNull(REC), force: { type: 'boolean' } } },
+    body: { type: 'object', additionalProperties: false, properties: { jobId: orNull(REC), vendorId: orNull(REC), force: { type: 'boolean' }, shelf: { type: 'boolean' } } },
   }), async (req, reply) => {
-    const { jobId = null, vendorId = null, force = false } = req.body || {};
-    const out = await inTenant(req, (tx) => fileSupplierEmail(tx, records, store, req.principal, req.params.id, { jobId, vendorId, force }, { request: who(req).request }), { write: true });
+    const { jobId = null, vendorId = null, force = false, shelf = false } = req.body || {};
+    const out = await inTenant(req, (tx) => fileSupplierEmail(tx, records, store, req.principal, req.params.id, { jobId, vendorId, force, shelf }, { request: who(req).request }), { write: true });
     reply.code(201);
     return out;
   });

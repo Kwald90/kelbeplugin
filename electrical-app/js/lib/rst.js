@@ -12,6 +12,7 @@
 // Self-assessment here is a worksheet: QuickBooks files the RST return and does not include it.
 import { ratesOn } from './tax.js';
 import { pctOfCents } from './money.js';
+import { exactCost, itemUnitCents } from './stock-counts.js';
 
 /** Taxes that are a cost when the purchase is for own use (never recoverable as input tax credits). */
 export const PROVINCIAL_TAX_IDS = ['PST', 'RST'];
@@ -131,7 +132,7 @@ export function requestCovered(r, { moveIds = new Set(), bills = [], purchaseOrd
 
 /** A move's cost: the server-stamped unit cost, else the item's moving average, else its catalogue cost. */
 export function moveUnitCents(m, item) {
-  return int(m?.unitCostCents) ?? int(item?.avgCostCents) ?? int(item?.costCents) ?? 0;
+  return exactCost(m?.unitCostExact, m?.unitCostCents) ?? itemUnitCents(item);
 }
 
 /**

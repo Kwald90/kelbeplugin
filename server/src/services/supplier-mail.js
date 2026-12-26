@@ -38,6 +38,9 @@ import {
 import { packRows, readDocument, rowsText, sheetRows, unpackRows } from '../../../electrical-app/js/lib/invoice-table.js';
 import { plainText, senderRows } from '../../../electrical-app/js/lib/invoice-fields.js';
 import { normPart, partIndex } from '../../../electrical-app/js/lib/parts.js';
+import { switchOn } from '../../../electrical-app/js/lib/modules.js';
+import { shelfable } from '../../../electrical-app/js/lib/shelf.js';
+import { shelveLines } from './shelf.js';
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'; // no l, o, 0, 1: read aloud and typed without mistakes
 export const TOKEN_RE = /^[a-z2-9]{12}$/;
@@ -400,7 +403,7 @@ async function withItems(tx, lines, vendorId, vendors) {
  * audit log and QuickBooks, when connected, see it like any bill). Creates the supplier record when
  * the company has none for that wholesaler.
  */
-async function createBill(tx, records, row, a, { jobId, vendorId = null, by = null, draft = false }) {
+async function createBill(tx, records, row, a, { jobId, vendorId = null, by = null, draft = false, shelf = false }) {
   const label = row.source === 'email' ? SYSTEM_LABEL : 'Supplier invoice';
   const sys = systemPrincipal(tx.tenantId, SYSTEM_ID, label);
   const who = sysWho(by ? `${label}, filed by ${by}` : label);
@@ -425,6 +428,8 @@ async function createBill(tx, records, row, a, { jobId, vendorId = null, by = nu
     receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null, receipt, source: row.source || 'email', file: row.source && row.source !== 'email' ? row.subject : null,
   });
   if (draft) { bill.status = 'draft'; }
+  // Straight onto the shelf: everything on it that isn't for a job (services/shelf.js).
+  else if (shelf) bill.lines = (await shelveLines(tx, records, { sys, who }, bill, (l) => (shelfable(l, bill) ? { on: true } : null), { settings: a.settings })).lines;
   const created = await records.createRecord(tx, sys, 'bills', bill, who);
   return created.id;
 }
@@ -572,7 +577,7 @@ export async function rereadInvoice(tx, id, { row = null } = {}) {
  * File an invoice as a bill, on the job a person picked. An uploaded one may go in without a job (stock, or
  * every line with its own job). `force` files it although one with the same number is filed already. Returns { billId }.
  */
-export async function fileSupplierEmail(tx, records, store, p, id, { jobId = null, vendorId = null, force = false }, { request = {} } = {}) {
+export async function fileSupplierEmail(tx, records, store, p, id, { jobId = null, vendorId = null, force = false, shelf = false }, { request = {} } = {}) {
   const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
   if (!cur) throw notFound('No such email.');
   if (cur.status === 'filed' && cur.bill_id) throw new ApiError(409, 'already_filed', 'This email is already filed.');
@@ -593,7 +598,7 @@ export async function fileSupplierEmail(tx, records, store, p, id, { jobId = nul
   // Nothing readable: a draft bill with the PDF attached, for the office to finish.
   const draft = a.parsed.totalCents == null && !a.parsed.lines.length;
   const by = p.actor?.label || 'the office';
-  const billId = await createBill(tx, records, cur, a, { jobId, vendorId, by, draft });
+  const billId = await createBill(tx, records, cur, a, { jobId, vendorId, by, draft, shelf: shelf && switchOn(a.settings, 'shelf') });
   const vendorIds = [...new Set([vendorId || a.vendor.vendorId, ...a.vendor.vendorIds].filter(Boolean))];
   const stopLink = draft ? null : await linkStops(tx, records, cur, { billId, jobId, vendorIds, parsed: a.parsed, settings: a.settings });
   await tx.query(

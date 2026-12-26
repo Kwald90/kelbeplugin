@@ -7,7 +7,7 @@ export const AREAS = [
   { label: 'Clients and leads', of: ['clients', 'leads', 'sequences', 'enrolments', 'outbox', 'serviceAgreements', 'serviceMemberships', 'assets'] },
   { label: 'Estimates, invoices and tickets', of: ['estimates', 'invoices', 'fieldTickets', 'signatures', 'assemblies'] },
   { label: 'Payments', of: ['payments'] },
-  { label: 'Price book, stock and equipment', of: ['items', 'locations', 'stockMoves', 'stockCounts', 'equipment', 'equipmentUse'] },
+  { label: 'Price book, stock and equipment', of: ['items', 'locations', 'stockMoves', 'stockCounts', 'shopList', 'tools', 'toolMoves', 'equipment', 'equipmentUse'] },
   { label: 'Suppliers, bills and purchase orders', of: ['vendors', 'bills', 'priceHistory', 'purchaseOrders', 'materialRequests', 'procurementItems'] },
   { label: 'Crew and time', of: ['employees', 'timeEntries', 'certifications'] },
   { label: 'Payroll', of: ['payrollRuns'] },

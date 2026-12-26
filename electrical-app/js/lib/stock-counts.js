@@ -6,6 +6,10 @@
 // stamped at the average by the server. Items never received through a purchase order use their
 // catalogue cost (costCents).
 //
+// Small parts cost less than a cent makes sense of (a $0.0162 marrette), so stock that came from a
+// supplier's invoice also carries its cost in cents with decimals: items.avgCostExact and
+// stockMoves.unitCostExact, beside the whole-cent fields and only believed while they agree.
+//
 // Stock on hand lives on the item (items.stock { [locationId]: qty }, kept by the screens that record
 // moves). The quantity at an earlier moment is today's stock with the moves after it rolled back.
 // A count sheet lists what should be at a location; posting it makes one adjustment move per
@@ -20,12 +24,29 @@ export const COUNT_STATUSES = ['draft', 'counted', 'posted', 'void'];
 export const COUNT_STATUS_LABEL = { draft: 'Counting', counted: 'Counted', posted: 'Posted', void: 'Void' };
 export const MAX_COUNT_LINES = 2000;
 
+const round4 = (n) => Math.round(n * 10000) / 10000;
+/** A cost with decimals when there is one and it still rounds to the whole-cent field; else the whole cents. Null when neither. */
+export const exactCost = (exact, cents) => (typeof exact === 'number' && Number.isFinite(exact) && int(cents) != null && Math.round(exact) === cents ? exact : int(cents));
+/** What one of an item costs now: its average, else its catalogue cost, else 0. */
+export const itemUnitCents = (item) => exactCost(item?.avgCostExact, item?.avgCostCents) ?? int(item?.costCents) ?? 0;
+
 /** New moving average after receiving `qty` at `unitCents` onto `onHand` valued at `avgCents`. */
 export function movingAverage(onHand, avgCents, qty, unitCents) {
+  return Math.round(movingAverageExact(onHand, int(avgCents), qty, unitCents));
+}
+/** The same to a hundredth of a hundredth of a cent. */
+export function movingAverageExact(onHand, avgCents, qty, unitCents) {
   const have = num(onHand), q = num(qty), unit = num(unitCents);
-  if (!(q > 0)) return int(avgCents) ?? Math.round(unit);
-  if (!(have > 0) || avgCents == null) return Math.round(unit);
-  return Math.round((have * num(avgCents) + q * unit) / (have + q));
+  if (!(q > 0)) return avgCents ?? round4(unit);
+  if (!(have > 0) || avgCents == null) return round4(unit);
+  return round4((have * num(avgCents) + q * unit) / (have + q));
+}
+/** The average with `qty` at `unitCents` taken back out (a receipt that turned out wrong). Unchanged when nothing sensible is left. */
+export function averageWithout(onHand, avgCents, qty, unitCents) {
+  const left = num(onHand) - num(qty);
+  if (avgCents == null || !(left > 0)) return avgCents ?? null;
+  const v = (num(onHand) * num(avgCents) - num(qty) * num(unitCents)) / left;
+  return v > 0 ? round4(v) : avgCents;
 }
 
 /** Total on hand of an item across locations. */
@@ -68,10 +89,15 @@ export function qtyAt(item, locationId, stockMoves = [], at = null, { except = n
  * location) replayed in order up to `asOf`, starting from the catalogue cost. Without receipts, the
  * server's average or the catalogue cost.
  */
-export function avgCostAsOf(item, stockMoves = [], asOf = null) {
+export const avgCostAsOf = (item, stockMoves = [], asOf = null) => Math.round(avgExactAsOf(item, stockMoves, asOf));
+
+/** The same with decimals, for items whose receipts carry them (every step in whole cents otherwise, as it always was). */
+function avgExactAsOf(item, stockMoves, asOf) {
   const receipts = stockMoves.filter((m) => m?.itemId === item?.id && m.use === 'receive' && m.toLocationId && int(m.unitCostCents) != null)
     .sort((a, b) => moveTime(a).localeCompare(moveTime(b)));
-  if (!receipts.length) return int(item?.avgCostCents) ?? int(item?.costCents) ?? 0;
+  if (!receipts.length) return itemUnitCents(item);
+  const exact = receipts.some((m) => typeof m.unitCostExact === 'number');
+  const step = exact ? movingAverageExact : movingAverage;
   const mine = stockMoves.filter((m) => m?.itemId === item?.id).sort((a, b) => moveTime(a).localeCompare(moveTime(b)));
   // Total on hand before every move: today's total less all of them, then forward.
   const net = (m) => (m.toLocationId && !m.fromLocationId ? num(m.qty) : m.fromLocationId && !m.toLocationId ? -num(m.qty) : 0);
@@ -79,7 +105,11 @@ export function avgCostAsOf(item, stockMoves = [], asOf = null) {
   let avg = int(item?.costCents);
   for (const m of mine) {
     if (asOf && isAfter(m, asOf)) break;
-    if (m.use === 'receive' && m.toLocationId && int(m.unitCostCents) != null) avg = movingAverage(total, avg, m.qty, m.unitCostCents);
+    if (m.use === 'receive' && int(m.unitCostCents) != null) {
+      const unit = exactCost(m.unitCostExact, m.unitCostCents);
+      if (m.toLocationId) avg = step(total, avg, m.qty, unit);
+      else if (m.fromLocationId) avg = averageWithout(total, avg, m.qty, unit);
+    }
     total += net(m);
   }
   return avg ?? 0;
@@ -96,8 +126,8 @@ export function valuationByLocation({ items = [], stockMoves = [], locations = [
     for (const it of items) {
       const qty = qtyAt(it, loc.id, stockMoves, asOf);
       if (!qty) continue;
-      const avgCents = avgCostAsOf(it, stockMoves, asOf);
-      lines.push({ itemId: it.id, name: it.name || '', qty, avgCents, valueCents: Math.round(qty * avgCents) });
+      const avg = avgExactAsOf(it, stockMoves, asOf);
+      lines.push({ itemId: it.id, name: it.name || '', qty, avgCents: Math.round(avg), valueCents: Math.round(qty * avg) });
     }
     lines.sort((a, b) => a.name.localeCompare(b.name));
     return { locationId: loc.id, name: loc.name || '', kind: loc.kind || '', valueCents: lines.reduce((s, l) => s + l.valueCents, 0), lines };

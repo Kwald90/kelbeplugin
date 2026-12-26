@@ -9,8 +9,9 @@
 import { ApiError, notFound } from '../errors.js';
 import { appendAudit } from './audit.js';
 import { systemPrincipal } from '../integrations/state.js';
+import { gotIt, onShelfByBill } from './shelf.js';
 import { openReceiptLines, receiveLines, poOpen } from '../../../electrical-app/js/lib/purchasing.js';
-import { movingAverage, onHandTotal } from '../../../electrical-app/js/lib/stock-counts.js';
+import { exactCost, movingAverage, movingAverageExact, onHandTotal } from '../../../electrical-app/js/lib/stock-counts.js';
 import { dayIn, zoneFor } from '../../../electrical-app/js/lib/closing.js';
 
 const MAX_QTY = 1_000_000;
@@ -59,6 +60,10 @@ export async function receive(tx, records, p, poId, body, { request = {} } = {})
     if (!toLocationId && !body.jobId && !(pl.jobId || po.jobId)) throw new ApiError(422, 'no_destination', `Line ${l.index + 1} has no job: pick the location it goes into.`);
   }
 
+  // The supplier's invoice already put it on the shelf: receiving the order too would count it twice.
+  const already = toLocationId ? await onShelfByBill(tx, poId, body.lines.map((l) => l.index)) : null;
+  if (already) throw new ApiError(409, 'on_shelf_already', `Line ${already.index + 1} is on the shelf already, from invoice ${already.number || 'of this order'}.`);
+
   const zone = zoneFor((await tx.query("SELECT data->'company'->>'province' AS p FROM settings WHERE tenant_id = $1 AND id = 'settings' AND deleted_at IS NULL", [tx.tenantId])).rows[0]?.p);
   const now = new Date().toISOString();
   const today = dayIn(now, zone);
@@ -83,14 +88,17 @@ export async function receive(tx, records, p, poId, body, { request = {} } = {})
       const it = items.get(pl.itemId) || await row(tx, 'items', pl.itemId, { lock: true });
       if (!it) throw new ApiError(422, 'no_item', `The price-book item on line ${l.index + 1} no longer exists.`);
       const avg = movingAverage(onHandTotal(it), it.avgCostCents ?? it.costCents ?? null, l.qty, pl.unitCents ?? 0);
+      // An item whose cost is kept to a part of a cent (it came in on an invoice) stays that way.
+      const exact = typeof it.avgCostExact === 'number' ? movingAverageExact(onHandTotal(it), exactCost(it.avgCostExact, it.avgCostCents) ?? it.costCents ?? null, l.qty, pl.unitCents ?? 0) : null;
       const stock = { ...(it.stock || {}) };
       stock[toLocationId] = Math.round(((Number(stock[toLocationId]) || 0) + l.qty) * 1000) / 1000;
-      items.set(pl.itemId, { ...it, stock, avgCostCents: avg });
+      items.set(pl.itemId, { ...it, stock, avgCostCents: exact == null ? avg : Math.round(exact), ...(exact == null ? {} : { avgCostExact: exact }) });
     }
   }
   for (const it of items.values()) {
-    await records.patchRecord(tx, sys, 'items', it.id, { stock: it.stock, avgCostCents: it.avgCostCents }, null, sysWho);
+    await records.patchRecord(tx, sys, 'items', it.id, { stock: it.stock, avgCostCents: it.avgCostCents, ...(typeof it.avgCostExact === 'number' ? { avgCostExact: it.avgCostExact } : {}) }, null, sysWho);
   }
+  await gotIt(tx, records, { sys, who: sysWho }, [...items.keys()], po.id);
   await records.patchRecord(tx, sys, 'purchaseOrders', po.id, { lines: newLines }, null, sysWho);
   await appendAudit(tx, tx.tenantId, {
     actor: p.actor, action: 'receiving.receive', collection: 'purchaseOrders', recordId: po.id,

@@ -339,10 +339,12 @@ async function changeOrderGuards(tx, before, after, id) {
 async function stampMoveCost(tx, move) {
   const out = { ...move };
   delete out.unitCostCents;
+  delete out.unitCostExact;
   if (!move.itemId) return out;
-  const { rows } = await tx.query("SELECT data->'avgCostCents' AS avg, data->'costCents' AS cost FROM items WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL", [tx.tenantId, String(move.itemId)]);
+  const { rows } = await tx.query("SELECT data->'avgCostCents' AS avg, data->'avgCostExact' AS exact, data->'costCents' AS cost FROM items WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL", [tx.tenantId, String(move.itemId)]);
   const v = Number.isInteger(rows[0]?.avg) ? rows[0].avg : Number.isInteger(rows[0]?.cost) ? rows[0].cost : null;
   if (v != null) out.unitCostCents = v;
+  if (Number.isInteger(rows[0]?.avg) && typeof rows[0].exact === 'number' && Math.round(rows[0].exact) === rows[0].avg) out.unitCostExact = rows[0].exact;
   return out;
 }
 

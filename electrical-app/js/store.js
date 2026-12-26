@@ -47,6 +47,7 @@ export const COLLECTIONS = [
   'serviceMemberships', 'measurements',
   'photoRequirements',
   'priceHistory',
+  'shopList', 'tools', 'toolMoves',
 ];
 
 export const DEFAULT_SETTINGS = {
