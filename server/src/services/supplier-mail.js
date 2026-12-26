@@ -26,15 +26,17 @@ import { systemPrincipal } from '../integrations/state.js';
 import { htmlToText } from '../email/sanitize.js';
 import { pdfRead } from '../email/pdf-text.js';
 import { sheetRead } from '../email/sheet-text.js';
+import { invoiceParts } from './invoice-split.js';
 import { XLSX } from '../email/file-kind.js';
 import { zoneFor, dayIn } from '../../../electrical-app/js/lib/closing.js';
 import { defaultCostCode } from '../../../electrical-app/js/lib/cost-codes.js';
 import { dueFromTerms } from '../../../electrical-app/js/lib/purchasing.js';
 import {
   parseSupplierEmail, matchVendor, vendorFromEmail, matchJob, billFromEmail, dedupeKey, senderTrusted,
-  matchSupplierStops, zonedInstant, domainOf, parseSupplierText, vendorInText, checkTotals,
+  matchSupplierStops, zonedInstant, domainOf, parseSupplierText, vendorInText, vendorNamed, inCanadian, checkTotals,
 } from '../../../electrical-app/js/lib/supplier-mail.js';
 import { packRows, readDocument, rowsText, sheetRows, unpackRows } from '../../../electrical-app/js/lib/invoice-table.js';
+import { plainText, senderRows } from '../../../electrical-app/js/lib/invoice-fields.js';
 import { normPart, partIndex } from '../../../electrical-app/js/lib/parts.js';
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'; // no l, o, 0, 1: read aloud and typed without mistakes
@@ -223,19 +225,21 @@ const sysWho = (label = SYSTEM_LABEL) => ({ actor: { type: 'system', id: SYSTEM_
 /** Text (and the rows, with their positions) of the kept PDFs, sheets and text files, for the parser. */
 export async function attachmentTexts(store, attachments) {
   const out = [];
-  for (const a of (attachments || []).slice(0, MAX_KEEP_FILES)) {
+  for (const [att, a] of (attachments || []).slice(0, MAX_KEEP_FILES).entries()) {
     try {
       if (a.contentType === 'application/pdf') {
         const t = await pdfRead(await store.read(a.key));
-        if (t.text.trim()) out.push({ source: `pdf:${a.filename}`, text: t.text, rows: t.rows });
+        // One invoice out of a longer file: its own pages only.
+        const only = a.pages?.length ? a.pages.map((n) => t.pageRows[n - 1]).filter(Boolean) : t.pageRows, rows = a.pages?.length ? only.flat() : t.rows;
+        if (t.text.trim()) out.push({ source: `pdf:${a.filename}`, text: a.pages?.length ? rowsText(rows) : t.text, rows, att, pageRows: only, ...(t.made ? { made: t.made } : {}) });
       } else if (a.contentType === 'text/html') {
         const html = (await store.read(a.key)).toString('utf8');
         out.push({ source: `html:${a.filename}`, text: htmlTableText(html).slice(0, 200_000), rows: htmlRows(html) });
       } else if (a.contentType === XLSX || a.contentType === 'text/csv') {
-        // The first sheet that reads as something; an invoice is one sheet.
-        for (const s of (await sheetRead(await store.read(a.key))).slice(0, 3)) {
+        for (const s of await sheetRead(await store.read(a.key))) {
+          if (a.sheet != null && s.name !== a.sheet) continue;
           const rows = sheetRows(s.rows);
-          if (rows.length) out.push({ source: `sheet:${a.filename}${s.name ? `:${s.name}` : ''}`, text: rowsText(rows).slice(0, 200_000), rows });
+          if (rows.length) out.push({ source: `sheet:${a.filename}${s.name ? `:${s.name}` : ''}`, text: rowsText(rows).slice(0, 200_000), rows, att, sheet: s.name || '' });
         }
       } else if (a.contentType === 'text/plain') {
         out.push({ source: `text:${a.filename}`, text: (await store.read(a.key)).toString('utf8').slice(0, 200_000) });
@@ -264,6 +268,7 @@ export function readingFromDraft(d) {
   const out = {
     supplier: d.supplier ? { key: d.supplierKey || null, name: d.supplier, by: 'person' } : null, branch: d.branch || null, po: d.po || null, jobRef: d.jobRef || null,
     number: d.number || null, orderNumber: d.orderNumber || null, account: d.account || null, date: d.date || null, time: d.time || null,
+    currency: d.currency || null, rate: d.rate || null, docType: d.docType || null, dateOr: d.dateOr || null, dueDate: d.dueDate || null, terms: d.terms || null, totalWorkedOut: Boolean(d.totalWorkedOut),
     lines: (d.lines || []).map((l) => ({ ...l, unitCents: l.qty ? Math.round(l.amountCents / l.qty) : l.amountCents, checked: l.checked !== false, flags: Array.isArray(l.flags) ? l.flags : [] })),
     subtotalCents: d.subtotalCents ?? null, taxes: (d.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), totalCents: d.totalCents ?? null,
     charges: d.charges || [], paid: Boolean(d.paid), paidWith: d.paidWith || null, credit: Boolean(d.credit), warnings: [...(d.notes || [])], sources: [],
@@ -276,16 +281,18 @@ export function readingFromDraft(d) {
 export async function analyse(tx, row, { extraTexts = [] } = {}) {
   const texts = emailTexts(row, extraTexts);
   const [vendors, jobs, clients, settings, layouts] = [await list(tx, 'vendors'), await list(tx, 'jobs'), await list(tx, 'clients'), await settingsOf(tx), row.draft ? {} : await layoutsOf(tx)];
+  const own = [settings?.company?.name, settings?.company?.legalName].filter(Boolean);
   const parsed = row.draft ? readingFromDraft(row.draft) : parseSupplierEmail({
     texts, from: row.from_address || '', fromName: row.from_name || '', subject: row.source && row.source !== 'email' ? '' : row.subject || '', sentAt: row.sent_at ? new Date(row.sent_at).toISOString() : null,
-    read: (t, hints) => (t.rows?.length ? readDocument({ text: t.text, rows: t.rows, layouts, hints }) : parseSupplierText(t.text, hints)),
+    read: (t, hints) => (t.rows?.length ? readDocument({ text: t.text, rows: t.rows, layouts, hints: { ...hints, own, made: t.made || null } }) : parseSupplierText(t.text, hints)),
   });
   let v = matchVendor(parsed, vendors, { from: row.from_address || '' });
   if (row.draft?.vendorId && vendors.some((x) => x.id === row.draft.vendorId)) v = { vendorId: row.draft.vendorId, vendorIds: [...new Set([row.draft.vendorId, ...v.vendorIds])], by: 'person' };
-  else if (!v.vendorId && !parsed.supplier) {
-    // A supplier the reader has no name for: the company's own supplier record named on the page, or the
-    // one this table heading belonged to last time.
-    const id = vendorInText(texts.map((t) => t.text).join('\n'), vendors) || layouts[parsed.layout?.signature]?.vendorId || null;
+  else if (!v.vendorId && !parsed.supplier?.key) {
+    // A supplier the reader has no list entry for: the company's own supplier record with the name on the letterhead,
+    // one named on the page (never in the ship-to block), or the one this table heading belonged to last time.
+    const page = (t) => (t.rows?.length ? plainText(parsed.supplier ? senderRows(t.rows).slice(0, 15) : senderRows(t.rows)) : t.text);
+    const id = vendorNamed(parsed.supplier?.name, vendors) || (row.draft && parsed.supplier ? null : vendorInText(texts.map(page).join('\n'), vendors) || layouts[parsed.layout?.signature]?.vendorId) || null;
     if (id && vendors.some((x) => x.id === id && x.active !== false)) v = { vendorId: id, vendorIds: [id], by: 'name' };
   }
   const job = matchJob(parsed, { jobs, clients });
@@ -294,7 +301,7 @@ export async function analyse(tx, row, { extraTexts = [] } = {}) {
     from: row.from_address || '', dkim: row.auth?.dkim, spf: row.auth?.spf, supplierKey: parsed.supplier?.key,
     vendorEmails: vendors.filter((x) => v.vendorIds.includes(x.id)).map((x) => x.email).filter(Boolean), ownDomains: ownDomain ? [ownDomain] : [],
   });
-  return { parsed, vendors, jobs, settings, vendor: v, job, trusted };
+  return { parsed, vendors, jobs, settings, vendor: v, job, trusted, source: row.source || 'email' };
 }
 
 /** What a person still has to look at before filing: [] means ready. Codes, worded by the screens. */
@@ -302,7 +309,9 @@ export function openQuestions(a) {
   const p = a.parsed, out = [];
   if (!a.vendor.vendorId && !p.supplier) out.push('supplier');
   if (!p.number && !p.orderNumber) out.push('number');
-  if (!p.date) out.push('date');
+  if (!p.date) out.push('date'); else if (p.dateOr) out.push('dateOr');
+  if (a.source !== 'email' && p.docType && p.docType !== 'invoice') out.push('kind');
+  if (p.currency === 'USD' && !(p.rate > 0)) out.push('rate');
   if (!p.lines.length) out.push('lines');
   if (p.lines.some((l) => l.checked === false)) out.push('check');
   if (!p.addsUp) out.push('totals');
@@ -316,7 +325,8 @@ function holdReason(a) {
   if (!a.parsed.totalCents && !a.parsed.lines.length) return 'Couldn’t read the amounts. Open the PDF and enter it by hand.';
   if (!a.trusted) return 'The sender couldn’t be confirmed as the supplier. Check it before filing.';
   if (!a.parsed.addsUp) return 'The amounts don’t add up. Check it and pick the job.';
-  if (!a.vendor.vendorId && !a.parsed.supplier) return 'Unknown supplier. Pick the job to file it.';
+  if (a.parsed.currency === 'USD' && !(a.parsed.rate > 0)) return 'In US dollars. Open it and set the exchange rate.';
+  if (!a.vendor.vendorId && (!a.parsed.supplier || a.parsed.supplier.by === 'letterhead')) return 'Unknown supplier. Check the name and pick the job to file it.';
   if (!a.job.confident) return a.job.candidates.length ? `Not sure which job “${a.parsed.po || a.parsed.jobRef}” is.` : a.job.reason;
   return null;
 }
@@ -324,6 +334,7 @@ function holdReason(a) {
 /** What the matcher found, for the row and the screens. */
 const matchView = (a) => ({ ...a.job, vendorId: a.vendor.vendorId, vendorIds: a.vendor.vendorIds, vendorBy: a.vendor.by, trusted: a.trusted, open: openQuestions(a) });
 
+const KIND_NOTE = { order: 'an order confirmation, not an invoice', quote: 'a quote, not an invoice', packing: 'a packing slip, not an invoice', statement: 'a statement, not an invoice' };
 /** The line under an uploaded invoice in the list. */
 export function uploadNote(a, texts = [], attachments = []) {
   const p = a.parsed;
@@ -334,7 +345,7 @@ export function uploadNote(a, texts = [], attachments = []) {
   }
   const open = openQuestions(a);
   if (!open.length) return 'Ready to file.';
-  const word = { supplier: 'pick the supplier', number: 'no invoice number', date: 'no date', lines: 'no lines found', check: ((n) => `${n} line${n === 1 ? '' : 's'} to check`)(p.lines.filter((l) => l.checked === false).length), totals: 'the amounts don’t add up', credit: 'this is a credit' };
+  const word = { supplier: 'pick the supplier', number: 'no invoice number', date: 'no date', dateOr: 'check which way the date goes', kind: KIND_NOTE[p.docType] || 'not an invoice', rate: 'in US dollars, set the exchange rate', lines: 'no lines found', check: ((n) => `${n} line${n === 1 ? '' : 's'} to check`)(p.lines.filter((l) => l.checked === false).length), totals: 'the amounts don’t add up', credit: 'this is a credit' };
   const s = open.map((k) => word[k]).join(', ');
   return `${s[0].toUpperCase()}${s.slice(1)}.`;
 }
@@ -359,7 +370,8 @@ async function findDuplicate(tx, row, a, key) {
 const LINE_FIELDS = ['qty', 'uom', 'partNo', 'description', 'unitCents', 'amountCents', 'price', 'per', 'checked', 'flags', 'discountPct', 'mfrNo', 'upc', 'backordered', 'job', 'itemId', 'jobId', 'costType'];
 /** The stored parse: what the screens show (no raw text). */
 export const parsedView = (p) => ({
-  supplier: p.supplier?.name || null, supplierKey: p.supplier?.key || null, branch: p.branch, po: p.po, jobRef: p.jobRef, number: p.number, orderNumber: p.orderNumber,
+  supplier: p.supplier?.name || null, supplierKey: p.supplier?.key || null, ...(p.supplier?.by === 'letterhead' ? { supplierGuess: true } : {}),
+  ...Object.fromEntries(['currency', 'rate', 'dateOr', 'dueDate', 'terms', 'totalWorkedOut'].filter((k) => p[k]).map((k) => [k, p[k]])), ...(p.docType && p.docType !== 'invoice' ? { docType: p.docType } : {}), branch: p.branch, po: p.po, jobRef: p.jobRef, number: p.number, orderNumber: p.orderNumber,
   date: p.date, time: p.time, lines: p.lines.slice(0, 200).map((l) => Object.fromEntries(LINE_FIELDS.filter((k) => l[k] !== undefined).map((k) => [k, l[k]]))),
   subtotalCents: p.subtotalCents, taxes: p.taxes, totalCents: p.totalCents, paid: p.paid, paidWith: p.paidWith, credit: p.credit, addsUp: p.addsUp, warnings: p.warnings, sources: p.sources,
   ...(p.charges?.length ? { charges: p.charges, chargesCents: p.chargesCents || 0 } : {}), ...(p.layout ? { layout: p.layout } : {}), ...(p.backorders?.length ? { backorders: p.backorders.slice(0, 100) } : {}),
@@ -400,15 +412,16 @@ async function createBill(tx, records, row, a, { jobId, vendorId = null, by = nu
     vId = (await records.createRecord(tx, sys, 'vendors', v, who)).id;
   }
   const vendor = a.vendors.find((x) => x.id === vId);
-  const pdf = (row.attachments || []).find((x) => ['application/pdf', 'image/jpeg', 'image/png'].includes(x.contentType) && x.size <= RECEIPT_MAX_BYTES);
+  const pdf = (row.attachments || []).find((x) => ['application/pdf', 'image/jpeg', 'image/png'].includes(x.contentType) && x.size <= RECEIPT_MAX_BYTES && !x.pages);
   let receipt = null;
   if (pdf && a.store) {
     try { receipt = { dataUrl: `data:${pdf.contentType};base64,${(await a.store.read(pdf.key)).toString('base64')}`, name: String(pdf.filename || 'invoice.pdf').slice(0, 200), takenAt: new Date(row.received_at || Date.now()).toISOString() }; } catch { receipt = null; }
   }
   const date = a.parsed.date || dayIn(row.sent_at || row.received_at, zoneFor(a.settings?.company?.province)) || null;
-  const lines = await withItems(tx, a.parsed.lines, vId, vendor ? a.vendors : [...a.vendors, { id: vId, name: a.parsed.supplier?.name || '' }]);
-  const bill = billFromEmail({ ...a.parsed, date, lines }, {
-    vendorId: vId, jobId, settings: a.settings, dueDate: dueFromTerms(vendor?.terms, date), supplierEmailId: row.id, messageId: row.message_id,
+  const parsed = inCanadian(a.parsed);
+  const lines = await withItems(tx, parsed.lines, vId, vendor ? a.vendors : [...a.vendors, { id: vId, name: a.parsed.supplier?.name || '' }]);
+  const bill = billFromEmail({ ...parsed, date, lines }, {
+    vendorId: vId, jobId, settings: a.settings, dueDate: a.parsed.dueDate || dueFromTerms(vendor?.terms, date), supplierEmailId: row.id, messageId: row.message_id,
     receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null, receipt, source: row.source || 'email', file: row.source && row.source !== 'email' ? row.subject : null,
   });
   if (draft) { bill.status = 'draft'; }
@@ -465,15 +478,17 @@ async function scheduleStopChecks(tx, id) {
  * @param {import('../db.js').Db} db
  */
 export async function importSupplierEmail(db, records, store, { tenantId, id }) {
-  const row = await db.withTenant({ tenantId }, async (tx) => (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2', [tenantId, id])).rows[0]);
+  const { row, layouts } = await db.withTenant({ tenantId }, async (tx) => ({ row: (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2', [tenantId, id])).rows[0], layouts: await layoutsOf(tx) }));
   if (!row || row.status !== 'received') return { status: row?.status || 'missing' };
-  // PDFs are read outside the transaction (it can take a second or two).
-  const read = store ? await attachmentTexts(store, row.attachments) : [];
+  // PDFs are read outside the transaction (it can take a second or two). One invoice out of a longer file came with its own text.
+  const read = store && !row.part_of ? await attachmentTexts(store, row.attachments) : [];
+  const parts = row.part_of ? null : invoiceParts(read, { layouts });
+  if (parts) return splitInvoices(db, { tenantId, id }, parts);
   return db.withTenant({ tenantId }, async (tx) => {
     const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, id])).rows[0];
     if (!cur || cur.status !== 'received') return { status: cur?.status || 'missing' };
     // What was read from the attachments is kept, so filing it by hand later needs no PDF reading.
-    const texts = [...read, ...(Array.isArray(cur.texts) ? cur.texts : [])].slice(0, 12).map((t) => ({ source: String(t.source).slice(0, 220), text: String(t.text).slice(0, 200_000) }));
+    const texts = [...read, ...(Array.isArray(cur.texts) ? cur.texts : [])].slice(0, 12).map((t) => ({ source: String(t.source).slice(0, 220), text: String(t.text).slice(0, 200_000), ...(t.made ? { made: t.made } : {}) }));
     const tables = [...keepTables(read), ...(Array.isArray(cur.tables) ? cur.tables : [])].slice(0, 12);
     const a = { ...(await analyse(tx, { ...cur, texts, tables })), store };
     const key = dedupeKey(a.parsed, a.vendor.vendorId);
@@ -513,6 +528,31 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
   }, { write: true });
 }
 
+/**
+ * Several invoices in one file: a row for each, with its own pages or sheet, read by the same job as any other.
+ * The row the file came in on stays behind as their parent, on no list.
+ */
+async function splitInvoices(db, { tenantId, id }, parts) {
+  return db.withTenant({ tenantId }, async (tx) => {
+    const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, id])).rows[0];
+    if (!cur || cur.status !== 'received') return { status: cur?.status || 'missing' };
+    const subject = String(cur.subject || '');
+    for (const [i, p] of parts.entries()) {
+      const { att, label, pages, sheet, only, texts } = p;
+      const a = { ...cur.attachments[att], ...(pages ? { pages } : {}), ...(sheet ? { sheet } : {}), ...(only ? { only } : {}) };
+      const { rows } = await tx.query(
+        `INSERT INTO supplier_emails (tenant_id, from_address, from_name, subject, sent_at, received_at, texts, attachments, auth, status, tables, source, uploaded_by, folder_key_id, part_of, part_no)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'received', $10, $11, $12, $13, $14, $15) RETURNING id`,
+        [tenantId, cur.from_address, cur.from_name, (cur.source === 'email' || !label ? subject : `${subject.slice(0, 900)} (${label})`).slice(0, 1000), cur.sent_at, cur.received_at,
+          JSON.stringify(texts.map((t) => ({ source: String(t.source).slice(0, 220), text: t.text, ...(t.made ? { made: t.made } : {}) }))), JSON.stringify([a]), cur.auth ? JSON.stringify(cur.auth) : null,
+          JSON.stringify(keepTables(texts)), cur.source, cur.uploaded_by, cur.folder_key_id, id, i + 1]);
+      await enqueue(tx, { kind: 'supplier_mail_import', tenantId, payload: { tenantId, id: rows[0].id }, dedupeKey: `supplier_mail_import:${rows[0].id}`, maxAttempts: 4 });
+    }
+    await tx.query("UPDATE supplier_emails SET status = 'split', note = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2", [tenantId, id, `${parts.length} invoices in it.`]);
+    return { status: 'split', parts: parts.length };
+  }, { write: true });
+}
+
 /** Read a waiting invoice again (a new column layout, a corrected or AI reading) and store the result. */
 export async function rereadInvoice(tx, id, { row = null } = {}) {
   const cur = row || (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
@@ -543,6 +583,8 @@ export async function fileSupplierEmail(tx, records, store, p, id, { jobId = nul
   if (jobId && !job) throw new ApiError(422, 'no_job', 'That job does not exist.');
   const a = { ...(await analyse(tx, cur)), store };
   if (vendorId && !a.vendors.some((v) => v.id === vendorId)) throw new ApiError(422, 'no_vendor', 'That supplier does not exist.');
+  // US dollars filed as Canadian would be wrong in every price and job cost, so this one can't be forced.
+  if (a.parsed.currency === 'USD' && !(a.parsed.rate > 0) && (a.parsed.totalCents != null || a.parsed.lines.length)) throw new ApiError(422, 'rate_needed', 'This invoice is in US dollars. Set the exchange rate first.');
   const lineJobs = [...new Set(a.parsed.lines.map((l) => l.jobId).filter(Boolean))];
   if (lineJobs.some((j) => !a.jobs.some((x) => x.id === j))) throw new ApiError(422, 'no_job', 'A line is on a job that no longer exists.');
   const key = dedupeKey(a.parsed, vendorId || a.vendor.vendorId);

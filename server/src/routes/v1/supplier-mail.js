@@ -21,7 +21,7 @@ const tags = ['purchasing'];
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const ID = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' };
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID } } };
-const VIEWS = { inbox: "status IN ('needs_job', 'unreadable', 'received')", filed: "status IN ('filed', 'duplicate')", all: "status <> 'dismissed'", removed: "status = 'dismissed' AND updated_at > now() - interval '30 days'" };
+const VIEWS = { inbox: "status IN ('needs_job', 'unreadable', 'received')", filed: "status IN ('filed', 'duplicate')", all: "status NOT IN ('dismissed', 'split')", removed: "status = 'dismissed' AND NOT EXISTS (SELECT 1 FROM supplier_emails c WHERE c.tenant_id = supplier_emails.tenant_id AND c.part_of = supplier_emails.id) AND updated_at > now() - interval '30 days'" };
 
 function requireOffice(req) {
   const p = req.principal;
@@ -39,6 +39,7 @@ export function summary(r) {
     from: { name: r.from_name || '', address: r.from_address || '' }, subject: r.subject || '',
     supplier: p.supplier || null, branch: p.branch || null, po: p.po || p.jobRef || null, number: p.number || p.orderNumber || null, date: p.date || null, time: p.time || null,
     totalCents: Number.isInteger(p.totalCents) ? p.totalCents : null, lineCount: Array.isArray(p.lines) ? p.lines.length : 0, addsUp: Boolean(p.addsUp), paid: Boolean(p.paid), credit: Boolean(p.credit),
+    currency: p.currency === 'USD' ? 'USD' : null, supplierGuess: Boolean(p.supplierGuess),
     billId: r.bill_id || null, jobId: r.job_id || null, pickedJob: r.draft && 'jobId' in r.draft ? r.draft.jobId || 'none' : null, trusted: Boolean(m.trusted),
     source: r.source || 'email', readBy: r.read_by || null, vendorId: m.vendorId || null, open: Array.isArray(m.open) ? m.open : [], reading: r.status === 'received' || Boolean(r.ai_started_at && Date.now() - new Date(r.ai_started_at).getTime() < 4 * 60_000),
     suggestions: (Array.isArray(m.candidates) ? m.candidates : []).slice(0, 6).map((c) => ({ jobId: c.jobId, score: c.score, reason: String(c.reason || '').slice(0, 200) })),
@@ -56,10 +57,11 @@ export function detail(r) {
     orderNumber: p.orderNumber || null, invoiceNumber: p.number || null, paidWith: p.paidWith || null, jobRef: p.jobRef || null,
     lines: (Array.isArray(p.lines) ? p.lines : []).map((l) => ({ ...l, uom: l.uom || null, partNo: l.partNo || null, description: l.description || '' })),
     subtotalCents: p.subtotalCents ?? null, taxes: Array.isArray(p.taxes) ? p.taxes : [], charges: Array.isArray(p.charges) ? p.charges : [], backorders: Array.isArray(p.backorders) ? p.backorders : [],
+    rate: p.rate || null, docType: p.docType || null, dateOr: p.dateOr || null, dueDate: p.dueDate || null, terms: p.terms || null, totalWorkedOut: Boolean(p.totalWorkedOut),
     warnings: Array.isArray(p.warnings) ? p.warnings : [], layout: p.layout || null, corrected: Boolean(r.draft),
     // The first rows of each table, for "which column is which" (lib/invoice-table.js unpackRows).
     tables: (Array.isArray(r.tables) ? r.tables : []).slice(0, 3).map((t) => ({ source: t.source, rows: (t.rows || []).slice(0, 200) })),
-    attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a, n) => ({ n, filename: a.filename, contentType: a.contentType, size: a.size })),
+    attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a, n) => ({ n, filename: a.filename, contentType: a.contentType, size: a.size, ...(a.pages ? { pages: a.pages } : {}), ...(a.sheet ? { sheet: a.sheet } : {}) })),
     hasOriginal: Boolean(r.raw_key),
   };
 }
@@ -93,7 +95,7 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
     const rows = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query(
       `SELECT id, status, note, received_at, sent_at, from_name, from_address, subject, parsed, match, bill_id, job_id, attachments, stop_link, source, read_by, ai_started_at,
               CASE WHEN draft ? 'jobId' THEN jsonb_build_object('jobId', draft->'jobId') END AS draft
-         FROM supplier_emails WHERE tenant_id = $1 AND ${VIEWS[view]} ORDER BY received_at DESC LIMIT 200`, [tx.tenantId])).rows);
+         FROM supplier_emails WHERE tenant_id = $1 AND ${VIEWS[view]} ORDER BY received_at DESC, part_no LIMIT 400`, [tx.tenantId])).rows);
     return { items: rows.map(summary) };
   });
 

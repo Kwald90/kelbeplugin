@@ -45,7 +45,9 @@ export function pdfFromPages(pages) {
  * ('' leaves the cell empty; a row given as { note, col } is a wrapped line under that column);
  * `top` and `bottom`: [[text, x, right?], ...] rows above and below. Breaks to a new page (headings repeated).
  */
-export function invoicePdf({ top = [], cols, rows, bottom = [], perPage = 40 }) {
+export const invoicePdf = (spec) => pdfFromPages(invoicePages(spec));
+/** The pages of it, to put several invoices in one PDF. */
+export function invoicePages({ top = [], cols, rows, bottom = [], perPage = 40 }) {
   const pages = [];
   let page, y;
   const put = (s, x, right, size) => page.push({ s, x, y, right, size });
@@ -68,5 +70,5 @@ export function invoicePdf({ top = [], cols, rows, bottom = [], perPage = 40 }) 
   }
   y += 10;
   for (const line of bottom) { for (const [s, x, right] of line) put(s, x, right); y += 14; }
-  return pdfFromPages(pages);
+  return pages;
 }

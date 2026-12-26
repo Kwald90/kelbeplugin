@@ -155,6 +155,7 @@
   "./js/lib/getpaid.js",
   "./js/lib/grounding-test.js",
   "./js/lib/importers.js",
+  "./js/lib/invoice-fields.js",
   "./js/lib/invoice-table.js",
   "./js/lib/irinspection.js",
   "./js/lib/job-focus-ui.js",

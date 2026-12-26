@@ -10,7 +10,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ApiError, notFound } from '../errors.js';
 import { invoiceFileKind } from '../email/file-kind.js';
-import { ROLE_BY_ID } from '../../../electrical-app/js/lib/invoice-table.js';
+import { XLSX } from '../email/file-kind.js';
+import { ROLE_BY_ID, headKey } from '../../../electrical-app/js/lib/invoice-table.js';
 import { appendAudit } from './audit.js';
 import { enqueue } from './queue.js';
 import { MAX_FILE_BYTES, rereadInvoice } from './supplier-mail.js';
@@ -43,11 +44,12 @@ export async function receiveInvoice({ db, store, ctx, name, bytes, source, perD
   const kind = invoiceFileKind(bytes, file);
   if (!kind || kind.kind === 'heic' || kind.kind === 'oldxls') throw refuse(kind);
   const hash = sha256(bytes);
-  const same = (tx) => tx.query("SELECT * FROM supplier_emails WHERE tenant_id = $1 AND file_sha256 = $2 AND status <> 'dismissed'", [tx.tenantId, hash]).then((r) => r.rows[0]);
+  const same = (tx) => tx.query(`SELECT * FROM supplier_emails e WHERE tenant_id = $1 AND file_sha256 = $2 AND status <> 'dismissed'
+      AND (status <> 'split' OR EXISTS (SELECT 1 FROM supplier_emails c WHERE c.tenant_id = $1 AND c.part_of = e.id AND c.status <> 'dismissed'))`, [tx.tenantId, hash]).then((r) => r.rows[0]);
   const before = await db.withTenant(ctx, async (tx) => {
     const dup = await same(tx);
     if (dup) return dup;
-    const n = (await tx.query("SELECT count(*)::int AS n FROM supplier_emails WHERE tenant_id = $1 AND source <> 'email' AND received_at > now() - interval '1 day'", [tx.tenantId])).rows[0].n;
+    const n = (await tx.query("SELECT count(*)::int AS n FROM supplier_emails WHERE tenant_id = $1 AND source <> 'email' AND part_of IS NULL AND received_at > now() - interval '1 day'", [tx.tenantId])).rows[0].n;
     if (n >= perDay) throw new ApiError(429, 'daily_cap', `That is ${perDay} invoices in a day, the most one company can add. The rest can go in tomorrow.`);
     return null;
   });
@@ -55,6 +57,9 @@ export async function receiveInvoice({ db, store, ctx, name, bytes, source, perD
   const saved = await store.save(bytes);
   try {
     const out = await db.withTenant(ctx, async (tx) => {
+      // Every invoice that was in this file has been taken off the list: the file counts as new again.
+      await tx.query(`UPDATE supplier_emails e SET status = 'dismissed', updated_at = now() WHERE tenant_id = $1 AND file_sha256 = $2 AND status = 'split'
+          AND NOT EXISTS (SELECT 1 FROM supplier_emails c WHERE c.tenant_id = $1 AND c.part_of = e.id AND c.status <> 'dismissed')`, [tx.tenantId, hash]);
       const r = await tx.query(
         `INSERT INTO supplier_emails (tenant_id, subject, sent_at, attachments, status, source, uploaded_by, folder_key_id, file_sha256)
          VALUES ($1, $2, NULL, $3, 'received', $4, $5, $6, $7)
@@ -82,8 +87,8 @@ async function waitingRow(tx, id) {
 }
 
 /** Keep a person's corrected reading. Ids in it must be this company's own records. */
-export async function saveReading(tx, id, reading) {
-  await waitingRow(tx, id);
+export async function saveReading(tx, id, reading, { userId = null } = {}) {
+  const row = await waitingRow(tx, id);
   const check = async (table, ids, what) => {
     const want = [...new Set(ids.filter(Boolean))];
     if (!want.length) return;
@@ -93,8 +98,27 @@ export async function saveReading(tx, id, reading) {
   await check('vendors', [reading.vendorId], 'vendor');
   await check('jobs', [reading.jobId, ...reading.lines.map((l) => l.jobId)], 'job');
   await check('items', reading.lines.map((l) => l.itemId), 'item');
+  await rememberSupplier(tx, row, reading.vendorId, userId);
   await tx.query("UPDATE supplier_emails SET draft = $3, read_by = 'person' WHERE tenant_id = $1 AND id = $2", [tx.tenantId, id, JSON.stringify(reading)]);
   return rereadInvoice(tx, id);
+}
+
+/**
+ * A supplier's spreadsheet often has every number and no name on it. Once a person says whose it is, the other
+ * waiting ones and every later one with the same headings are that supplier's. Only for a sheet with enough
+ * known columns to be somebody's own layout, and only where the file itself names nobody.
+ */
+async function rememberSupplier(tx, row, vendorId, userId) {
+  const p = row.parsed || {}, l = p.layout;
+  const sheet = (row.attachments || []).some((a) => a.contentType === XLSX || a.contentType === 'text/csv');
+  if (!vendorId || !sheet || p.supplier || !l?.signature || l.columns.filter((c) => c.role && c.role !== 'ignore').length < 5 || row.match?.vendorId === vendorId) return;
+  const columns = Object.fromEntries(l.columns.map((c) => [headKey(c.text), c.role || 'ignore']).filter(([k]) => k && k.length <= 120));
+  await tx.query(
+    `INSERT INTO supplier_layouts (tenant_id, signature, columns, vendor_id, updated_by) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (tenant_id, signature) DO UPDATE SET vendor_id = EXCLUDED.vendor_id, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [tx.tenantId, l.signature, JSON.stringify(columns), vendorId, userId]);
+  const others = (await tx.query("SELECT id FROM supplier_emails WHERE tenant_id = $1 AND id <> $2 AND status IN ('needs_job', 'unreadable') AND draft IS NULL AND parsed->'layout'->>'signature' = $3 LIMIT 200", [tx.tenantId, row.id, l.signature])).rows;
+  for (const o of others) await enqueue(tx, { kind: 'supplier_invoice_reread', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id: o.id }, dedupeKey: `supplier_invoice_reread:${o.id}`, maxAttempts: 3 });
 }
 
 /** Throw the corrections (or the AI's reading) away and read the file as it is again. */

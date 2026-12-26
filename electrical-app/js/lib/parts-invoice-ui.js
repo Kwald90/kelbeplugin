@@ -8,12 +8,14 @@ import { jobLabel } from './job-focus.js';
 import { isLocked, locksFrom, zoneFor } from './closing.js';
 import { purchasingAllowed, vendorChoices, vendorName } from './purchasing.js';
 import { COLUMN_ROLES, headKey, headerCandidates, signatureOf, unpackRows } from './invoice-table.js';
-import { PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs } from './parts-review.js';
+import { KIND_TEXT, PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, toCadRate } from './parts-review.js';
 import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, unitCost } from './parts.js';
 import { sureJob } from './parts-inbox-ui.js';
 import { NO_JOB, SI, SM, addItemSheet, billHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
 
+/** An amount in US dollars, as this app writes money. */
+const usd = (money, cents) => `US ${money(cents)}`;
 const AI = { anthropic: 'Claude', openai: 'ChatGPT', gemini: 'Gemini' };
 const WIDE = '(min-width: 1100px)';
 
@@ -44,7 +46,9 @@ function originalView(ctx, inv) {
     const width = Math.max(280, body.clientWidth - 2) * zoom, dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     const frag = [];
     const old = canvases.splice(0);
-    for (let n = 1; n <= Math.min(pdf.numPages, 15); n++) {
+    // One invoice out of a longer file: only its own pages.
+    const mine = file.pages?.length ? file.pages.filter((n) => n <= pdf.numPages) : Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+    for (const [i, n] of mine.slice(0, 15).entries()) {
       const page = await pdf.getPage(n);
       if (gone || run !== drawing) { page.cleanup(); return; }
       const base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: (width / base.width) * dpr });
@@ -52,11 +56,11 @@ function originalView(ctx, inv) {
       c.width = Math.round(vp.width); c.height = Math.round(vp.height); c.style.width = `${Math.round(vp.width / dpr)}px`;
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
       page.cleanup(); canvases.push(c); frag.push(c);
-      if (n === 1) ui.clear(body);
+      if (i === 0) ui.clear(body);
       if (run === drawing) body.append(c);
     }
     old.forEach(release);
-    if (pdf.numPages > 15) body.append(h('p', { class: 'muted' }, `${pdf.numPages - 15} more pages. Download the file to see them.`));
+    if (mine.length > 15) body.append(h('p', { class: 'muted' }, `${mine.length - 15} more pages. Download the file to see them.`));
   }
   function drawSheet() {
     const rows = unpackRows(inv.tables[0]?.rows || []);
@@ -86,19 +90,20 @@ function originalView(ctx, inv) {
 
 /**
  * The lines with their job and price-book chips. `o`: { lines, vendorId, invoiceJobId, parts, billId, date,
- * readOnly, selected (Set of keys), onSelect, onJob(line), onItem(line), onOpen(line) }.
+ * readOnly, us (amounts are in US dollars), rate (what they are worth in Canadian), selected (Set of keys), onSelect, onJob(line), onItem(line), onOpen(line) }.
  */
 function linesList(ctx, o) {
   const { ui, store } = ctx;
   const { h } = ui;
-  const money = moneyFormatter(store.settings());
+  const cad = moneyFormatter(store.settings()), rate = o.rate === undefined ? 1 : o.rate;
+  const money = (c) => (o.us ? usd(cad, c) : cad(c));
   const src = o.src, index = partIndex(src), names = vendorNames(store);
   const byKey = new Map(o.parts.map((p) => [p.key, p]));
   return h('ol', { class: 'pt-lines' }, o.lines.map((l, i) => {
     const material = !l.costType || l.costType === 'material';
     const r = material ? index.resolve(l, o.vendorId) : { key: null };
     const c = material ? unitCost(l) : null;
-    const pc = r.key && c && l.amountCents > 0 ? priceCheck(byKey.get(r.key), { dollars: c.dollars, unit: c.unit, date: o.date || '', vendorId: o.vendorId, billId: o.billId }) : null;
+    const pc = r.key && c && rate && l.amountCents > 0 ? priceCheck(byKey.get(r.key), { dollars: c.dollars * rate, unit: c.unit, date: o.date || '', vendorId: o.vendorId, billId: o.billId }) : null;
     const item = r.itemId ? store.get('items', r.itemId) : null;
     const job = l.jobId ? store.get('jobs', l.jobId) : null, whole = o.invoiceJobId ? store.get('jobs', o.invoiceJobId) : null;
     const name = lineName(l);
@@ -261,13 +266,14 @@ function columnsSheet(ctx, inv, onDone) {
 export function renderInvoice(root, ctx, id) {
   const { ui, store, nav } = ctx;
   const { h } = ui;
-  const money = moneyFormatter(store.settings());
+  const cad = moneyFormatter(store.settings()), money = (c) => (draft?.currency === 'USD' ? usd(cad, c) : cad(c));
   const host = h('div', { class: 'pt-review-host' }, h('div', { class: 'pt-skeleton' }, h('span'), h('span'), h('span')));
   const page = ui.page({ title: 'Supplier invoice', back: { href: '#/parts', label: 'Parts & prices' }, className: 'pt-review' }, host);
   root.append(page);
   const offs = [];
   let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, view = 'details', aiBusy = false;
   const selected = new Set();
+  let bank = null; // the Bank of Canada's rate for this invoice's day: { day, rate, date } or { day, error }
   let parts = null, src = null;
   const refreshParts = () => { src = sources(store); parts = partsOf(ctx); };
 
@@ -325,7 +331,8 @@ export function renderInvoice(root, ctx, id) {
     let card;
     if (aiBusy) card = ui.statusCard({ tone: 'info', icon: 'clock', eyebrow: 'Reading', title: 'Your AI account is reading it', meta: 'This can take a minute. You can leave this page.' });
     else if (dup) card = ui.statusCard({ tone: 'warning', icon: 'copy', eyebrow: 'Already filed', title: 'This invoice came in before', meta: 'Same supplier, same invoice number.', action: inv.billId && store.get('bills', inv.billId) ? ui.button('Open the filed one', { href: billHref(inv.billId) }) : null, secondary: ui.button('Remove this copy', { variant: 'ghost', onClick: dismiss }) });
-    else if (!c.open.length) card = ui.statusCard({ tone: 'success', icon: 'check', eyebrow: 'Ready to file', title: `${money(draft.totalCents)} adds up`, meta: `${draft.lines.length} line${draft.lines.length === 1 ? '' : 's'} and the tax match the printed total.` });
+    else if (c.open[0] === 'kind') card = ui.statusCard({ tone: 'warning', icon: 'file-text', eyebrow: 'Needs a look', title: KIND_TEXT[draft.docType] || openText('kind', draft, c), meta: 'File the invoice when it comes, so the same parts aren’t counted twice.', action: ui.button('Take it off the list', { variant: 'primary', onClick: dismiss }), secondary: ui.button('It is the invoice', { onClick: () => { draft.docType = 'invoice'; changed(); } }) });
+    else if (!c.open.length) card = ui.statusCard({ tone: 'success', icon: 'check', eyebrow: 'Ready to file', title: `${money(draft.totalCents)} adds up`, meta: draft.totalWorkedOut ? `The file has no total. This is what its ${draft.lines.length} line${draft.lines.length === 1 ? '' : 's'} and the tax come to.` : `${draft.lines.length} line${draft.lines.length === 1 ? '' : 's'} and the tax match the printed total.` });
     else {
       const empty = inv.status === 'unreadable' && !draft.lines.length;
       const table = empty && inv.tables.length > 0, picture = empty && !table; // a sheet or table with headings nobody knows, or no text at all
@@ -350,16 +357,38 @@ export function renderInvoice(root, ctx, id) {
     const job = store.get('jobs', jobId);
     const own = new Set(draft.lines.map((l) => l.jobId).filter(Boolean));
     const sug = inv.suggestions.map((s) => ({ ...s, job: store.get('jobs', s.jobId) })).filter((s) => s.job && s.jobId !== jobId).slice(0, 3);
-    ui.clear(facts).append(
+    ui.clear(facts).append(...[
       ui.listGroup({ header: 'Invoice', className: 'pt-facts' },
         ui.listRow({ title: 'Supplier', value: v ? vendorName(v) : draft.supplier ? `${draft.supplier} (new)` : 'Pick one', onClick: pickSupplier, dataset: { fact: 'supplier' } }),
         ui.listRow({ title: 'Invoice number', accessory: input('number', { type: 'text', maxlength: '40', 'aria-label': 'Invoice number' }), chevron: false }),
         ui.listRow({ title: 'Date', accessory: input('date', { type: 'date', 'aria-label': 'Invoice date' }), chevron: false }),
+        draft.dateOr && draft.date ? ui.listRow({ title: 'The date could be read two ways', subtitle: 'Check it against the page', multiline: true, chevron: false, dataset: { fact: 'date-or' }, accessory: h('span', { class: 'row pt-nowrap' }, [draft.date, draft.dateOr].map((d) => ui.button(shortDate(ui, d), { size: 'sm', onClick: () => { draft.date = d; draft.dateOr = null; drawFacts(); changed(); } }))) }) : null,
+        ui.listRow({ title: 'Due', accessory: input('dueDate', { type: 'date', 'aria-label': 'Due date' }), chevron: false }),
         ui.listRow({ title: 'PO on it', accessory: input('po', { type: 'text', maxlength: '80', 'aria-label': 'PO', placeholder: 'None' }), chevron: false })),
+      draft.currency === 'USD' ? rateGroup() : null,
       ui.listGroup({ header: 'Job', footer: own.size ? 'Lines with a job of their own keep it.' : 'For every line that doesn’t have its own job. Change single lines below.' },
         ui.listRow({ icon: 'briefcase', tone: job ? 'orange' : 'gray', title: job ? jobLabel(job) : NO_JOB, subtitle: job ? inv.suggestions.find((s) => s.jobId === jobId)?.reason : draft.po && !sug.length ? `Nothing matched PO ${draft.po}` : null, onClick: async () => { const j = await pickJob(ctx, { current: jobId || '', subtitle: draft.po ? `PO ${draft.po}` : null }); if (j !== null) setJob(j || null); }, dataset: { fact: 'job' } }),
-        sug.map((s) => ui.listRow({ title: jobLabel(s.job), subtitle: s.reason, accessory: ui.button('Use', { size: 'sm', onClick: () => setJob(s.jobId) }), chevron: false }))));
+        sug.map((s) => ui.listRow({ title: jobLabel(s.job), subtitle: s.reason, accessory: ui.button('Use', { size: 'sm', onClick: () => setJob(s.jobId) }), chevron: false }))),
+    ].filter(Boolean));
   }
+  // ---- US dollars ----
+  /** The rate, and the Bank of Canada's for that day as something to tap. The bill is kept in Canadian dollars. */
+  function rateGroup() {
+    const worth = h('span', { role: 'status' });
+    const tell = () => { const r = toCadRate(draft); worth.textContent = r && draft.totalCents != null ? `Filed as ${cad(Math.round(draft.totalCents * r))} in Canadian dollars.` : 'Fishtape keeps every bill and price in Canadian dollars.'; };
+    const el = h('input', { class: 'mx-inline pt-fact', name: 'rate', type: 'number', step: '0.0001', min: '0.5', max: '3', inputmode: 'decimal', value: draft.rate ?? '', placeholder: '1.0000', 'aria-label': 'Canadian dollars for one US dollar' });
+    el.addEventListener('input', () => { const v = Number(el.value); draft.rate = v >= 0.5 && v <= 3 ? v : null; tell(); drawLines(); changed(); });
+    tell();
+    if (draft.date && bank?.day !== draft.date) {
+      const day = draft.date; bank = { day };
+      api.get(`${SI}/rate?date=${day}`).then((r) => { bank = { day, ...r }; }, (e) => { bank = { day, error: e.message }; }).then(() => { if (!gone && draft.date === day && document.activeElement?.name !== 'rate') drawFacts(); });
+    }
+    return h('div', { dataset: { fact: 'rate' } }, ui.listGroup({ header: 'US dollars', footer: worth },
+      ui.listRow({ title: 'Exchange rate', subtitle: 'Canadian dollars for one US dollar', accessory: el, chevron: false }),
+      bank?.rate && draft.rate !== bank.rate ? ui.listRow({ title: `Bank of Canada: ${bank.rate}`, subtitle: `Published for ${shortDate(ui, bank.date)}. Your card may have charged a bit more.`, multiline: true, chevron: false, accessory: ui.button('Use', { size: 'sm', onClick: () => { draft.rate = bank.rate; drawFacts(); drawLines(); changed(); } }) }) : null,
+      bank?.error ? ui.listRow({ title: bank.error, chevron: false, multiline: true }) : null));
+  }
+  const setCurrency = (c) => { draft.currency = c; if (c !== 'USD') draft.rate = null; drawFacts(); drawLines(); changed(); };
   const setJob = (j) => { jobId = j; jobPicked = true; drawFacts(); drawLines(); if (draft.lines.length && !aiBusy) changed(); else drawBar(); };
   async function pickSupplier() {
     const list = vendorChoices(store.list('vendors'), draft.vendorId);
@@ -387,7 +416,7 @@ export function renderInvoice(root, ctx, id) {
     const all = draft.lines.length && draft.lines.every((l) => selected.has(l.key));
     ui.clear(linesHost).append(h('section', { class: 'ios-group', 'aria-label': 'Lines' },
       h('div', { class: 'ios-group-header' }, h('h2', null, `Lines (${draft.lines.length})`), draft.lines.length > 1 ? ui.button(all ? 'Select none' : 'Select all', { size: 'sm', variant: 'ghost', onClick: () => { if (all) selected.clear(); else draft.lines.forEach((l) => selected.add(l.key)); drawLines(); drawBar(); } }) : null),
-      draft.lines.length ? linesList(ctx, { lines: draft.lines, vendorId: draft.vendorId, invoiceJobId: jobId, parts, src, date: draft.date, selected,
+      draft.lines.length ? linesList(ctx, { lines: draft.lines, vendorId: draft.vendorId, invoiceJobId: jobId, parts, src, date: draft.date, us: draft.currency === 'USD', rate: toCadRate(draft), selected,
         onSelect: (l, on) => { if (on) selected.add(l.key); else selected.delete(l.key); drawLines(); drawBar(); },
         onJob: async (l) => { const j = await pickLineJob(ctx, { title: 'Job for this line', subtitle: lineName(l), invoiceJobId: jobId, current: l.jobId }); if (j !== null) setLine(l.key, [{ ...l, jobId: j || null }]); },
         onItem: (l, r, item) => itemFlow(ctx, l, draft.vendorId, draft.supplier, r, item, (itemId) => { refreshParts(); setLine(l.key, [{ ...l, itemId }]); }),
@@ -441,6 +470,7 @@ export function renderInvoice(root, ctx, id) {
     const c = check(draft);
     if (!draft.vendorId && !draft.supplier) { ui.toast('Pick the supplier first', 'error'); pickSupplier(); return; }
     if (!draft.lines.length && draft.totalCents == null) { ui.toast('Add a line or the total first', 'error'); return; }
+    if (c.open.includes('rate')) { ui.toast('Set the exchange rate first', 'error'); facts.querySelector('[name=rate]')?.focus(); return; }
     const force = c.open.length > 0 || inv.status === 'duplicate';
     if (force && !(await ui.confirmDialog([inv.status === 'duplicate' ? 'An invoice with this number is already filed' : null, ...c.open.map((k) => openText(k, draft, c))].filter(Boolean).join('. ') + '.', { title: 'File it as it is?', okLabel: 'File it', danger: false }))) return;
     if (filing) return;
@@ -468,10 +498,13 @@ export function renderInvoice(root, ctx, id) {
     const act = await searchSheet(ui, { title: 'This invoice', search: () => [
       inv.attachments.length ? { id: 'ai', title: 'Read with AI', subtitle: 'On your own Claude, ChatGPT or Gemini account', icon: 'zap', tone: 'amber' } : null,
       inv.tables.length ? { id: 'cols', title: 'Which column is which', subtitle: 'When items or prices landed in the wrong place', icon: 'grid', tone: 'blue' } : null,
+      draft.currency === 'USD' ? { id: 'cad', title: 'It’s in Canadian dollars', subtitle: 'The amounts are not US dollars', icon: 'dollar', tone: 'green' } : { id: 'usd', title: 'It’s in US dollars', subtitle: 'Set the exchange rate and file it in Canadian', icon: 'dollar', tone: 'green' },
       inv.corrected ? { id: 'reset', title: 'Start over', subtitle: 'Drop the changes and read the file again', icon: 'undo', tone: 'gray' } : null,
       { id: 'dismiss', title: 'Not a supplier invoice', subtitle: 'Take it off the list', icon: 'trash', tone: 'red' }].filter(Boolean) });
     if (act === 'ai') readAi();
     if (act === 'cols') columnsSheet(ctx, inv, (d) => { take(d); drawAll(); });
+    if (act === 'usd') setCurrency('USD');
+    if (act === 'cad') setCurrency('CAD');
     if (act === 'dismiss') dismiss();
     if (act === 'reset') { clearTimeout(timer); dirty = false; if (saving) await saving; try { take(await api.del(`${SI}/${id}/reading`)); drawAll(); } catch (e) { ui.toast(e.message, 'error'); } }
   }
@@ -494,6 +527,7 @@ export function renderInvoice(root, ctx, id) {
     try { d = await api.get(`${SM}/${encodeURIComponent(id)}`); } catch (e) { if (!gone) ui.clear(host).append(ui.empty({ icon: 'alert', title: e.status === 404 ? 'This invoice is not on the list' : 'Can’t load this invoice', text: e.status === 404 ? 'It may have been removed.' : e.message, action: ui.button('Back to the list', { href: '#/parts' }) })); return; }
     if (gone) return;
     if (d.status === 'filed' && d.billId) { if (!store.get('bills', d.billId)) await pull(ctx); if (!gone) location.replace(billHref(d.billId)); return; }
+    if (d.status === 'split') { ui.toast(`${d.note || 'Several invoices in it.'} Each is on the list.`, 'success', 4000); location.replace('#/parts'); return; }
     if (d.reading) { ui.clear(host).append(ui.statusCard({ tone: 'info', icon: 'clock', eyebrow: 'Reading', title: d.subject || 'Reading this invoice', meta: 'This page fills in by itself.' })); poll = setTimeout(load, 1500); return; }
     take(d); drawAll();
   }
@@ -537,7 +571,7 @@ export function renderBill(root, ctx, id) {
       b.status === 'void' ? ui.statusCard({ tone: 'neutral', icon: 'x', eyebrow: 'Void', title: 'This invoice doesn’t count', meta: 'Its prices and job costs are left out.', action: mailId ? ui.button('Put it back on the list', { onClick: putBack }) : null }) : null,
       locked ? ui.statusCard({ tone: 'neutral', icon: 'lock', eyebrow: 'Month closed', title: 'Read only', meta: 'It is in a closed period, so jobs and amounts can’t change here.' }) : null,
       ui.listGroup({ header: 'Invoice' },
-        ui.listRow({ title: 'Total', value: money(b.totalCents ?? sum + tax) }), ui.listRow({ title: 'Before tax', value: money(sum) }), (b.taxes || []).map((t) => ui.listRow({ title: t.label || t.id, value: money(t.cents) })),
+        ui.listRow({ title: 'Total', value: money(b.totalCents ?? sum + tax), subtitle: b.source?.currency === 'USD' ? `${usd(money, b.source.originalCents)} on the invoice, at ${b.source.rate}` : null }), ui.listRow({ title: 'Before tax', value: money(sum) }), (b.taxes || []).map((t) => ui.listRow({ title: t.label || t.id, value: money(t.cents) })),
         ui.listRow({ title: 'Status', value: { open: 'To pay', paid: 'Paid', draft: 'Draft', void: 'Void' }[b.status] || b.status }),
         ui.listRow({ title: 'Job for the rest', value: jobLabel(store.get('jobs', b.jobId)) || NO_JOB, onClick: ro ? null : async () => { const j = await pickJob(ctx, { current: b.jobId || '' }); if (j !== null) store.update('bills', id, { jobId: j || null, lines: (b.lines || []).map((l) => ({ ...l, billable: Boolean(l.jobId || j) })) }, { summary: `${b.number || 'Invoice'}: job` }); } })),
       h('section', { class: 'ios-group', 'aria-label': 'Lines' }, h('div', { class: 'ios-group-header' }, h('h2', null, `Lines (${lines.length})`)),

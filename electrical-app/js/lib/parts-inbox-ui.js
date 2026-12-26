@@ -154,7 +154,7 @@ export function dropZone(ctx) {
   const zone = h('section', { class: ['pt-drop', on ? null : 'is-off'], 'aria-label': 'Add supplier invoices', dataset: { drop: '1' } },
     h('span', { class: 'pt-drop-ico', 'aria-hidden': 'true' }, ui.icon('upload', 26)),
     h('div', { class: 'pt-drop-text' }, h('h2', null, h('span', { class: 'pt-desk' }, 'Drop supplier invoices here'), h('span', { class: 'pt-phone' }, 'Add a supplier invoice')),
-      h('p', null, on ? 'PDF, Excel, CSV or a photo, from any supplier. Several at once is fine.' : 'Sign in to your company to add invoices. The demo only shows the ones it came with.')),
+      h('p', null, on ? 'PDF, Excel, CSV or a photo, from any supplier. Many files, or many invoices in one file, is fine.' : 'Sign in to your company to add invoices. The demo only shows the ones it came with.')),
     on ? h('div', { class: 'pt-drop-actions' }, ui.button('Choose files', { variant: 'primary', icon: 'file-text', onClick: () => chooseFiles(ui, { onFiles: (f) => take(ctx, f, 'upload') }) }), ui.button('Scan', { icon: 'image', onClick: () => scanSheet(ctx) })) : null);
   if (!on) return { el: zone, off: () => {} };
   let depth = 0;
@@ -216,7 +216,7 @@ export function inbox(ctx, { onCount } = {}) {
       icon: i.reading ? 'clock' : i.status === 'unreadable' ? 'alert' : i.credit ? 'undo' : 'file-text', tone: i.reading ? 'gray' : ready ? 'green' : i.status === 'unreadable' ? 'red' : 'amber',
       title: [i.supplier || i.from.name || (i.source === 'email' ? 'Supplier email' : i.subject), i.number].filter(Boolean).join(' '),
       subtitle: i.reading ? i.subject : [ready ? (picked ? `For ${picked.number || picked.title}` : top ? `Looks like ${top.number || top.title}` : `${i.lineCount} item${i.lineCount === 1 ? '' : 's'}`) : i.note, i.date ? shortDate(ui, i.date) : null, SOURCE[i.source]].filter(Boolean).join(' · '),
-      value: i.totalCents == null ? null : money(i.totalCents), badge: i.reading ? ui.badge('Reading', 'info') : ready ? ui.badge('Ready', 'success') : ui.badge('Check', 'warning'),
+      value: i.totalCents == null ? null : `${i.currency === 'USD' ? 'US ' : ''}${money(i.totalCents)}`, badge: i.reading ? ui.badge('Reading', 'info') : ready ? ui.badge('Ready', 'success') : ui.badge('Check', 'warning'),
       href: `#/parts/invoices/${i.id}`, dataset: { invoice: i.id },
       swipe: [{ label: 'Remove', icon: 'trash', tone: 'danger', onClick: () => remove(i) }],
     });
@@ -264,7 +264,7 @@ function fileAllSheet(ctx, list, onDone) {
   const go = ui.button(`File ${rows.length}`, { variant: 'primary', icon: 'check', onClick: run });
   const money = moneyFormatter(store.settings());
   const draw = () => ui.clear(host).append(ui.listGroup({ footer: 'Tap one to change its job. Without a job it goes to stock and shop, and you can move single items later.' }, rows.map((r) => ui.listRow({
-    title: [r.i.supplier, r.i.number].filter(Boolean).join(' '), subtitle: r.state?.message || (r.jobId ? jobLabel(store.get('jobs', r.jobId)) : r.maybe ? `Stock and shop, or ${jobLabel(r.maybe)}?` : 'Stock and shop'), value: money(r.i.totalCents), badge: r.state ? ui.badge(r.state.ok ? 'Filed' : 'Not filed', r.state.ok ? 'success' : 'danger') : null,
+    title: [r.i.supplier, r.i.number].filter(Boolean).join(' '), subtitle: r.state?.message || (r.jobId ? jobLabel(store.get('jobs', r.jobId)) : r.maybe ? `Stock and shop, or ${jobLabel(r.maybe)}?` : 'Stock and shop'), value: `${r.i.currency === 'USD' ? 'US ' : ''}${money(r.i.totalCents)}`, badge: r.state ? ui.badge(r.state.ok ? 'Filed' : 'Not filed', r.state.ok ? 'success' : 'danger') : null,
     onClick: r.state?.ok ? null : async () => { const j = await pickJob(ctx, { title: `${r.i.supplier || 'Invoice'} ${r.i.number || ''}`, current: r.jobId }); if (j !== null) { r.jobId = j || null; r.maybe = null; draw(); } } }))));
   async function run() {
     go.disabled = true;

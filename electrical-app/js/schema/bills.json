@@ -505,6 +505,32 @@
           ],
           "maxLength": 80
         },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 3,
+          "description": "'USD' when the supplier's invoice was in US dollars. The bill itself is in Canadian dollars."
+        },
+        "rate": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Canadian dollars for one US dollar, as used on this bill."
+        },
+        "originalCents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -100000000000,
+          "maximum": 100000000000,
+          "description": "The total as printed, in `currency`."
+        },
         "receivedAt": {
           "type": [
             "string",

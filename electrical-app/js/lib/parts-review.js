@@ -23,7 +23,7 @@ const key = () => `l${++seq}`;
 export function draftFrom(d) {
   return {
     vendorId: d.vendorId || null, supplier: d.supplier || null, branch: d.branch || null, number: d.invoiceNumber || null, orderNumber: d.orderNumber || null,
-    po: d.po || null, date: d.date || null, credit: Boolean(d.credit), paid: Boolean(d.paid), paidWith: d.paidWith || null,
+    po: d.po || null, date: d.date || null, dateOr: d.dateOr || null, dueDate: d.dueDate || null, terms: d.terms || null, docType: d.docType || null, currency: d.currency || null, rate: d.rate || null, totalWorkedOut: Boolean(d.totalWorkedOut), credit: Boolean(d.credit), paid: Boolean(d.paid), paidWith: d.paidWith || null,
     subtotalCents: d.subtotalCents ?? null, totalCents: d.totalCents ?? null,
     taxes: (d.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), charges: (d.charges || []).map((c) => ({ label: c.label, cents: c.cents })),
     lines: (d.lines || []).map((l) => ({ ...l, key: key(), flags: l.flags || [] })),
@@ -72,9 +72,11 @@ export function check(draft) {
   checkTotals(t);
   const doubtful = draft.lines.filter((l) => l.checked === false);
   const open = [];
+  if (draft.docType && draft.docType !== 'invoice') open.push('kind');
   if (!draft.vendorId && !draft.supplier) open.push('supplier');
   if (!draft.number && !draft.orderNumber) open.push('number');
-  if (!draft.date) open.push('date');
+  if (!draft.date) open.push('date'); else if (draft.dateOr) open.push('dateOr');
+  if (draft.currency === 'USD' && !(draft.rate > 0)) open.push('rate');
   if (!draft.lines.length) open.push('lines');
   if (doubtful.length && !t.addsUp) open.push('check');
   if (!t.addsUp) open.push('totals');
@@ -85,12 +87,20 @@ export function check(draft) {
   return { linesCents: t.linesCents, taxCents, chargesCents: t.chargesCents, addsUp: t.addsUp, linesMatchSubtotal: t.linesMatchSubtotal, open, openCents, doubtful: doubtful.length };
 }
 
+/** What a document that isn't an invoice calls itself. */
+export const KIND_TEXT = { order: 'This is an order confirmation, not an invoice', quote: 'This is a quote, not an invoice', packing: 'This is a packing slip, not an invoice', statement: 'This is a statement, not an invoice' };
+/** The rate to turn the draft's amounts into Canadian dollars: 1 when they already are, null when it is still missing. */
+export const toCadRate = (draft) => (draft.currency !== 'USD' ? 1 : draft.rate > 0 ? Number(draft.rate) : null);
+
 /** What to do about an open question, in a few words. */
 export function openText(code, draft, c = check(draft)) {
   switch (code) {
     case 'supplier': return 'Pick the supplier';
     case 'number': return 'Type the invoice number';
     case 'date': return 'Set the invoice date';
+    case 'dateOr': return 'Check which way the date goes';
+    case 'kind': return KIND_TEXT[draft.docType] || 'This isn’t an invoice';
+    case 'rate': return 'It’s in US dollars: set the exchange rate';
     case 'lines': return 'Add what was bought';
     case 'check': return c.doubtful === 1 ? 'Check the marked line' : `Check the ${c.doubtful} marked lines`;
     case 'totals': return draft.totalCents == null ? 'Type the total' : 'The amounts don’t add up';
@@ -99,6 +109,7 @@ export function openText(code, draft, c = check(draft)) {
   }
 }
 
+const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
 const str = (v, n) => { const s = String(v ?? '').trim().slice(0, n); return s || null; };
 
 /** The draft as the server takes it. Blank lines are left out. `jobId` is the invoice's job once a person chose one (null is stock and shop). */
@@ -106,7 +117,7 @@ export function readingBody(draft, jobId = undefined) {
   return {
     ...(jobId === undefined ? {} : { jobId: jobId || null }),
     vendorId: draft.vendorId || null, supplier: str(draft.supplier, 100), branch: str(draft.branch, 80), number: str(draft.number, 40), orderNumber: str(draft.orderNumber, 40), po: str(draft.po, 80),
-    date: /^\d{4}-\d{2}-\d{2}$/.test(draft.date || '') ? draft.date : null, credit: Boolean(draft.credit), paid: Boolean(draft.paid), paidWith: draft.paid ? draft.paidWith || null : null,
+    date: day(draft.date), dateOr: day(draft.dateOr), dueDate: day(draft.dueDate), terms: str(draft.terms, 80), docType: draft.docType || null, currency: draft.currency || null, rate: draft.rate > 0 ? Number(draft.rate) : null, totalWorkedOut: Boolean(draft.totalWorkedOut), credit: Boolean(draft.credit), paid: Boolean(draft.paid), paidWith: draft.paid ? draft.paidWith || null : null,
     subtotalCents: draft.subtotalCents ?? null, totalCents: draft.totalCents ?? null,
     taxes: draft.taxes.filter((t) => t.cents).slice(0, 4).map((t) => ({ id: t.id, label: str(t.label, 40) || t.id, cents: t.cents })),
     charges: draft.charges.filter((c) => c.cents).slice(0, 10).map((c) => ({ label: str(c.label, 60) || 'Charge', cents: c.cents })),

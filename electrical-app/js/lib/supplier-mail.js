@@ -34,6 +34,8 @@ export const SUPPLIERS = Object.freeze([
   { key: 'rexel', name: 'Rexel', domains: ['rexel.ca'], words: ['rexel'] },
   { key: 'ced', name: 'CED', domains: ['ced.ca', 'cedcanada.com'], words: ['consolidated electrical distributors'] },
   { key: 'franklin', name: 'Franklin Empire', domains: ['franklinempire.com'], words: ['franklin empire'] },
+  { key: 'automationdirect', name: 'AutomationDirect', domains: ['automationdirect.com'], words: ['automationdirect', 'automationdirect.com'] },
+  { key: 'electrowind', name: 'Electro-Wind Supply', domains: ['electro-wind.com'], words: ['electro-wind', 'electrowind'] },
 ]);
 
 /** Free mail domains: a vendor's address there says nothing about who the sender is. */
@@ -85,6 +87,8 @@ function parsePrice(s) {
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
   janv: 1, fevr: 2, fev: 2, mars: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, déc: 12 };
+/** "august", "sept.", "décembre" -> 8, 9, 12. */
+const monthOf = (w) => MONTHS[w] || MONTHS[w.slice(0, 4)] || MONTHS[w.slice(0, 3)] || null;
 const pad = (n) => String(n).padStart(2, '0');
 const validYmd = (y, m, d) => y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
 const ymd = (y, m, d) => (validYmd(y, m, d) ? `${y}-${pad(m)}-${pad(d)}` : null);
@@ -109,10 +113,10 @@ export function parseDate(s, { near = null } = {}) {
     }
     return mdy || dmy;
   }
-  m = /([a-zéû]{3,5})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{2,4})/.exec(t);
-  if (m && MONTHS[m[1]]) return ymd(fullYear(+m[3]), MONTHS[m[1]], +m[2]);
-  m = /(\d{1,2})[-\s]([a-zéû]{3,5})\.?[-\s,]+(\d{2,4})/.exec(t);
-  if (m && MONTHS[m[2]]) return ymd(fullYear(+m[3]), MONTHS[m[2]], +m[1]);
+  m = /(?<![a-zéû])([a-zéû]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{2,4})/.exec(t);
+  if (m && monthOf(m[1])) return ymd(fullYear(+m[3]), monthOf(m[1]), +m[2]);
+  m = /(\d{1,2})[-\s]([a-zéû]{3,9})\.?[-\s,]+(\d{2,4})/.exec(t);
+  if (m && monthOf(m[2])) return ymd(fullYear(+m[3]), monthOf(m[2]), +m[1]);
   return null;
 }
 
@@ -194,18 +198,18 @@ const TAX_IDS = { gst: 'GST', hst: 'HST', pst: 'PST', rst: 'RST', qst: 'QST', tp
 
 /** A totals line: { kind: 'subtotal'|'tax'|'total'|'taxTotal', id?, cents }, or null. */
 function totalsLine(line) {
-  const l = line.toLowerCase();
+  const l = line.toLowerCase().replace(/\b([ghpqr])\.\s?s\.\s?t\b\.?/g, '$1st');
   if (/\b(?:reg(?:istration)?|business\s+(?:no|number))\b|#\s*\d{5,}|\b\d{9}\s*rt\d{4}\b/.test(l)) return null; // tax numbers, not amounts
   const cents = lastMoney(line);
   if (cents == null) return null;
   const before = l.replace(/\s+/g, ' ');
-  if (/\b(sub\s*-?\s*total|merchandise(?:\s+total)?|total\s+merchandise|net\s+amount|total\s+before\s+tax(?:es)?|goods\s+total)\b/.test(before)) return { kind: 'subtotal', cents };
+  if (/\b(sub\s*-?\s*total|merchandise(?:\s+total)?|total\s+merchandise|(?:product|taxable|material|parts|net)\s+total|taxable\s+amount|net\s+amount|total\s+before\s+tax(?:es)?|goods\s+total)\b/.test(before)) return { kind: 'subtotal', cents };
   const tax = /\b(gst\s*\/\s*hst|hst\s*\/\s*gst|gst|hst|pst|rst|qst|tps|tvq|tvh)\b/.exec(before);
   if (tax && !/\btotal\s+(?:due|amount|invoice)\b/.test(before)) {
-    const id = TAX_IDS[tax[1].split('/')[0].trim()] || 'GST';
+    const id = tax[1] === 'pst' && /\(mb\)|manitoba/.test(before) ? 'RST' : TAX_IDS[tax[1].split('/')[0].trim()] || 'GST'; // Manitoba's is called RST
     return { kind: 'tax', id: /hst/.test(tax[1]) && /gst/.test(tax[1]) ? 'HST' : id, cents };
   }
-  if (/\b(total\s+tax(?:es)?|tax\s+total|sales\s+tax)\b/.test(before)) return { kind: 'taxTotal', cents };
+  if (/\b(total\s+tax(?:es)?|tax\s+total|sales\s+tax|canad(?:a|ian)\s+tax|tax\s+amount)\b|^\s*tax(?:es)?\b/.test(before)) return { kind: 'taxTotal', cents };
   if (/\b(invoice\s+total|total\s+due|amount\s+due|balance\s+due|grand\s+total|total\s+amount|order\s+total|total\s+cad|total\s+\(cad\)|total)\b/.test(before)) {
     return { kind: 'total', cents, balance: /\b(?:balance|amount)\s+due\b/.test(before) };
   }
@@ -276,12 +280,12 @@ export function itemLine(line) {
  * @param {string} text
  * @param {{ from?: string, fromName?: string, subject?: string, sentAt?: string|null }} [hints]
  */
-const CHARGE = /^\s*(freight(?:\s*(?:&|and|\/)\s*handling)?|shipping(?:\s*(?:&|and|\/)\s*handling)?|delivery(?:\s+charge)?|handling|fuel\s+surcharge|surcharge|environmental\s+(?:fee|levy|handling)|eco\s*-?\s*fees?|cut(?:ting)?\s+charge|reel\s+deposit|minimum\s+order\s+charge)\b[^\d$]*$/i;
+const CHARGE = /^\s*(?:misc(?:ellaneous)?\s+charge\s*)?(purolator(?:\s+courier)?|fedex|ups|dhl|canpar|loomis|canada\s+post|day\s*(?:&|and)\s*ross|courier|duty|customs(?:\s+duty)?|brokerage(?:\s+fee)?|tariff(?:\s+surcharge)?|import\s+(?:duty|fees?)|misc(?:ellaneous)?\s+charge|restocking(?:\s+fee)?|pallet(?:\s+charge)?|freight(?:\s*(?:&|and|\/)\s*handling)?|shipping(?:\s*(?:&|and|\/)\s*handling)?|delivery(?:\s+charge)?|handling|fuel\s+surcharge|surcharge|environmental\s+(?:fee|levy|handling)|eco\s*-?\s*fees?|cut(?:ting)?\s+charge|reel\s+deposit|minimum\s+order\s+charge)\b[^\d$]*$/i;
 /** "Freight ... 25.00" printed on its own beside the totals: { label, cents }, or null. Zero is not a charge. */
 export function chargeLine(line) {
   const cents = lastMoney(line);
   if (!cents) return null;
-  const w = CHARGE.exec(line.replace(MONEY_TOKEN, ' ').replace(/[\t$:.]+/g, ' '));
+  const w = CHARGE.exec(line.replace(MONEY_TOKEN, ' ').replace(/\b(charge)\s*#?\d{1,2}\s*:/i, '$1 ').replace(/[\t$:.*]+/g, ' '));
   return w ? { label: w[1].replace(/\s+/g, ' ').slice(0, 60), cents } : null;
 }
 
@@ -290,7 +294,7 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
   const out = {
     supplier: null, branch: null, po: null, jobRef: null, number: null, orderNumber: null, account: null,
     date: null, time: null, lines: [], subtotalCents: null, taxes: [], totalCents: null, taxTotalCents: null,
-    paid: false, paidWith: null, credit: false, charges: [], warnings: [],
+    paid: false, paidWith: null, credit: false, charges: [], warnings: [], subtotals: [],
   };
   const first = {};
   const dates = [];
@@ -317,7 +321,7 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
     if (charge) { if (out.charges.length < 10) out.charges.push(charge); continue; }
     const tot = totalsLine(line);
     if (tot) {
-      if (tot.kind === 'subtotal' && out.subtotalCents == null) out.subtotalCents = tot.cents;
+      if (tot.kind === 'subtotal') { if (out.subtotalCents == null) out.subtotalCents = tot.cents; if (out.subtotals.length < 6) out.subtotals.push(tot.cents); }
       else if (tot.kind === 'tax') { if (!out.taxes.some((x) => x.id === tot.id)) out.taxes.push({ id: tot.id, label: tot.id, cents: tot.cents }); }
       else if (tot.kind === 'taxTotal' && out.taxTotalCents == null) out.taxTotalCents = tot.cents;
       else if (tot.kind === 'total') {
@@ -385,9 +389,16 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
     out.paidWith = /\b(?:visa|mastercard|master\s*card|amex|american\s+express|credit\s+card)\b/i.test(all) ? 'card'
       : /\bdebit|interac\b/i.test(all) ? 'debit' : /\bcash\b/i.test(all) ? 'cash' : /\bcheque|check\b/i.test(all) ? 'cheque' : 'card';
   }
-  if (!out.taxes.length && out.taxTotalCents != null) out.taxes.push({ id: 'GST', label: 'Tax', cents: out.taxTotalCents });
+  if (!out.taxes.length && out.taxTotalCents) out.taxes.push({ id: taxByRate(out.taxTotalCents, out), label: 'Tax', cents: out.taxTotalCents });
   checkTotals(out);
   return out;
+}
+
+/** Which tax a line that only says "Tax" is, from its rate: 13% and 15% are HST, 7% RST, the rest GST. */
+function taxByRate(cents, out) {
+  const base = out.subtotalCents ?? (out.totalCents != null ? out.totalCents - cents : 0);
+  const rate = base > 0 ? (cents / base) * 100 : 0;
+  return Math.abs(rate - 13) < 0.3 || Math.abs(rate - 15) < 0.3 ? 'HST' : Math.abs(rate - 7) < 0.3 ? 'RST' : 'GST';
 }
 
 const cleanRef = (v) => {
@@ -395,9 +406,9 @@ const cleanRef = (v) => {
   return s && !/^(?:n\/?a|none|-+)$/i.test(s) ? s.slice(0, 80) : null;
 };
 const cleanNumber = (v) => {
-  const s = String(v || '').trim().split(/\s+/)[0] || '';
+  const s = /^[A-Z]{1,4} \d{4,}(?=\s|$)/.exec(String(v || '').trim())?.[0].replace(' ', '\u0001') || String(v || '').trim().split(/\s+/)[0] || '';
   const t = s.replace(/^[#:.]+|[.,;:]+$/g, '');
-  return /^[A-Za-z0-9][A-Za-z0-9\-/._]{0,39}$/.test(t) && /\d/.test(t) ? t : null;
+  return /^[A-Za-z0-9][A-Za-z0-9\-/._\u0001]{0,39}$/.test(t) && /\d/.test(t) ? t.replace('\u0001', ' ') : null;
 };
 
 /** Does it add up? lines = subtotal (when printed), subtotal + taxes = total. Sets out.addsUp. */
@@ -405,9 +416,16 @@ export function checkTotals(out) {
   const linesCents = out.lines.reduce((s, l) => s + l.amountCents, 0);
   const taxCents = out.taxes.reduce((s, t) => s + t.cents, 0);
   const near = (a, b) => Math.abs(a - b) <= 2;
-  const sub = out.subtotalCents ?? linesCents;
   // Freight and the like are part of the bill only when the total says they are on top of the subtotal.
   const extra = (out.charges || []).reduce((s, c) => s + c.cents, 0);
+  // Several subtotals printed ("Product total", then "Taxable total" with the courier in it): the one the lines make.
+  // One that only fits with the freight in it is taken without it, and the freight stays a charge of its own.
+  if (out.lines.length && out.subtotals?.length) {
+    const own = out.subtotals.find((s) => near(s, linesCents));
+    if (own != null) out.subtotalCents = own;
+    else if (extra && out.subtotals.some((s) => near(s, linesCents + extra))) out.subtotalCents = linesCents;
+  }
+  const sub = out.subtotalCents ?? linesCents;
   out.chargesCents = extra && out.totalCents != null && !near(sub + taxCents, out.totalCents) && near(sub + taxCents + extra, out.totalCents) ? extra : 0;
   out.linesCents = linesCents;
   out.linesMatchSubtotal = out.lines.length > 0 && near(linesCents, sub);
@@ -438,7 +456,8 @@ export function parseSupplierEmail({ texts = [], from = '', fromName = '', subje
     if (r.paid) { best.paid = true; best.paidWith ||= r.paidWith; }
     if (r.credit) best.credit = true;
   }
-  if (!best.supplier) best.supplier = detectSupplier({ from, fromName, text: texts.map((t) => t.text).join('\n') });
+  // A page with positions was already searched without its ship-to block, where another wholesaler's name can stand.
+  if (!best.supplier) best.supplier = detectSupplier({ from, fromName, text: texts.filter((t) => !t.rows?.length).map((t) => t.text).join('\n') });
   if (!best.date && sentAt) best.dateFromEmail = true;
   best.sources = readings.map((r) => r.source);
   return best;
@@ -471,6 +490,13 @@ export function matchVendor(parsed, vendors = [], { from = '' } = {}) {
   };
   const ranked = [...same].sort((a, b) => branchScore(b) - branchScore(a));
   return { vendorId: ranked[0].id, vendorIds: same.map((v) => v.id), by: branchScore(ranked[0]) ? 'branch' : 'supplier' };
+}
+
+const nameKey = (s) => norm(s).replace(/\b(?:ltd|inc|limited|corp|co|company|incorporated|corporation|llc)\b/g, ' ').replace(/\s+/g, ' ').trim();
+/** The company's own supplier record with this very name ("Ltd." and the like aside), or null. */
+export function vendorNamed(name, vendors = []) {
+  const n = nameKey(name);
+  return (n && vendors.find((v) => v && v.active !== false && [v.name, v.companyName].some((x) => x && nameKey(x) === n))?.id) || null;
 }
 
 /**
@@ -688,16 +714,37 @@ export function billFromEmail(parsed, { vendorId, jobId, settings = {}, dueDate 
     jobId: jobId || null, purchaseOrderId: null, status: paid ? 'paid' : 'open', paidWith: paid ? (parsed.paidWith || 'card') : null,
     lines, taxes: (parsed.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), taxProvince: settings?.company?.province || 'ON',
     totalCents: parsed.totalCents ?? null, notes: `${{ upload: 'From a file', scan: 'From a scan', folder: 'From the invoice folder' }[source] || 'From email'}${ref ? `: ${ref}` : ''}.`.slice(0, 2000), materialRequestIds: [],
-    source: { kind: source, ...(file ? { file: String(file).slice(0, 200) } : {}), supplierEmailId: supplierEmailId || null, messageId: messageId ? String(messageId).slice(0, 300) : null, po: parsed.po || null, branch: parsed.branch || null, receivedAt: receivedAt || null },
+    source: { kind: source, ...(file ? { file: String(file).slice(0, 200) } : {}), supplierEmailId: supplierEmailId || null, messageId: messageId ? String(messageId).slice(0, 300) : null, ...(parsed.original ? { currency: parsed.original.currency, rate: parsed.original.rate, originalCents: parsed.original.totalCents } : {}), po: parsed.po || null, branch: parsed.branch || null, receivedAt: receivedAt || null },
     ...(receipt ? { receipt } : {}),
   };
+}
+
+/**
+ * An invoice in US dollars as the bill it is in the company's own money, at `parsed.rate` (Canadian dollars for
+ * one US dollar). The cent or two lost to rounding goes on the biggest line, so the bill still adds up.
+ */
+export function inCanadian(parsed) {
+  const rate = Number(parsed?.rate);
+  if (parsed?.currency !== 'USD' || !(rate > 0)) return parsed;
+  const c = (v) => (v == null ? v : Math.round(v * rate));
+  const lines = (parsed.lines || []).map((l) => ({ ...l, amountCents: c(l.amountCents), ...(l.price != null ? { price: Number((l.price * rate).toFixed(6)) } : {}) }));
+  const taxes = (parsed.taxes || []).map((t) => ({ ...t, cents: c(t.cents) })), charges = (parsed.charges || []).map((x) => ({ ...x, cents: c(x.cents) }));
+  const sum = (list, k) => list.reduce((s, x) => s + (x[k] || 0), 0);
+  const totalCents = c(parsed.totalCents), chargesCents = parsed.chargesCents ? sum(charges, 'cents') : 0;
+  if (parsed.addsUp && totalCents != null && lines.length) {
+    const off = totalCents - sum(taxes, 'cents') - chargesCents - sum(lines, 'amountCents');
+    const big = lines.reduce((a, b) => (Math.abs(b.amountCents) > Math.abs(a.amountCents) ? b : a));
+    if (Math.abs(off) <= lines.length + taxes.length + charges.length + 4) big.amountCents += off;
+  }
+  for (const l of lines) l.unitCents = l.qty ? Math.round(l.amountCents / l.qty) : l.amountCents;
+  return { ...parsed, lines, taxes, charges, chargesCents, subtotalCents: parsed.subtotalCents == null ? null : sum(lines, 'amountCents'), totalCents, original: { currency: 'USD', rate, totalCents: parsed.totalCents ?? null } };
 }
 
 /** The key that makes a supplier invoice the same one again: wholesaler + its invoice (or order) number. */
 export function dedupeKey(parsed, vendorId = null) {
   const n = compact(parsed?.number || parsed?.orderNumber || '');
   if (!n) return null;
-  return `${parsed?.supplier?.key || vendorId || 'unknown'}:${n}`;
+  return `${parsed?.supplier?.key || vendorId || compact(parsed?.supplier?.name || '').slice(0, 60) || 'unknown'}:${n}`;
 }
 
 // ---- time zones -----------------------------------------------------------------------------------

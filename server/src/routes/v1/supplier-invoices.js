@@ -9,6 +9,7 @@
 //   POST   /api/v1/supplier-invoices/:id/file           { jobId?, vendorId?, force? }: file it as a bill
 //   POST   /api/v1/supplier-invoices/:id/restore        put one that was taken off the list back
 //   GET    /api/v1/supplier-invoices/setup              AI accounts connected, folder keys, remembered layouts
+//   GET    /api/v1/supplier-invoices/rate?date=         the Bank of Canada's US dollar rate for a day
 //   DELETE /api/v1/supplier-invoices/layouts            { signature }: forget one
 //   POST   /api/v1/supplier-invoices/folder-keys        a key for the folder helper (owner, admin); shown once
 //   DELETE /api/v1/supplier-invoices/folder-keys/:id    stop it (owner, admin)
@@ -29,6 +30,8 @@ import {
   MAX_FILE_BYTES, createFolderKey, folderKeyOwner, listFolderKeys, receiveInvoice, resetReading, revokeFolderKey, saveLayout, saveReading, touchFolderKey,
 } from '../../services/supplier-invoices.js';
 import { fileSupplierEmail, rereadInvoice } from '../../services/supplier-mail.js';
+import { usdRate } from '../../services/fx.js';
+import { ProviderError } from '../../integrations/http.js';
 import { errorResponses, tenantCtx, who } from '../util.js';
 import { detail, summary } from './supplier-mail.js';
 
@@ -36,16 +39,20 @@ const tags = ['purchasing'];
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID } } };
 const REC = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' };
-const orNull = (s) => ({ anyOf: [s, { type: 'null' }] });
+// Not anyOf: Fastify turns values into the type it wants, and with anyOf an empty amount would arrive as 0.
+const orNull = (s) => ({ ...s, type: [s.type, 'null'] });
 const str = (n) => ({ type: ['string', 'null'], maxLength: n });
 const CENTS = { type: 'integer', minimum: -100_000_000_000, maximum: 100_000_000_000 };
 const NUM = { type: 'number', minimum: -1_000_000, maximum: 1_000_000 };
+const DAY = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' };
 const READING = {
   type: 'object', additionalProperties: false, required: ['lines'],
   properties: {
     jobId: orNull(REC), // the job for every line without its own: null is stock and shop, left out is not chosen yet
     vendorId: orNull(REC), supplier: str(100), supplierKey: str(40), branch: str(80), account: str(40), number: str(40), orderNumber: str(40), po: str(80), jobRef: str(80),
-    date: { anyOf: [{ type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, { type: 'null' }] }, time: str(5),
+    date: orNull(DAY), time: str(5),
+    currency: { enum: ['CAD', 'USD', null] }, rate: orNull({ type: 'number', minimum: 0.5, maximum: 3 }), docType: { enum: ['invoice', 'order', 'quote', 'packing', 'statement', null] },
+    dateOr: orNull(DAY), dueDate: orNull(DAY), terms: str(80), totalWorkedOut: { type: 'boolean' },
     credit: { type: 'boolean' }, paid: { type: 'boolean' }, paidWith: { enum: ['card', 'cash', 'cheque', 'debit', 'transfer', null] },
     subtotalCents: orNull(CENTS), totalCents: orNull(CENTS),
     taxes: { type: 'array', maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['id', 'cents'], properties: { id: { enum: ['GST', 'HST', 'PST', 'RST', 'QST'] }, label: str(40), cents: CENTS } } },
@@ -96,7 +103,7 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
   });
 
   app.put('/api/v1/supplier-invoices/:id/reading', opts('Correct what was read', { params: idParams, body: READING }), async (req) => inTenant(req, async (tx) => {
-    await saveReading(tx, req.params.id, req.body);
+    await saveReading(tx, req.params.id, req.body, { userId: req.principal.userId || null });
     return one(tx, req.params.id);
   }, { write: true }));
 
@@ -138,6 +145,13 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
     await rereadInvoice(tx, r.id);
     return one(tx, r.id);
   }, { write: true }));
+
+  app.get('/api/v1/supplier-invoices/rate', opts('The Bank of Canada’s US dollar rate for a day', { querystring: { type: 'object', additionalProperties: false, required: ['date'], properties: { date: { type: 'string', format: 'date' } } } }, { max: 60 }), async (req) => {
+    let r;
+    try { r = await usdRate(req.query.date); } catch (e) { if (e instanceof ProviderError) throw new ApiError(503, 'rate_unavailable', 'Can’t reach the Bank of Canada. Type the rate in.'); throw e; }
+    if (!r) throw new ApiError(404, 'no_rate', 'The Bank of Canada has no rate for that day. Type it in.');
+    return { ...r, source: 'Bank of Canada' };
+  });
 
   // ---- setup --------------------------------------------------------------------------------------
 

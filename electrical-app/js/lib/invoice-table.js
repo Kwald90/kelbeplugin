@@ -13,7 +13,8 @@
 //
 // Pure: no DOM, no network. File content is untrusted: text in, plain data out, every string and
 // list is cut to a length, and nothing is evaluated.
-import { parseSupplierText, checkTotals, MAX_LINES } from './supplier-mail.js';
+import { chargeLine, checkTotals, detectSupplier, parseDate, parseSupplierText, MAX_LINES } from './supplier-mail.js';
+import { currencyOf, dateOrder, docTypeOf, gridFields, letterhead, plainText, senderRows, settleDate } from './invoice-fields.js';
 
 export const MAX_ROWS = 4000;
 const MAX_COLS = 60;
@@ -124,7 +125,7 @@ export function readNumber(s) {
   return { n: neg ? -n : n, unit: m[6] ? m[6].toUpperCase() : null, decimals: (m[4] || '').length };
 }
 
-const PER = { E: 1, EA: 1, EACH: 1, PC: 1, PCS: 1, 1: 1, C: 100, HU: 100, CF: 100, CFT: 100, CM: 100, 100: 100, M: 1000, TH: 1000, MF: 1000, MFT: 1000, 1000: 1000 };
+const PER = { E: 1, EA: 1, EACH: 1, PC: 1, PCS: 1, 1: 1, KM: 1000, KFT: 1000, C: 100, HU: 100, CF: 100, CFT: 100, CM: 100, 100: 100, M: 1000, TH: 1000, MF: 1000, MFT: 1000, 1000: 1000 };
 /** How many pieces a price covers, from the "per" column or a price suffix; null when it doesn't say. */
 export const perOf = (u) => PER[String(u ?? '').trim().toUpperCase()] ?? null;
 
@@ -305,7 +306,7 @@ function columnFor(cell, columns) {
 }
 
 const PARTISH = /^[A-Z0-9][A-Z0-9\-/.#_+*]{2,39}$/i;
-const UNIT = /^(?:ea|e|each|pc|pcs|ft|feet|m|mtr|c|cft|mft|bx|box|pkg|pk|pack|rl|roll|cs|case|set|pr|pair|lot|kit|lb|lbs|kg|bag|spl|spool|reel|cn|ctn|dz|hr|lf|ml|l|gal|coil|cl|len|lg|st|jar|tub|can|btl|tube|card|cd)$/i;
+const UNIT = /^(?:k|km|ea|e|each|pc|pcs|ft|feet|m|mtr|c|cft|mft|bx|box|pkg|pk|pack|rl|roll|cs|case|set|pr|pair|lot|kit|lb|lbs|kg|bag|spl|spool|reel|cn|ctn|dz|hr|lf|ml|l|gal|coil|cl|len|lg|st|jar|tub|can|btl|tube|card|cd)$/i;
 const STOP = /^\s*(?:sub ?-?total|merchandise total|total\b|invoice total|gst|hst|pst|rst|qst|tps|tvq|sales tax|total tax|amount due|balance due|thank you|terms\b|remit\b)/i;
 
 /**
@@ -319,6 +320,7 @@ function splitCell(cell, header) {
     const col = columnFor(p, header.columns);
     const short = col && (isNum(col.role) || col.role === 'uom' || col.role === 'per') && (readNumber(p.s) != null || UNIT.test(p.s) || perOf(p.s) != null);
     const cur = out[out.length - 1];
+    if (cur?.short && !cur.unit && isNum(cur.col?.role) && UNIT.test(p.s) && readNumber(cur.s) && !readNumber(cur.s).unit && !header.columns.some((c) => c.role === 'uom')) { Object.assign(cur, join([cur, p]), { unit: true }); continue; }
     if (cur && !(short && cur.col !== col) && !(cur.short && cur.col !== col)) { Object.assign(cur, join([cur, p])); continue; }
     out.push({ ...p, col, short });
   }
@@ -335,15 +337,26 @@ function lineFromRow(row, header) {
   return got;
 }
 
+/** Where the description starts on an item's row, for the lines that wrap under it. */
+function descriptionX(row, header) {
+  const c = row.y == null ? null : row.cells.find((o) => columnFor(o, header.columns)?.role === 'description');
+  return c ? c.x : null;
+}
+
 /** One row's cells by role -> a line, a wrapped description, or null. */
 export function lineFromCells(got) {
   const num = (r) => (got[r] == null ? null : readNumber(got[r]));
   const [qty, shipped, ordered, backordered, price, amount, discount] = ['qty', 'shipped', 'ordered', 'backordered', 'price', 'amount', 'discount'].map(num);
   let uom = got.uom && UNIT.test(got.uom.trim()) ? got.uom.trim().toUpperCase() : null;
   for (const q of [shipped, qty, ordered]) if (!uom && q?.unit && UNIT.test(q.unit)) uom = q.unit;
+  if (uom === 'K') uom = 'KG'; // "4.49 K": cut off by a narrow column
+  if (!uom && /^\s*KM\s*$/i.test(got.per || '')) uom = 'M'; // priced per kilometre: the quantity is metres
   const per = perOf(got.per) ?? (price?.unit ? perOf(price.unit) : null);
   let partNo = got.partNo ? cut(got.partNo, 80) : null;
   let description = cut(got.description, 300);
+  // "EA SCLB3110 SLOT CLEANING BRUSH": the unit stands in front of the words.
+  const lead = !partNo && !uom ? /^(ea|ft|pc|pcs|bx|box|rl|roll|pk|pkg|kg|set)\s+(\S.*)$/i.exec(description) : null;
+  if (lead) { uom = lead[1].toUpperCase(); description = lead[2]; }
   // Part number and description that ran together, in either column.
   if (partNo && /\s/.test(partNo)) {
     const [first, ...rest] = partNo.split(' ');
@@ -361,6 +374,10 @@ export function lineFromCells(got) {
     per, uom, discount: discount?.n ?? null, amount: amount?.n ?? null,
   });
   if (!s || !s.amountCents && !s.price) return null;
+  // One "Unit" column that says what the price is for ("KM", "C"), not what was counted: metres, or pieces.
+  if (uom === 'KM' && s.per === 1000) uom = 'M';
+  else if (uom === 'C' && s.per === 100) uom = 'EA';
+  else if (uom === 'E') uom = 'EA';
   return {
     qty: s.qty, uom, partNo: partNo ? partNo.slice(0, 40) : null, description: description || partNo, unitCents: s.qty ? Math.round(s.amountCents / s.qty) : s.amountCents, amountCents: s.amountCents,
     price: s.price, per: s.per, checked: s.checked, flags: s.flags,
@@ -376,27 +393,49 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
   const header = findHeader(rows, layouts);
   if (!header) return null;
   const headText = new Set(header.columns.map((c) => headKey(c.text)));
-  const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], backorders: [], skipped: 0, more: 0 };
-  let last = null;
+  const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], at: [], backorders: [], charges: [], skipped: 0, more: 0, used: new Set() };
+  for (let i = 0; i < header.span; i++) out.used.add(header.index + i);
+  let last = null, lastX = null;
   let done = false;
-  for (const row of rows.slice(header.index + header.span)) {
+  for (let at = header.index + header.span; at < rows.length; at++) {
+    const row = rows[at];
     const text = row.cells.map((c) => c.s).join(' ');
     // The same headings again at the top of page 2: the table goes on.
-    if (row.cells.filter((c) => headText.has(headKey(c.s))).length >= Math.max(2, Math.ceil(row.cells.length * 0.6))) { done = false; last = null; continue; }
+    if (row.cells.filter((c) => headText.has(headKey(c.s))).length >= Math.max(2, Math.ceil(row.cells.length * 0.6))) { done = false; last = null; out.used.add(at); continue; }
     if (done) continue;
+    // "Product total: 1,301.04" with the courier and the back-orders after it: not a line, and not the end.
+    if (row.cells.length <= 3 && /^\s*(?:product|taxable|material|parts|merchandise)\s+total\b/i.test(text)) { last = null; continue; }
+    // A courier, duty or freight beside its amount, with no quantity: a charge, not a part.
+    const charge = row.cells.length <= 3 && !/^\s*\d/.test(text) ? chargeLine(row.cells.map((c) => c.s).join('\t')) : null;
+    if (charge && !row.cells.some((c) => ['qty', 'shipped', 'ordered', 'price', 'partNo'].includes(columnFor(c, header.columns)?.role) && readNumber(c.s))) { last = null; continue; }
+    // "Today's Copper factor: $15.65": a note with a figure in it.
+    if (row.cells.length <= 3 && row.cells.every((c) => /^[A-Za-z][^:]{2,40}:\s*\$?[\d.,]+%?$/.test(c.s))) { last = null; continue; }
     if (STOP.test(text) && row.cells.length <= 6 && !PARTISH.test(row.cells[0].s.replace(/total.*/i, ''))) { if (out.lines.length && !/^\s*total\s+(?:this\s+)?page/i.test(text)) done = true; last = null; continue; }
     const got = lineFromRow(row, header);
     const line = lineFromCells(got);
+    if (line) out.used.add(at);
     if (line?.backorder) { if (out.backorders.length < 100) out.backorders.push({ partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }); last = null; continue; }
     if (line) {
-      if (out.lines.length < maxLines) out.lines.push(line); else out.more++;
+      if (out.lines.length < maxLines) { out.lines.push(line); out.at.push(at); } else out.more++;
       last = line;
+      lastX = descriptionX(row, header);
       continue;
     }
+    // "EWS Part ID: W18.0HGPMR6" printed under the description.
+    const under = last && row.cells.length === 1 && lastX != null && Math.abs(row.cells[0].x - lastX) <= 4 && !/\$\s?\d/.test(text);
+    const id = last && row.cells.length <= 2 ? /(?:^|\s)(?:part|item|product|catalog(?:ue)?|cat|stock|sku|model|mfr|mfg)\s*(?:id|#|no\.?|num(?:ber)?|code)?\s*[#:]\s*:?\s*([A-Z0-9][A-Z0-9\-/.#_+*]{2,39})$/i.exec(text) : null;
+    if (id) { if (!last.partNo) last.partNo = id[1]; else if (!last.mfrNo && last.partNo !== id[1]) last.mfrNo = id[1]; out.used.add(at); continue; }
     // Only words under the description: it wrapped onto this row.
     const wrapped = row.cells.length <= 2 && row.cells.every((c) => readNumber(c.s) == null && ['description', 'partNo', 'mfrNo'].includes(columnFor(c, header.columns)?.role));
-    if (last && wrapped && text.length <= 120 && !/:/.test(text)) last.description = cut(`${last.description} ${text}`, 300);
-    else { last = null; if (row.cells.length >= 3) out.skipped++; }
+    // Straight under the description, "250W" or "Inputs: 4 DC" is still the description.
+    if (last && text.length <= 120 && (under || (wrapped && !/:/.test(text)))) {
+      out.used.add(at);
+      const words = row.cells.length === 2 && /^(?:L|LN)?\d{1,3}$/i.test(row.cells[0].s) ? row.cells[1].s : text; // "L06" beside it is the supplier's line number
+      // A part number stood alone on the row above ("Part ID" over "Description" in one column).
+      if (!last.partNo && PARTISH.test(last.description) && /\d/.test(last.description)) { last.partNo = last.description.slice(0, 40); last.description = cut(words, 300); }
+      else if (last.partNo && last.description === last.partNo) last.description = cut(words, 300);
+      else last.description = cut(`${last.description} ${words}`, 300);
+    } else { last = null; if (row.cells.length >= 3) out.skipped++; }
   }
   return out;
 }
@@ -415,9 +454,17 @@ function linesScore(lines, subtotalCents) {
  * `layout` (the headings found), `readBy` ('table' | 'text') and `backorders`.
  */
 export function readDocument({ text = '', rows = null, layouts = null, hints = {} } = {}) {
-  const doc = parseSupplierText(text || (rows ? rowsText(rows) : ''), hints);
+  let doc = parseSupplierText(text || (rows ? rowsText(rows) : ''), hints);
   doc.readBy = 'text';
   const t = rows && rows.length ? readTable(rows, layouts) : null;
+  if (t?.lines.length) {
+    // The totals are looked for in what the table left over, so "GST 200 20.00 4,000.00" on an item line is never the tax.
+    const rest = parseSupplierText(rowsText(rows.filter((_, i) => !t.used.has(i))), hints);
+    const was = doc;
+    doc = { ...was, subtotals: rest.subtotals, subtotalCents: rest.subtotalCents, taxes: rest.taxes, taxTotalCents: rest.taxTotalCents, totalCents: rest.totalCents ?? null, charges: rest.charges, warnings: rest.warnings, paid: rest.paid, paidWith: rest.paidWith };
+    for (const k of ['po', 'jobRef', 'number', 'orderNumber', 'account', 'branch', 'date', 'time']) if (rest[k]) doc[k] = rest[k];
+    if (doc.totalCents == null && was.totalCents != null && was.addsUp) doc = was;
+  }
   if (t) {
     doc.layout = { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered };
     doc.backorders = t.backorders;
@@ -428,9 +475,52 @@ export function readDocument({ text = '', rows = null, layouts = null, hints = {
       if (t.more) doc.warnings.push(`Only the first ${MAX_LINES} lines were read; ${t.more} more are on the invoice.`);
     }
   }
+  if (rows?.length) aroundTable(doc, rows, t, hints);
   doc.warnings = doc.warnings.filter((w) => !/add up|No total/.test(w));
   checkTotals(doc);
   return doc;
+}
+
+/** What stands around the table, by its place on the page (invoice-fields.js), over what the plain text said. */
+function aroundTable(doc, rows, t, hints) {
+  const top = t ? t.header.index : rows.length, sheet = !rows.some((r) => r.y != null);
+  const g = gridFields(rows, { to: t ? top : Math.min(rows.length, 60) });
+  if (t && !g.number) { const below = gridFields(rows, { from: top + t.header.span }); if (below.number?.rank >= 2) g.number = below.number; }
+  // The strip above the table is surer than a loose match in the text; a bare "Date" or "No." only fills a gap.
+  const over = (field, min) => { const f = g[field]; if (f && (f.rank >= min || !doc[field])) doc[field] = f.value; };
+  over('number', 1); over('orderNumber', 2); over('account', 3);
+  if (g.po) doc.po = g.po.value; else if (doc.po && /^(?:visa|m\/?c|master ?card|amex|debit|cash|cod|cheque|verbal)$/i.test(doc.po)) doc.po = null;
+  if (g.terms) doc.terms = g.terms.value;
+  // A list with its own column for the invoice number, the date or the supplier: the same on every row, so it is this invoice's.
+  const column = (k) => { const v = t?.lines.length ? t.lines[0][k] : null; return v && t.lines.every((l) => l[k] === v) ? v : null; };
+  if (column('invoiceNumber')) doc.number = column('invoiceNumber');
+  if (column('po')) doc.po = column('po');
+  // "7/25/2023 10591057 Isaiah-7/25/2023": three columns read as one value.
+  for (const k of ['number', 'orderNumber']) if (doc[k] && /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(doc[k])) doc[k] = null;
+  const settle = { order: dateOrder(rows), made: hints.sentAt || hints.made || null };
+  if (g.date) {
+    const d = settleDate(g.date.value, settle);
+    if (d.date) { doc.date = d.date; doc.dateOr = d.other; }
+  }
+  if (column('date') && parseDate(column('date'))) { const d = settleDate(column('date'), settle); doc.date = d.date; doc.dateOr = d.other; }
+  if (g.dueDate) { const d = settleDate(g.dueDate.value, settle); if (d.date && (!doc.date || d.date >= doc.date)) doc.dueDate = d.date; }
+  // Who sent it: never the name in the bill-to or ship-to block.
+  if (doc.supplier?.by !== 'domain') {
+    const sender = senderRows(rows), notTable = sender.filter((_, i) => !t?.used.has(i));
+    doc.supplier = detectSupplier({ fromName: hints.fromName, text: plainText(sender.slice(0, top)) }) || detectSupplier({ text: plainText(notTable) });
+    if (column('supplier')) doc.supplier = detectSupplier({ text: column('supplier') }) || { key: null, name: column('supplier'), by: 'letterhead' };
+    if (!doc.supplier) { const name = letterhead(rows, { own: hints.own || [], until: sheet ? Math.min(top, 8) : top }); if (name) doc.supplier = { key: null, name, by: 'letterhead' }; }
+  }
+  const cur = currencyOf(rows);
+  if (cur) doc.currency = cur;
+  doc.docType = doc.credit ? 'invoice' : docTypeOf(rows);
+  // On a confirmation, "Your order # 401160" is the supplier's number for it, not the customer's PO.
+  if (doc.docType === 'order' && doc.po && doc.po === doc.orderNumber) doc.po = null;
+  // A supplier's spreadsheet often has the lines and no total: work it out when every line holds.
+  if (sheet && doc.totalCents == null && doc.lines.length && doc.lines.every((l) => l.checked)) {
+    doc.totalCents = doc.lines.reduce((s, l) => s + l.amountCents, 0) + doc.taxes.reduce((s, x) => s + x.cents, 0) + doc.charges.reduce((s, c) => s + c.cents, 0);
+    doc.totalWorkedOut = true;
+  }
 }
 
 /**
@@ -442,5 +532,5 @@ export function readPurchaseList(rows, layouts = null, { maxLines = MAX_ROWS } =
   if (!t) return null;
   const has = (r) => t.header.columns.some((c) => c.role === r);
   if (!has('date') && !has('invoiceNumber')) return null;
-  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, headerSpan: t.header.span, rows: t.lines, skipped: t.skipped };
+  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, headerSpan: t.header.span, rows: t.lines, at: t.at, used: t.used, skipped: t.skipped };
 }

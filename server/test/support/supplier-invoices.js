@@ -1,7 +1,8 @@
 // Made-up invoices in the ways different wholesalers lay them out. None of these is a real supplier's
 // template: the names are only there so supplier detection has something to find, and every number,
 // person, part number and address is invented. Each entry says what a correct reading is.
-import { invoicePdf, pdfFromPages } from './pdf.js';
+import { invoicePages, invoicePdf, pdfFromPages } from './pdf.js';
+import { buildXlsx } from '../../../electrical-app/js/lib/xlsx.js';
 
 const L = (qty, uom, partNo, amountCents, per = 1) => ({ qty, uom, partNo, amountCents, per });
 
@@ -83,3 +84,57 @@ export const INVOICES = {
 
 /** A page with a picture and no text, like a scan. */
 export const scanPdf = () => pdfFromPages([[]]);
+
+// ---- real-world trouble, with invented names and numbers --------------------------------------------
+
+const PARTS = [{ head: 'Part Number', x: 40 }, { head: 'Description', x: 150 }, { head: 'Qty', x: 380, right: true }, { head: 'Unit Price', x: 470, right: true }, { head: 'Amount', x: 575, right: true }];
+/** A US web supplier: US dollars, duty beside the totals, and the ship-to is another wholesaler's counter. */
+export const usInvoice = ({ number, rows, duty = null, date = '07/25/2026', perPage = 40 }) => {
+  const sub = rows.reduce((s, r) => s + Number(r[4]), 0), total = sub + (duty || 0);
+  return {
+    top: [[['AUTOMATIONDIRECT', 40, false, 14], ['INVOICE', 500, false, 13]], [['Invoice Number', 400], ['Invoice Date', 500]], [[number, 400], [date, 500]],
+      [['Bill To:', 40], ['Ship To:', 300]], [['SAMPLE ELECTRIC LTD', 40], ["COBBE'S PLUMBING HEATING & ELECTRIC", 300]], [['12 MADE UP ROAD', 40], ['88 NOWHERE AVE', 300]], [['All amounts are in US Dollars', 40]]],
+    cols: PARTS, rows, perPage,
+    bottom: [[['Subtotal', 470, true], [sub.toFixed(2), 575, true]], ...(duty ? [[['Duty', 470, true], [duty.toFixed(2), 575, true]]] : []), [['Total', 470, true], [total.toFixed(2), 575, true]]],
+  };
+};
+const US_ONE = usInvoice({ number: '7100200', rows: [['PLC-CPU-1', 'CONTROLLER CPU 8 IN 6 OUT', '1', '52.50', '52.50']] });
+const US_TWO = usInvoice({ number: '7100208', duty: 2.34, perPage: 4, rows: [['PS-24-5', 'POWER SUPPLY 24VDC 5A', '2', '61.25', '122.50'], ['TB-4-GY', 'TERMINAL BLOCK 4MM GREY', '100', '0.85', '85.00'], ['RLY-24', 'RELAY 24VDC DPDT', '10', '7.10', '71.00'], ['SKT-8', 'RELAY SOCKET 8 PIN', '10', '4.05', '40.50'], ['ENC-1210', 'ENCLOSURE 12X10X6', '1', '96.00', '96.00']] });
+/** Two invoices saved as one PDF; the second is two pages long. */
+export const monthPdf = () => pdfFromPages([...invoicePages(US_ONE), ...invoicePages(US_TWO)]);
+export const usPdf = () => invoicePdf(usInvoice({ number: '7100333', duty: 19.18, rows: [['HMI-7', 'TOUCH PANEL 7 IN', '1', '299.00', '299.00'], ['CBL-PRG', 'PROGRAMMING CABLE', '3', '24.99', '74.97']] }));
+
+/** Somebody small with a letterhead and no record anywhere: one line of work, GST on the line and at the bottom. */
+export const letterheadPdf = (number = '2051') => invoicePdf({
+  top: [[['Northline Boring Inc', 40, false, 13]], [['Box 14, Anytown MB R0A 0A0', 40]], [['accounts@northline.example', 40]], [['INVOICE', 40, false, 13]],
+    [['BILL TO', 40], ['INVOICE', 380], [number, 460]], [['Sample Electric', 40], ['DATE', 380], ['14/05/2026', 460]], [['12 Made Up Road', 40], ['TERMS', 380], ['Net 30', 460]], [['', 40], ['DUE DATE', 380], ['13/06/2026', 460]]],
+  cols: [{ head: 'DESCRIPTION', x: 40 }, { head: 'TAX', x: 330 }, { head: 'QTY', x: 400, right: true }, { head: 'RATE', x: 480, right: true }, { head: 'AMOUNT', x: 575, right: true }],
+  rows: [['Bore 4 inch conduit under road', 'GST', '200', '20.00', '4,000.00']],
+  bottom: [[['SUBTOTAL', 420], ['4,000.00', 575, true]], [['GST @ 5%', 420], ['200.00', 575, true]], [['TOTAL', 420], ['4,200.00', 575, true]]],
+});
+
+/** Looks like an invoice, and isn't one yet. */
+export const orderPdf = () => invoicePdf({
+  top: [[['ELECTRO-WIND SUPPLY INC', 40, false, 13]], [['Order Confirmation', 40]], [['Your Order # 700160 (placed on August 24, 2026)', 40]]],
+  cols: PARTS, rows: [['W18-HGP', 'WIRE 18AWG HOOK-UP', '4', '12.00', '48.00'], ['LUG-6', 'LUG 6AWG', '20', '1.10', '22.00']], bottom: [],
+});
+
+/** A wholesaler's download: one sheet per invoice, the labels to the right, items from row 18, no supplier name and no total. */
+const cell = (v) => (v == null ? null : { v });
+export const invoiceSheet = ({ number, date, po, lines }) => {
+  const rows = Array.from({ length: 17 }, () => ({ cells: [] }));
+  rows[1] = { cells: [null, null, null, null, cell('Invoice Number'), cell(number)] };
+  rows[3] = { cells: [null, null, null, null, cell('PO'), cell(po)] };
+  rows[5] = { cells: [null, null, null, null, cell('Invoice Date'), cell(date)] };
+  rows[16] = { cells: [null, cell('Part Number'), cell('Description'), null, cell('Quantity'), cell('Unit Price'), cell('Unit'), null, cell('Total')] };
+  for (const [part, words, qty, price, unit, total] of lines) rows.push({ cells: [null, cell(part), cell(words), null, cell(qty), cell(price), cell(unit), null, cell(total)] });
+  return { name: number, rows };
+};
+export const yearWorkbook = () => buildXlsx({ sheets: [
+  invoiceSheet({ number: 'WP 0100945', date: '2026-02-20', po: 'J-2002', lines: [['IPX-BX15', 'BOX WEATHERPROOF', 4, 3.25, 'E', 13], ['NMD-12-2', 'WIRE NMD90 12/2', 150, 812.5, 'M', 121.88], ['LUG-250', 'LUG 250MCM', 0, 5, 'E', 0]] }),
+  invoiceSheet({ number: 'WP 0100999', date: '2026-03-08', po: 'SHOP', lines: [['LB10', '1 IN PVC LB', 10, 412, 'C', 41.2]] }),
+  invoiceSheet({ number: 'WP 0101044', date: '2026-04-02', po: 'SHOP', lines: [['CBL-1C', 'CABLE 1C', 25, 28043.36, 'KM', 701.08]] }),
+] });
+/** A list with an invoice number on every row: two invoices from one supplier. */
+export const listCsv = () => ['Invoice Number,Invoice Date,Supplier,Part Number,Description,Qty,UOM,Unit Price,Line Total',
+  'ANX-9001,2026-05-01,Anixter,CAT6-BLU,CAT6 CABLE BLUE,2,BX,180.00,360.00', 'ANX-9001,2026-05-01,Anixter,JACK-WH,CAT6 JACK WHITE,10,EA,6.45,64.50', 'ANX-9002,2026-05-09,Anixter,PLATE-2,WALL PLATE 2 PORT,5,EA,2.10,10.50'].join('\n');

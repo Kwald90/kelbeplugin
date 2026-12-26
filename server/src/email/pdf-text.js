@@ -12,8 +12,8 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const MAX_BYTES = 8 * 1024 * 1024;
-export const MAX_PAGES = 8;
-const TIMEOUT_MS = 20_000;
+export const MAX_PAGES = 80; // a month of invoices saved as one PDF
+const TIMEOUT_MS = 30_000;
 const PDFJS_DIR = new URL('../../../electrical-app/vendor/pdfjs-4.10.38/', import.meta.url);
 
 let lib = null;
@@ -75,9 +75,15 @@ export async function pdfText(bytes, opts = {}) {
   return (await pdfRead(bytes, opts)).text;
 }
 
-const NOTHING = Object.freeze({ text: '', rows: [], pages: 0, pagesRead: 0 });
+const NOTHING = Object.freeze({ text: '', rows: [], pageRows: [], pages: 0, pagesRead: 0, made: null });
 
-/** The text and the positioned rows of a PDF: { text, rows, pages, pagesRead }. Never throws; empty when unreadable. */
+/** The day a PDF says it was made ("D:20250514093000-05'00'"), or null. */
+const madeOn = (info) => { const m = /^D:(\d{4})(\d{2})(\d{2})/.exec(String(info?.CreationDate || '')); return m ? `${m[1]}-${m[2]}-${m[3]}` : null; };
+
+/**
+ * The text and the positioned rows of a PDF: { text, rows, pageRows, pages, pagesRead, made }. `pageRows` has each
+ * page's own rows; `made` is the day the file says it was made. Never throws; empty when unreadable.
+ */
 export async function pdfRead(bytes, { maxPages = MAX_PAGES, timeoutMs = TIMEOUT_MS } = {}) {
   if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_BYTES) return { ...NOTHING };
   let doc = null;
@@ -90,15 +96,18 @@ export async function pdfRead(bytes, { maxPages = MAX_PAGES, timeoutMs = TIMEOUT
     }).promise;
     const pages = [];
     const rows = [];
+    const pageRows = [];
+    const made = madeOn((await doc.getMetadata().catch(() => null))?.info);
     for (let n = 1; n <= Math.min(doc.numPages, maxPages); n++) {
       const page = await doc.getPage(n);
       const tc = await page.getTextContent();
       const r = rowsFromItems(tc.items);
       rows.push(...r);
+      pageRows.push(r);
       pages.push(rowsToText(r));
       page.cleanup();
     }
-    return { text: pages.join('\n\n').slice(0, 400_000), rows, pages: doc.numPages, pagesRead: pages.length };
+    return { text: pages.join('\n\n').slice(0, 400_000), rows, pageRows, pages: doc.numPages, pagesRead: pages.length, made };
   })();
   try {
     return await Promise.race([work, new Promise((resolve) => { timer = setTimeout(() => resolve({ ...NOTHING }), timeoutMs); })]);
