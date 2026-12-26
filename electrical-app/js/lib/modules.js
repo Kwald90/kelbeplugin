@@ -89,7 +89,7 @@ for (const s of SWITCHES) for (const m of s.modules) (MODULE_SWITCHES[m] ||= [])
 export const PRESETS = {
   core: { label: 'Recommended', desc: 'What most shops use every week.', on: SWITCHES.filter((s) => s.core).map((s) => s.id) },
   simple: { label: 'Simple mode', desc: 'Jobs, schedule, time, drawings, estimates and invoices only.', on: ['schedule', 'time', 'drawings', 'estimates', 'invoices'] },
-  parts: { label: 'Parts and job costs only', desc: 'Supplier invoices in, prices and job costs out. Jobs, price book and nothing else.', on: ['parts', 'pricebook', 'clients', 'integrations'] },
+  parts: { label: 'Parts and job costs only', desc: 'Supplier invoices in, prices, job costs and customer invoices out. Jobs, price book and nothing else.', on: ['parts', 'pricebook', 'clients', 'invoices', 'integrations'] },
   all: { label: 'Everything', desc: 'Every module your plan includes.', on: SWITCHES.map((s) => s.id) },
 };
 

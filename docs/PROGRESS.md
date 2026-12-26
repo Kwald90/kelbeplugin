@@ -24,7 +24,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   confirmations are marked; US dollars use the Bank of Canada's rate or your own. New: Overview, projects and suppliers from
   a workbook, billing a job's parts at cost plus markup, and a copy of every invoice on the company's own drive. The company
   logo now prints on documents. Fixed: an invoice with no printed subtotal never added up after a correction. The iPhone app
-  no longer offers plans for sale (Apple's rule). Migration 0195. v0.32.0.
+  no longer offers plans for sale (Apple's rule). Migration 0195. v0.32.0, production and TestFlight 1.0 (20261226.534).
+  v0.32.1: amounts beside short bars are readable, and the "Parts and job costs only" preset includes customer invoices.
   Open: real EECOL and Anixter files, a first reading with real AI keys, the price.
 - **TG Electric is off Fishtape's web server** ([deploy](modules/deploy.md)). It has its own container, files, image name and
   nightly backup on the box; Fishtape's nginx, settings and setup guide no longer mention it. Rate limits and sign-in

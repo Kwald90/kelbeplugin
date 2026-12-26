@@ -113,6 +113,7 @@ export function overviewView(ctx) {
       tooltip: { shared: false, intersect: false, followCursor: false, custom: ({ dataPointIndex: i }) => tip(rows[i]?.label || '', rows[i]?.cents || 0) },
     }, `Spending by ${by}, ${rows[0].label} to ${rows.at(-1).label}. The most was ${ui.fmtMoney(top.cents)} in ${top.label}. The list below has every one.`);
   }
+  const amount = (r) => ui.fmtMoney(r.cents, { whole: true });
   function bars(Apex, holder, rows, what) {
     const [blue, , , grey] = seriesColors(), wide = holder.clientWidth, room = Math.min(190, Math.round(wide * 0.38)), most = Math.max(...rows.map((r) => r.cents), 1) / 100;
     const fit = (s) => { const n = Math.floor(room / 7); return s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s; };
@@ -120,7 +121,8 @@ export function overviewView(ctx) {
       chart: { type: 'bar', height: rows.length * 38 + 8, ...common(), events: { dataPointSelection: (_e, _c, o) => { const to = rows[o.dataPointIndex]?.href; if (to) nav(to); } } },
       series: [{ name: 'Spent', data: rows.map((r) => Math.max(0, r.cents) / 100) }], colors: rows.map((r) => (r.other ? grey : blue)),
       plotOptions: { bar: { horizontal: true, distributed: true, borderRadius: 4, borderRadiusApplication: 'end', barHeight: '52%', dataLabels: { position: 'top' } } },
-      dataLabels: { enabled: true, textAnchor: 'start', offsetX: 8, formatter: (v, o) => ui.fmtMoney(rows[o.dataPointIndex].cents, { whole: true }), style: { fontSize: '12px', fontWeight: 600, colors: [token('--text')] }, dropShadow: { enabled: false }, background: { enabled: false } },
+      // Centred, not 'start': ApexCharts puts a 'start' label on top of a bar shorter than the label.
+      dataLabels: { enabled: true, textAnchor: 'middle', offsetX: 8 + Math.max(...rows.map((r) => amount(r).length)) * 3.5, formatter: (v, o) => amount(rows[o.dataPointIndex]), style: { fontSize: '12px', fontWeight: 600, colors: [token('--text')] }, dropShadow: { enabled: false }, background: { enabled: false } },
       legend: { show: false }, stroke: { show: false }, states: { hover: { filter: { type: isDark() ? 'lighten' : 'darken' } }, active: { filter: { type: 'none' } } },
       grid: { show: false, padding: { left: 4, right: 12, top: -22, bottom: -14 } },
       // Room past the longest bar for its amount.
