@@ -969,7 +969,7 @@ try {
   exitCode = 1;
 } finally {
   const all = [];
-  for (const p of pages) all.push(...p.consoleLines.filter((l) => /Content Security Policy|^\[(error|exception|assert)\]/.test(l) || (/^\[log:error\]/.test(l) && !/api\/(hq\/me|v1\/(me|auth\/providers))/.test(l) && !/Failed to load resource.*403/.test(l))).map((l) => `${p.name}: ${l}`));
+  for (const p of pages) all.push(...p.consoleLines.filter((l) => /Content Security Policy|^\[(error|exception|assert)\]/.test(l) || (/^\[log:error\]/.test(l) && !/api\/(hq\/me|v1\/(me|auth\/providers))/.test(l) && !/Failed to load resource.*403/.test(l) && !/409.*\/statements\/[^/]+\/send/.test(l) /* no mail account: the test presses Send on purpose */)).map((l) => `${p.name}: ${l}`));
   writeFileSync(join(SCRATCH, 'parts-e2e-results.json'), J({ results, console: pages.map((p) => ({ name: p.name, lines: p.consoleLines.slice(-60) })) }, null, 2));
   console.log('\n==== results ====');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  (${r.ms} ms)${r.detail ? `\n      ${r.detail}` : ''}`);
