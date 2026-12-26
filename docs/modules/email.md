@@ -36,7 +36,14 @@ Read from `server/src/routes/mail-webhooks.js` and `server/src/email/events.js`:
 
 ## Data
 - `0001_platform.sql`: `email_outbox` (platform queue). `0070_mail.sql`: `mail_inbound` drop box, HQ mailboxes, threads, messages, attachments, delivery events. `0186_supplier_mail.sql`: `supplier_emails` and per-company tokens.
-- Company messages are records in the `outbox` collection (see [sync](sync.md)).
+- Company messages are records in the `outbox` collection (see [sync](sync.md)). `body` is the plain text; `view` (optional) is the same message laid out.
+
+## How a customer email looks
+- `server/src/email/customer-email.js` : `customerEmailHtml()` sets a message in the company's page: logo, what it is, the number that matters, details in tables, contact details. Tables and inline styles, because Outlook has no flex or grid. Without a `view` the text goes in the same page.
+- `server/src/email/customer-views.js` : what each one says: ticket copy, written notice, statement (the latest 120 lines, older ones as one balance; Gmail cuts a message off at about 100 KB), invoice, estimate.
+- The logo from Settings travels inside the message (`cid:company-logo`, SendGrid and Resend both), never from a web address. PNG, JPEG or GIF only.
+- An office sign-in can write outbox records, so `view` is never trusted: every value is escaped and cut to length, and only https links become links.
+- Sales follow-ups (sequences) stay plain on purpose: they read as a note from a person.
 - The app role can only INSERT into the drop boxes; `hq-api` files the mail (mail-webhooks.js:6).
 
 ## Permissions
@@ -48,7 +55,7 @@ Read from `server/src/routes/mail-webhooks.js` and `server/src/email/events.js`:
 ## Tests
 - Unit: `electrical-app/tests/supplier-mail.test.mjs`.
 - E2E: None found.
-- Server: `mail.test.js`, `mail-unit.test.js`, `mail-company.test.js`, `platform-email.test.js`, `supplier-mail.test.js`.
+- Server: `customer-emails.test.js` (the layout, and the emails the office sends), `mail.test.js`, `mail-unit.test.js`, `mail-company.test.js`, `platform-email.test.js`, `supplier-mail.test.js`.
 
 ## Related docs
 - [Email README](../email/README.md), [SendGrid setup](../email/sendgrid-setup.md), [supplier invoices by email](../office/supplier-email.md), [rotate secrets](../runbooks/rotate-secrets.md)

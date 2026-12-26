@@ -206,7 +206,10 @@ export function noticeText(ticket, { job, company, kind = 'refusal', zoneTime = 
   const head = kind === 'refusal'
     ? `Written notice of extra work: ${label} on ${job?.number || ''} ${job?.title || ''}, done ${ticket.date}, refused by ${ticket.refusal?.by || 'the customer'} at ${zoneTime(ticket.refusal?.at)}.`
     : `Written notice of extra work: ${label} on ${job?.number || ''} ${job?.title || ''}, done ${ticket.date}. It was not signed on site.`;
-  return [head.replace(/\s+/g, ' '), '', ...ticketBodyLines(ticket), '', company?.name || ''].join('\n').trim();
+  // Nobody signed this one: the agreement's "I confirm" must not read as if somebody had.
+  const lines = ticketBodyLines({ ...ticket, agreementText: '' });
+  if (ticket.agreementText) lines.push(`Agreement on the ticket, not signed: ${ticket.agreementText}`);
+  return [head.replace(/\s+/g, ' '), '', ...lines, '', company?.name || ''].join('\n').trim();
 }
 
 /** The ticket's content as plain lines (copies and notices; never prices). */

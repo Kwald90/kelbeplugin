@@ -15,6 +15,7 @@ import { exemptionProblem } from '../../../../electrical-app/js/lib/exemption.js
 import { PLANS, planFor } from '../../../../electrical-app/js/plans.js';
 import { ProviderError } from '../../integrations/http.js';
 import { EMAIL_RE, PROVIDERS, PROVIDER_IDS, providerFor, webhookUrl } from '../../integrations/providers.js';
+import { documentView } from '../../email/customer-views.js';
 import { cancelStripeSubscription, createCheckoutSession, createSubscriptionCheckout, testStripe } from '../../integrations/stripe.js';
 import { testResend } from '../../integrations/resend.js';
 import { testSendgrid } from '../../integrations/sendgrid.js';
@@ -426,14 +427,19 @@ export default async function integrationRoutes(app, { config, db, records }) {
       const money = (c) => formatMoney(c, { currency: settings.currency || 'CAD' });
       const first = String(client?.name || '').split(/\s+/)[0];
       const what = collection === 'invoices' ? 'Invoice' : 'Estimate';
-      const lines = [`Hi${first ? ` ${first}` : ''},`, '', req.body.message?.trim() || `Here is ${what.toLowerCase()} ${doc.number || ''}${doc.title ? ` for ${doc.title}` : ''} from ${company.name || 'us'}.`, ''];
+      const greeting = `Hi${first ? ` ${first}` : ''},`;
+      const message = req.body.message?.trim() || `Here is ${what.toLowerCase()} ${doc.number || ''}${doc.title ? ` for ${doc.title}` : ''} from ${company.name || 'us'}.`;
+      const lines = [greeting, '', message, ''];
+      let view;
       if (collection === 'invoices') {
         const bal = await invoiceBalance(tx, id);
         lines.push(`Amount due: ${money(bal.balanceCents)}${doc.dueDate ? ` (due ${doc.dueDate})` : ''}`);
         const tenant = await loadTenantPlan(db, tx.tenantId);
         const payable = bal.balanceCents > 0 && doc.payLink?.url && tenantHas(tenant, 'payments.online') && hasRequired('stripe', await providerSecrets(tx, sealer, 'stripe'));
         if (payable) lines.push(`Pay online: ${doc.payLink.url}`);
+        view = { amount: { label: 'Amount due', cents: bal.balanceCents }, day: { label: 'Due', on: doc.dueDate }, payUrl: payable ? doc.payLink.url : null };
       } else {
+        view = { amount: { label: 'Total', cents: docTotals(doc).totalCents }, day: { label: 'Valid until', on: doc.validUntil }, ask: 'Reply to this email to accept it.' };
         lines.push(`Total: ${money(docTotals(doc).totalCents)}${doc.validUntil ? ` (valid until ${doc.validUntil})` : ''}`, 'Reply to this email to accept it or to ask a question.');
       }
       lines.push('', company.phone ? `Questions? Reply to this email or call ${company.phone}.` : 'Questions? Reply to this email.', '', company.name || '', company.address || '',
@@ -441,7 +447,8 @@ export default async function integrationRoutes(app, { config, db, records }) {
       const outbox = await records.createRecord(tx, p, 'outbox', {
         channel: 'email', kind: collection === 'invoices' ? 'invoice' : 'estimate', to,
         subject: `${what} ${doc.number || ''} from ${company.name || 'your contractor'}`.replace(/\s+/g, ' ').trim().slice(0, 300),
-        body: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), relatedId: id, status: 'queued', dueAt: new Date().toISOString(),
+        body: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+        view: documentView({ what, doc, company, greeting, message, currency: settings.currency || 'CAD', ...view }), relatedId: id, status: 'queued', dueAt: new Date().toISOString(),
       }, who(req));
       if (doc.status === 'draft' && canWrite(p, collection)) await records.patchRecord(tx, p, collection, id, { status: 'sent' }, {}, who(req));
       await enqueueSend(tx, tx.tenantId, outbox.id);

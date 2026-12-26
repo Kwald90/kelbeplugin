@@ -26,7 +26,7 @@ function failure(r) {
  * Send one email. The idempotency key makes a retry within 24 hours safe (Resend keeps keys 24 h).
  * @returns {Promise<{ id: string }>}
  */
-export async function sendEmail({ apiKey, from, to, subject, text, html, replyTo, idempotencyKey, tags }) {
+export async function sendEmail({ apiKey, from, to, subject, text, html, replyTo, idempotencyKey, tags, attachments }) {
   const r = await request('resend', `${API}/emails`, {
     method: 'POST',
     headers: {
@@ -34,7 +34,8 @@ export async function sendEmail({ apiKey, from, to, subject, text, html, replyTo
       'content-type': 'application/json',
       ...(idempotencyKey ? { 'idempotency-key': String(idempotencyKey).slice(0, 256) } : {}),
     },
-    body: JSON.stringify({ from, to: [to], subject, text, ...(html ? { html } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(tags ? { tags } : {}) }),
+    body: JSON.stringify({ from, to: [to], subject, text, ...(html ? { html } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(tags ? { tags } : {}),
+      ...(attachments?.length ? { attachments: attachments.map((a) => ({ content: a.content, filename: a.filename, content_type: a.type, ...(a.contentId ? { content_id: a.contentId } : {}) })) } : {}) }),
   });
   if (!r.ok) throw failure(r);
   return { id: String(r.json?.id || '') };

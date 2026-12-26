@@ -19,6 +19,11 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **Emails to customers look like they come from the company** ([email](modules/email.md), [tickets](modules/tickets.md), [invoices](modules/invoices.md)).
+  They were plain text on a bare page. Ticket copies, written notices, statements, invoices, estimates and reminders now carry the
+  company's logo, the number that matters in large type, tables for the work and the account, a Pay online button when an invoice
+  can be paid online, and the contact details. Sales follow-ups stay plain. Fixed on the way: a written notice for a ticket nobody
+  signed printed "I confirm the work..." as if somebody had; it now says the agreement was not signed. No migration. v0.34.2.
 - **The office can email ticket copies, written notices and statements** ([tickets](modules/tickets.md), [invoices](modules/invoices.md)).
   The buttons were there and answered 404: the routes were never registered. Now on, with a limit of 200 a day for a company,
   a question first that shows the address, and a proper ticket copy (who, when, which job). A payment lifts a customer's hold.

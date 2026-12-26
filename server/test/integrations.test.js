@@ -449,7 +449,7 @@ describe('outbox: email and SMS', { skip }, () => {
     assert.ok(sent[0].text.includes(`Pay online: ${link}`));
     assert.match(sent[0].text, /Amount due: \$1,050\.00/);
     assert.ok(!/unsubscribe/.test(sent[0].text), 'transactional email has no marketing footer');
-    assert.match(sent[0].html, new RegExp(`<a href="${link}">`));
+    assert.match(sent[0].html, new RegExp(`<a href="${link}"[^>]*>Pay online</a>`));
     const est = await call(app, { method: 'POST', url: '/api/v1/estimates', token: A.token, body: { id: 'est-1', number: 'E-2001', clientId: 'client-inv-mail', status: 'draft', lines: [{ description: 'x', qty: 2, unitCents: 5000, kind: 'material' }], taxPct: 5 } });
     assert.equal(est.status, 201);
     const e = await call(app, { method: 'POST', url: '/api/v1/integrations/email/document', token: A.token, body: { collection: 'estimates', id: 'est-1', to: 'someone.else@example.com', message: 'As discussed.' } });

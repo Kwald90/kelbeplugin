@@ -13,11 +13,15 @@ import { dispatchTenant } from '../src/integrations/outbox.js';
 import { createSealer } from '../src/lib/crypto.js';
 import { createRecords } from '../src/services/records.js';
 import { createValidator } from '../src/schemas.js';
+import { LOGO_CID, customerEmailHtml, logoAttachment } from '../src/email/customer-email.js';
+import { documentView, statementView, ticketNoticeView } from '../src/email/customer-views.js';
+import { mailSendBody } from '../src/integrations/sendgrid.js';
 import { CUSTOMER_SENDS_PER_DAY } from '../src/services/send-cap.js';
 import { buildSignature } from '../../electrical-app/js/lib/esign.js';
 import { newTicket } from '../../electrical-app/js/lib/tickets.js';
 
 const PAD = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 let t, app, config, records, A, B, office, sam;
 const sent = [];
 const push = async (token, list) => { const r = await call(app, { method: 'POST', url: '/api/v1/sync/push', token, body: { mutations: list.map(([collection, id, data]) => ({ mid: `m-${randomBytes(6).toString('hex')}`, collection, id, op: 'upsert', baseVersion: null, data })) } }); for (const x of r.body.results) assert.equal(x.status, 'ok', JSON.stringify(x)); };
@@ -35,7 +39,7 @@ before(async () => {
   for (const [id, name, role] of [['emp-off', 'Olive Office', 'office'], ['emp-sam', 'Sam Sparks', 'electrician']]) assert.equal((await post(A.token, 'employees', { id, name, role })).status, 201);
   office = await addMember(t, app, A.tenantId, { role: 'office', employeeId: 'emp-off' });
   sam = await addMember(t, app, A.tenantId, { role: 'electrician', employeeId: 'emp-sam' });
-  const settings = { company: { name: 'Example Electric', province: 'MB', phone: '204-555-0100', email: 'office@example-electric.test' }, tickets: { agreementText: 'I confirm the work listed above was requested and done.' } };
+  const settings = { company: { name: 'Example Electric', province: 'MB', phone: '204-555-0100', email: 'office@example-electric.test', logo: LOGO }, tickets: { agreementText: 'I confirm the work listed above was requested and done.' } };
   await push(A.token, [
     ['settings', 'settings', settings],
     ['clients', 'gc', { name: 'Prairie <b>Builders</b>', email: 'pm@prairie.test', credit: { statementEmail: 'accounts@prairie.test' } }],
@@ -83,7 +87,9 @@ describe('emails the office sends a customer', { skip }, () => {
     assert.deepEqual([copy, notice, statement].map((m) => [m.to].flat()), [['pat@prairie.test'], ['accounts@prairie.test'], ['accounts@prairie.test']]);
     assert.match(copy.text, /^Hi Pat,/); assert.match(copy.text, /Move two pot lights/); assert.match(copy.text, /Signed by Pat Example, /); assert.match(copy.text, /call 204-555-0100/); assert.match(notice.text, /Clinic fit-up|J-1042/);
     assert.match(statement.text, /INV-3010/); assert.match(statement.text, /Balance: \$1,250\.00/);
-    for (const m of sent) { assert.ok(!m.html.includes('<b>'), 'a name is never markup'); assert.match(m.from, /Example Electric/); }
+    for (const m of sent) { assert.ok(!m.html.includes('<b>'), 'a name is never markup'); assert.match(m.from, /Example Electric/); assert.ok(m.html.includes(`cid:${LOGO_CID}`)); assert.deepEqual(m.attachments.map((a) => [a.content_id, a.content_type, a.content]), [[LOGO_CID, 'image/png', LOGO.split(',')[1]]]); }
+    assert.match(copy.html, /Signed by<\/div>\s*<div[^>]*>Pat Example</); assert.match(copy.html, /What was agreed/); assert.match(statement.html, /\$1,250\.00 is past due/);
+    for (const s of [notice.html, notice.text]) assert.match(s, /Agreement on the ticket, not signed/, 'an unsigned agreement never reads as signed');
     if (process.env.CUSTOMER_EMAILS_OUT) writeFileSync(process.env.CUSTOMER_EMAILS_OUT, JSON.stringify([copy, notice, statement].map(({ subject, text, html }) => ({ subject, text, html })), null, 1));
   });
 
@@ -98,5 +104,49 @@ describe('emails the office sends a customer', { skip }, () => {
       const r = await post(office.token, url, body);
       assert.equal(r.status, 429, JSON.stringify(r.body)); assert.equal(r.body.error.code, 'daily_limit');
     }
+  });
+});
+
+describe('how a customer email looks', () => {
+  const company = { name: 'Example <i>Electric</i>', phone: '204-555-0100', logo: LOGO };
+
+  test('nothing in a message is trusted: markup, links and sizes', () => {
+    const bad = '"><script>alert(1)</script>';
+    const view = { label: bad, title: bad, preview: bad, intro: [bad, { a: 1 }], panel: { label: bad, value: bad, note: bad, alert: 'x' }, button: { label: bad, url: 'javascript:alert(1)' }, facts: [[bad, bad], 'x', null],
+      sections: [{ title: bad, columns: [{ label: bad }], rows: [[bad], 'x', null] }, { title: bad, text: bad }, null, 7], closing: bad };
+    const html = customerEmailHtml({ company, view, subject: bad, logo: logoAttachment(company) });
+    assert.ok(!/<script|<i>|javascript:|\[object/i.test(html));
+    for (const url of ['http://x.test', 'https://x.test/"onclick="a', 'data:text/html,x', '']) assert.ok(!customerEmailHtml({ company, view: { button: { label: 'Pay', url } } }).includes('<a '), url);
+    for (const v of [null, 'x', [], 5, {}]) assert.match(customerEmailHtml({ company, view: v, text: 'Hello' }), /^<!doctype html>/);
+    assert.ok(customerEmailHtml({ company, view: { sections: [{ columns: [{ label: 'a' }], rows: Array.from({ length: 5000 }, () => ['x'.repeat(5000)]) }] } }).length < 200_000);
+  });
+
+  test('a logo only when it is a real picture kept in Settings', () => {
+    assert.equal(logoAttachment({ logo: LOGO }).attachment.contentId, LOGO_CID);
+    for (const logo of [undefined, '', 'https://x.test/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,AAAA', 'data:image/png;base64,"><b>', 7]) assert.equal(logoAttachment({ logo }), null);
+    const wide = Buffer.alloc(33); wide.writeUInt32BE(0x89504e47, 0); wide.writeUInt32BE(320, 16); wide.writeUInt32BE(40, 20);
+    const l = logoAttachment({ logo: `data:image/png;base64,${wide.toString('base64')}` });
+    assert.deepEqual([l.width, l.height], [220, 28]);
+    const a = mailSendBody({ from: 'a@b.test', to: 'c@d.test', subject: 's', text: 't', attachments: [l.attachment] }).attachments[0];
+    assert.deepEqual([a.disposition, a.content_id, a.type], ['inline', LOGO_CID, 'image/png'], 'the same through SendGrid');
+  });
+
+  test('a long statement still adds up: older lines become one balance', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ date: '2026-11-01', type: 'invoice', number: `INV-${i + 1}`, chargeCents: 100, creditCents: 0, balanceCents: (i + 1) * 100 }));
+    const v = statementView({ client: { name: 'Prairie' }, company, currency: 'CAD', statement: { from: '2026-10-01', to: '2026-12-26', openingCents: 0, rows, closingCents: 30000, aging: { current: 30000 } } });
+    const shown = v.sections[0].rows;
+    assert.deepEqual([shown.length, shown[0][1], shown[0][3], shown.at(-1)[3]], [121, 'Balance after 180 earlier lines', '$180.00', '$300.00']);
+    const html = customerEmailHtml({ company, view: v });
+    assert.ok(html.length < 100_000, `${html.length}: Gmail cuts longer messages off`);
+    assert.ok(html.includes('INV-300<')); assert.ok(!html.includes('past due'));
+    const credit = statementView({ client: {}, company, currency: 'CAD', statement: { from: '2026-10-01', to: '2026-12-26', openingCents: -500, rows: [], closingCents: -500, aging: {} } });
+    assert.deepEqual([credit.panel.label, credit.panel.value], ['Credit on your account', '$5.00']);
+  });
+
+  test('a refused ticket says who and when; an invoice has a pay button only when it can be paid', () => {
+    const n = customerEmailHtml({ company, view: ticketNoticeView({ number: 'T-1', date: '2026-12-10', title: 'Move', refusal: { by: 'Pat' } }, { job: { number: 'J-1' }, company, kind: 'refusal', refusedAt: 'Dec 10, 2026, 3:42 p.m.' }) });
+    assert.match(n, />Refused</); assert.match(n, /By Pat, Dec 10, 2026, 3:42 p\.m\./);
+    const inv = (payUrl) => customerEmailHtml({ company, view: documentView({ what: 'Invoice', doc: { number: 'INV-1' }, company, greeting: 'Hi,', message: 'Here it is.', amount: { label: 'Amount due', cents: 5000 }, day: { label: 'Due', on: '2027-01-14' }, payUrl, currency: 'CAD' }) });
+    assert.match(inv('https://x.test/pay'), /<a href="https:\/\/x\.test\/pay"[^>]*>Pay online</); assert.ok(!inv(null).includes('Pay online')); assert.match(inv(null), /Due Jan 14, 2027/);
   });
 });

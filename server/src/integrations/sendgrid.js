@@ -141,9 +141,9 @@ export async function sendMail(m) {
  * Same call shape as resend.sendEmail, for company email (outbox.js). Tags become
  * categories; SendGrid has no idempotency key, so the outbox id goes in custom_args.
  */
-export function sendEmail({ apiKey, from, to, subject, text, html, replyTo, idempotencyKey, tags }) {
+export function sendEmail({ apiKey, from, to, subject, text, html, replyTo, idempotencyKey, tags, attachments }) {
   return sendMail({
-    apiKey, from, to, subject, text, html, replyTo,
+    apiKey, from, to, subject, text, html, replyTo, attachments,
     categories: (tags || []).map((t) => `${t.name}-${t.value}`),
     customArgs: idempotencyKey ? { fishtape_ref: String(idempotencyKey) } : undefined,
   });

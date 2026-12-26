@@ -6,6 +6,7 @@
 // Resend retries are safe (idempotency key per outbox id). A text, or a SendGrid email, that
 // was being sent when a worker died is marked failed rather than resent: Twilio and SendGrid
 // have no idempotency key, and a duplicate is worse than asking someone to check.
+import { customerEmailHtml, esc as escapeHtml, logoAttachment } from '../email/customer-email.js';
 import { loadTenantPlan, tenantHas } from '../services/entitlements.js';
 import { ProviderError, label } from './http.js';
 import { EMAIL_RE } from './providers.js';
@@ -36,11 +37,7 @@ function due(data, now) {
 /** Sequence follow-ups are marketing under CASL; invoices and estimates are transactional. */
 const isMarketing = (item) => !item.kind || item.kind === 'sequence';
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-/** Plain text to simple HTML: escaped, line breaks kept, https links clickable. */
+/** Plain text to simple HTML: escaped, line breaks kept, https links clickable. For sales follow-ups, which read as a note from a person. */
 export function textToHtml(text) {
   const safe = escapeHtml(text).replace(/https:\/\/[^\s<>"']+/g, (u) => `<a href="${u}">${u}</a>`).replace(/\r?\n/g, '<br>\n');
   return `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1c1b19">${safe}</body></html>`;
@@ -63,10 +60,12 @@ function buildEmail(item, secrets, cfg, company, provider = 'resend') {
   const to = String(item.to || '').trim();
   if (!EMAIL_RE.test(to)) throw new Permanent('There is no valid email address on this message.');
   const text = `${String(item.body || '').trim()}${isMarketing(item) ? emailFooter(company) : ''}`;
+  const subject = String(item.subject || '').trim() || `Message from ${company?.name || 'your contractor'}`;
+  const logo = isMarketing(item) ? null : logoAttachment(company);
   return {
     apiKey: secrets[`${provider}.api_key`], from: secrets[`${provider}.from`], to,
-    subject: String(item.subject || '').trim() || `Message from ${company?.name || 'your contractor'}`,
-    text, html: textToHtml(text),
+    subject, text, html: isMarketing(item) ? textToHtml(text) : customerEmailHtml({ company, view: item.view, text, subject, logo }),
+    ...(logo ? { attachments: [logo.attachment] } : {}),
     replyTo: (item.replyTo && EMAIL_RE.test(item.replyTo) ? item.replyTo : null) || cfg.replyTo || (company?.email && EMAIL_RE.test(company.email) ? company.email : undefined),
     idempotencyKey: `fishtape-outbox-${item.id}`,
     tags: [{ name: 'source', value: 'fishtape' }, { name: 'kind', value: String(item.kind || 'sequence').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'sequence' }],

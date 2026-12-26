@@ -19,6 +19,7 @@ import { loadTenantPlan, tenantHas } from './entitlements.js';
 import { createValidator } from '../schemas.js';
 import { createRecords } from './records.js';
 import { systemPrincipal, systemWho } from '../integrations/state.js';
+import { questionsLine as questions, ticketCopyView, ticketNoticeView } from '../email/customer-views.js';
 import { switchOn } from '../../../electrical-app/js/lib/modules.js';
 import { newDocTax } from '../../../electrical-app/js/lib/tax.js';
 import { dayIn, zoneFor } from '../../../electrical-app/js/lib/closing.js';
@@ -60,21 +61,31 @@ export async function noticeRecipient(tx, job) {
   return null;
 }
 
-const questions = (company) => (company?.phone ? `Questions? Reply to this email or call ${company.phone}.` : 'Questions? Reply to this email.');
 const localTime = (iso, zone) => (iso ? new Date(iso).toLocaleString('en-CA', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }) : '');
 
-/** The signer's copy, the same whether it goes by itself or the office sends it: { subject, body }. */
+/** The signer's copy, the same whether it goes by itself or the office sends it: { subject, body, view }. */
 function copyEmail(t, sig, { job, settings, zone }) {
   const company = settings.company || {}, label = ticketLabel(t);
   return {
     subject: `Your copy of ${label}${job ? ` (${job.number || job.title || ''})` : ''} from ${company.name || 'your contractor'}`,
     body: [`Hi ${String(sig?.signerName || '').split(/\s+/)[0] || 'there'},`, '', `Here is the ticket you signed for work on ${t.date}${job?.title ? ` at ${job.title}` : ''}.`, '',
       ...ticketBodyLines(t), '', `Signed by ${sig?.signerName || 'you'}${sig?.signedAt ? `, ${localTime(sig.signedAt, zone)}` : ''}`, '', questions(company), company.name || ''].join('\n'),
+    view: ticketCopyView(t, sig, { job, company, signedAt: localTime(sig?.signedAt, zone) }),
   };
 }
 
-async function queueEmail(tx, records, p, { id, kind, to, subject, body, relatedId }) {
-  await records.createRecord(tx, p, 'outbox', { id, channel: 'email', kind, to, subject: subject.slice(0, 300), body, relatedId, status: 'queued', dueAt: new Date().toISOString() }, systemWho(p));
+/** The written notice, the same both ways: { subject, body, view }. */
+function noticeEmail(t, { job, settings, zone, kind }) {
+  const company = settings.company || {};
+  return {
+    subject: `Written notice of extra work: ${ticketLabel(t)} on ${job.number || job.title || 'your job'}`,
+    body: `${noticeText(t, { job, company, kind, zoneTime: (iso) => localTime(iso, zone) })}\n\n${questions(company)}`,
+    view: ticketNoticeView(t, { job, company, kind, refusedAt: localTime(t.refusal?.at, zone) }),
+  };
+}
+
+async function queueEmail(tx, records, p, { id, kind, to, subject, body, view, relatedId }) {
+  await records.createRecord(tx, p, 'outbox', { id, channel: 'email', kind, to, subject: subject.slice(0, 300), body, view, relatedId, status: 'queued', dueAt: new Date().toISOString() }, systemWho(p));
   await enqueue(tx, { kind: 'integrations_send', tenantId: tx.tenantId, payload: { outboxId: id }, dedupeKey: `integrations_send:${tx.tenantId}:${id}`, maxAttempts: 1 });
 }
 
@@ -130,9 +141,7 @@ export async function runTicketsSweep(db, tenantId, { records, now = new Date() 
         if (email && who) {
           const id = `tnotice-${t.id}`.slice(0, 128);
           if (!(await exists(tx, 'outbox', id))) {
-            await queueEmail(tx, records, p, { id, kind: 'ticket_notice', to: who.to, relatedId: t.id,
-              subject: `Written notice of extra work: ${label} on ${job.number || job.title || 'your job'}`,
-              body: noticeText(t, { job, company: settings.company, kind: 'refusal', zoneTime: (iso) => (iso ? new Date(iso).toLocaleString('en-CA', { timeZone: zone }) : '') }) });
+            await queueEmail(tx, records, p, { id, kind: 'ticket_notice', to: who.to, relatedId: t.id, ...noticeEmail(t, { job, settings, zone, kind: 'refusal' }) });
           }
           await records.patchRecord(tx, p, 'fieldTickets', t.id, { notice: { outboxId: id, queuedAt: new Date().toISOString(), to: who.to, kind: 'refusal' } }, {}, systemWho(p));
           out.notices++;
@@ -195,9 +204,7 @@ export async function sendTicket(db, tx, records, p, who, ticketId, kind) {
   const noticeKind = t.status === 'refused' ? 'refusal' : 'unsigned';
   const zone = zoneFor(settings.company?.province);
   const id = `tnotice-${t.id}${t.notice ? `-${stamp}` : ''}`.slice(0, 128);
-  await queueEmail(tx, records, sys, { id, kind: 'ticket_notice', to: rec.to, relatedId: t.id,
-    subject: `Written notice of extra work: ${label} on ${job.number || job.title || 'your job'}`,
-    body: `${noticeText(t, { job, company: settings.company, kind: noticeKind, zoneTime: (iso) => localTime(iso, zone) })}\n\n${questions(settings.company)}` });
+  await queueEmail(tx, records, sys, { id, kind: 'ticket_notice', to: rec.to, relatedId: t.id, ...noticeEmail(t, { job, settings, zone, kind: noticeKind }) });
   await records.patchRecord(tx, sys, 'fieldTickets', t.id, { notice: { outboxId: id, queuedAt: new Date().toISOString(), to: rec.to, kind: noticeKind } }, {}, systemWho(sys));
   await appendAudit(tx, tx.tenantId, { actor: who.actor, action: 'ticket.send_notice', collection: 'fieldTickets', recordId: t.id, summary: `${label} (${noticeKind})`, request: who.request });
   return { outboxId: id, to: rec.to, kind: noticeKind };

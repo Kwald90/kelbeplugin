@@ -10,6 +10,7 @@
 import { ApiError, badRequest, forbidden, notFound } from '../../errors.js';
 import { appendAudit } from '../../services/audit.js';
 import { enqueue } from '../../services/queue.js';
+import { statementView } from '../../email/customer-views.js';
 import { SEND_RATE, assertSendRoom } from '../../services/send-cap.js';
 import { requireFeature } from '../../services/entitlements.js';
 import { channelsReady, queueClientRecheck, statementFor, statementHtml, statementText } from '../../services/receivables.js';
@@ -73,7 +74,7 @@ export default async function receivablesRoutes(app, { db, records }) {
       const id = `stmt-${req.params.clientId}-${st.to}-${Date.now().toString(36)}`.slice(0, 128);
       const rec = await records.createRecord(tx, p, 'outbox', {
         id, channel: 'email', kind: 'statement', to, relatedId: req.params.clientId, status: 'queued', dueAt: new Date().toISOString(),
-        subject: `Statement from ${data.company?.name || 'your contractor'}: ${st.from} to ${st.to}`.slice(0, 300), body: statementText(data),
+        subject: `Statement from ${data.company?.name || 'your contractor'}: ${st.from} to ${st.to}`.slice(0, 300), body: statementText(data), view: statementView(data),
       }, w);
       await enqueue(tx, { kind: 'integrations_send', tenantId: tx.tenantId, payload: { outboxId: rec.id }, dedupeKey: `integrations_send:${tx.tenantId}:${rec.id}`, maxAttempts: 1 });
       await appendAudit(tx, tx.tenantId, { actor: w.actor, action: 'statement.send', collection: 'clients', recordId: req.params.clientId, summary: `${st.from} to ${st.to}`, meta: { outboxId: rec.id }, request: w.request });
