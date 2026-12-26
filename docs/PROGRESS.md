@@ -24,6 +24,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   find nothing and going in circles, and HQ has a Customer activity page: everybody, then one person step by step, with
   what they could open and never did. Never what is typed. People are told once and can turn it off in Account, which
   deletes it; kept 90 days; HQ opening a person is in that company's audit log. Migration 0196. v0.33.0.
+  Live in production 2026-12-26 (`31f85807c`), exposure gate passed on every host; TestFlight 1.0 (20261226.1652).
   Open: the privacy notice and the App Store privacy answers must mention it before either is published.
 - **A backup sheet no longer hides purchases that are nowhere else** ([parts](modules/parts.md)). Importing a workbook turned
   off a sheet that repeats another one, and said nothing when that sheet also held newer invoices. Those invoices are now
