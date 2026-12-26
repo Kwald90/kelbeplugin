@@ -50,7 +50,7 @@ export function applyStandardSheet(ctx, job) {
     const counts = `${(sop.materials || []).length} materials · ${(sop.tasks || []).length} tasks · ${(sop.breakers || []).length} breakers`;
     const panelBox = h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: createPanel, disabled: !(sop.breakers || []).length, onChange: (e) => { createPanel = e.target.checked; } }), h('span', null, 'Create a panel schedule from the breakers'));
     const estBox = h('label', { class: 'field check' }, h('input', { type: 'checkbox', checked: buildEstimate, onChange: (e) => { buildEstimate = e.target.checked; } }), h('span', null, 'Build a draft estimate (office only)'));
-    previewHost.append(
+    h(previewHost, null,
       h('h3', { style: { margin: '0' } }, sop.jobType || sop.title),
       h('p', { class: 'muted', style: { margin: 0 } }, counts),
       reqs.length ? h('div', { class: 'card flat' }, h('strong', null, 'Region requirements'), h('ul', { class: 'sop-reqs' }, reqs.map((r) => h('li', null, [r.province, r.authority].filter(Boolean).length ? h('strong', null, [r.province, r.authority].filter(Boolean).join(' · ') + ': ') : null, r.text)))) : null,
@@ -649,13 +649,13 @@ function detailView(root, ctx, id) {
     // The job site for the time clock (location while clocked in), for every role that sees the job.
     const site = () => (on('time') && locationSettings(store.settings()).enabled ? [h('h2', { class: 'section' }, 'Site for the time clock'), siteCard(ctx, job, { canEdit })] : []);
     if (!showMoney) {
-      el.append(h('div', { class: 'grid ops-stats' }, ui.stat({ label: 'Labour', value: ui.fmtHours(m.hours), hint: 'logged on this job' }),
+      h(el, null, h('div', { class: 'grid ops-stats' }, ui.stat({ label: 'Labour', value: ui.fmtHours(m.hours), hint: 'logged on this job' }),
         ui.stat({ label: 'Change orders', value: String((job.changeOrders || []).length), hint: `${(job.changeOrders || []).filter((c) => c.status === 'pending').length} pending` })),
       auth.isManager() ? (tm ? tmCard(job) : estimateVsActual(job)) : null,
       ...site());
       return;
     }
-    el.append(
+    h(el, null,
       h('div', { class: 'grid ops-stats' },
         money$ && on('estimates') ? ui.stat({ label: tm ? 'Estimate (guide)' : 'Estimate', value: ui.fmtMoney(m.estCents, { whole: true }), hint: m.coCents ? `+ ${ui.fmtMoney(m.coCents, { whole: true })} approved changes` : `${m.estimates.length} estimate(s)` }) : null,
         money$ && on('invoices') ? ui.stat({ label: 'Invoiced', value: ui.fmtMoney(m.invoicedCents, { whole: true }), hint: `${ui.fmtMoney(m.paidCents, { whole: true })} paid · ${ui.fmtMoney(m.balanceCents, { whole: true })} due`, tone: m.balanceCents > 0 ? 'accent' : null }) : null,

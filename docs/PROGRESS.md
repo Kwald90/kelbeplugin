@@ -26,6 +26,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   logo now prints on documents. Fixed: an invoice with no printed subtotal never added up after a correction. The iPhone app
   no longer offers plans for sale (Apple's rule). Migration 0195. v0.32.0, production and TestFlight 1.0 (20261226.534).
   v0.32.1: amounts beside short bars are readable, and the "Parts and job costs only" preset includes customer invoices.
+  v0.32.2: twelve screens could print the word "null" where an optional block was missing (Wire runs with no runs, Parts
+  for staff who can't edit, job costs, settings and others); fixed, with a test that stops it coming back.
   Open: real EECOL and Anixter files, a first reading with real AI keys, the price.
 - **TG Electric is off Fishtape's web server** ([deploy](modules/deploy.md)). It has its own container, files, image name and
   nightly backup on the box; Fishtape's nginx, settings and setup guide no longer mention it. Rate limits and sign-in

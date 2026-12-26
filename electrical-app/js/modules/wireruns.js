@@ -139,7 +139,7 @@ function renderList(root, ctx) {
     const sumOf = (k) => rows.reduce((s, r) => s + totals.get(r.id)[k], 0);
     const scope = jobId === '__none' ? 'Not linked to a job' : jobId ? jobLabel(jobById.get(jobId)) : 'All jobs';
     // The answer first: how much wire these runs need, like the fare on top.
-    ui.clear(summaryHost).append(rows.length ? ui.statusCard({
+    h(ui.clear(summaryHost), null, rows.length ? ui.statusCard({
       tone: 'accent', icon: 'ruler', eyebrow: 'Wire to pull',
       title: h('span', { class: 'num' }, W.fmtTotal(sumOf('conductorM'), units)),
       meta: `${rows.length} run${rows.length === 1 ? '' : 's'} · ${W.fmtTotal(sumOf('runM'), units)} measured · ${scope}`,

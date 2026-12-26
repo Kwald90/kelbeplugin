@@ -353,7 +353,7 @@ export default {
           ]) : null,
           reply: form([{ label: 'Reply-to address', name: 'replyTo', type: 'email', value: cs.replyTo, span: true, placeholder: s.company?.email || 'office@yourcompany.ca', hint: 'Where customer replies go. Blank: your company email.' }]),
         };
-        host.append(
+        h(host, null,
           ui.listGroup({ header: 'On the way', footer: 'Sent when someone enters the time clock’s Travel state heading to a job that has a customer with an email.' },
             switchRow(ui, { title: 'Email “on the way” when a tech starts travelling', checked: cs.eta.on, dataset: { comms: 'eta' },
               onChange: (v) => { savePatch({ eta: { on: v, message: cs.eta.message } }); ui.toast(v ? 'On-the-way emails are on' : 'On-the-way emails are off', 'success'); draw(); } })),

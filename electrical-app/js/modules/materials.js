@@ -483,7 +483,7 @@ export default {
     const trailing = h('span', { class: 'mr-trailing' });
     const drawTrailing = () => {
       if (!manager) return;
-      ui.clear(trailing).append(
+      h(ui.clear(trailing), null,
         (tab !== 'done' && current.length) || selecting ? ui.navButton({ text: selecting ? 'Done' : 'Select', label: selecting ? 'Done selecting' : 'Select requests', onClick: () => { selecting = !selecting; if (!selecting) selected.clear(); drawList(); } }) : null,
         ui.navButton({ icon: 'plus', label: 'Request material', onClick: openComposer }));
     };

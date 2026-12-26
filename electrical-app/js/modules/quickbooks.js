@@ -970,7 +970,7 @@ function renderConflicts(root, ctx) {
   };
   const draw = () => {
     ui.clear(host);
-    host.append(mfaBanner(ctx) || '', ui.tabs([{ id: 'open', label: 'Open' }, { id: 'resolved', label: 'Resolved' }], status, (s) => { status = s; load(true); }),
+    h(host, null, mfaBanner(ctx) || '', ui.tabs([{ id: 'open', label: 'Open' }, { id: 'resolved', label: 'Resolved' }], status, (s) => { status = s; load(true); }),
       ui.table({
         columns: [
           { key: 'label', label: 'Record', render: (c) => c.label || `${Q.COLLECTION_LABEL[c.collection] || c.collection} ${c.recordId}` },

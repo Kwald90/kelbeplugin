@@ -417,7 +417,7 @@ function costCodesSection(body, ctx, redraw) {
   const missing = missingStandardCodes(all);
   const requireOnTime = Boolean(store.settings().costCodes?.requireOnTime);
 
-  body.append(
+  h(body, null,
     h('p', { class: 'ios-group-footer mx-hint books-small' }, 'One short list of job phases, shared by estimates, invoices, time, bills, purchase orders, stock moves, material requests, field tickets and change orders. Reports group anything without a code as "Uncoded".'),
     h('div', { class: 'books-gap' }),
     all.length ? ui.listGroup({ header: `${all.length} cost code${all.length === 1 ? '' : 's'}`, className: 'mx-list' }, all.map((c) => ui.listRow({

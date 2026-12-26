@@ -128,7 +128,7 @@ function drawLevels(host, ctx) {
   const archived = levels.filter((l) => l.archived);
 
   ui.clear(host);
-  host.append(
+  h(host, null,
     ui.listGroup({ header: 'Levels', footer: 'Cost and charge are per hour. Productivity is against a journeyman at 100%: a slower level takes more hours on the same work. Swipe to archive.' },
       active.length ? active.map(levelRow) : ui.listRow({ title: 'No levels yet', subtitle: 'Add one below' }),
       ui.listRow({ icon: 'plus', tone: 'green', title: 'Add level', chevron: false, onClick: () => editLevel(null) })),

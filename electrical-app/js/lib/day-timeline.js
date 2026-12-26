@@ -125,7 +125,7 @@ export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], c
     const paint = (q = '') => {
       const n = q.trim().toLowerCase();
       const rows = jobs.filter((j) => j.id !== here?.id || n).filter((j) => !n || `${label(j)} ${j.address || ''}`.toLowerCase().includes(n));
-      ui.clear(list).append(
+      h(ui.clear(list), null,
         here && !n ? ui.listGroup({ header: 'Where you are' }, row(here, suggested.text || 'You are at this job site')) : null,
         ui.listGroup({ header: here && !n ? 'Other jobs' : null },
           allowNone && !n ? ui.listRow({ icon: 'x', tone: 'gray', title: noneLabel, subtitle: noneSub, onClick: () => done(''), accessory: check(''), chevron: false, dataset: { pick: '' } }) : null,

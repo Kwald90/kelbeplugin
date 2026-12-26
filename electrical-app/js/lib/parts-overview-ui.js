@@ -19,7 +19,7 @@ export function overviewView(ctx) {
   const src = sources(store), lines = spendLines(src);
   const el = h('div', { class: 'pt-over' });
   if (!lines.length) {
-    el.append(ui.empty({ icon: 'activity', title: 'Nothing bought yet', text: 'Add a supplier invoice, or bring in the workbook you keep now. Spending by project and supplier shows here.', action: ui.button('Add an invoice', { variant: 'primary', href: '#/parts' }) }),
+    h(el, null, ui.empty({ icon: 'activity', title: 'Nothing bought yet', text: 'Add a supplier invoice, or bring in the workbook you keep now. Spending by project and supplier shows here.', action: ui.button('Add an invoice', { variant: 'primary', href: '#/parts' }) }),
       canEdit(ctx) ? h('p', { class: 'pt-under' }, h('a', { href: '#/parts/import' }, 'Bring in past purchases from a spreadsheet')) : null);
     return { el, off: () => {} };
   }

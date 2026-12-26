@@ -467,7 +467,7 @@ function exportTab(ctx, host) {
   };
 
   const exportRow = (what, title, icon, tone) => ui.listRow({ icon, tone, title, chevron: false, onClick: () => run(what), dataset: { export: what } });
-  out.append(
+  h(out, null,
     ui.listGroup({ header: 'What to export', className: 'adm-form-group' }, h('div', { class: 'adm-form form-grid' },
       field('From (invoice or payment date)', inp('from', 'date')),
       field('To', inp('to', 'date')),

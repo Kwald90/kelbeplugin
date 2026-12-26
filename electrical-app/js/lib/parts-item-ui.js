@@ -27,7 +27,7 @@ export function pricesView(ctx) {
   const parts = partsOf(ctx), names = vendorNames(store);
   const el = h('div'), list = h('div'), count = h('span', { class: 'pt-count', role: 'status' });
   if (!parts.length) {
-    el.append(ui.empty({ icon: 'box', title: 'No parts yet', text: 'File a supplier invoice and every item on it shows here with its price.', action: ui.button('Add an invoice', { variant: 'primary', href: '#/parts' }) }),
+    h(el, null, ui.empty({ icon: 'box', title: 'No parts yet', text: 'File a supplier invoice and every item on it shows here with its price.', action: ui.button('Add an invoice', { variant: 'primary', href: '#/parts' }) }),
       canEdit(ctx) ? h('p', { class: 'pt-under' }, h('a', { href: '#/parts/import' }, 'Or bring in past purchases from a spreadsheet')) : null);
     return { el, off: () => {} };
   }
