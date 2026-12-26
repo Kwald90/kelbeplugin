@@ -54,6 +54,8 @@ import workplan from './workplan.js';
 import materials from './materials.js';
 import purchasing from './purchasing.js';
 import parts from './parts.js';
+import shelf from './shelf.js';
+import toolbox from './toolbox.js';
 import quickbooks from './quickbooks.js';
 import books from './books.js';
 // The general ledger (docs/releases/accounting-gl.md): on whenever Books is (ALWAYS_ON), Pro like Books.
@@ -70,7 +72,7 @@ export const GROUPS = {
 };
 
 export const MODULES = [
-  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, parts, quickbooks, books, ledger, inventory, pricelists,
+  dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, parts, shelf, toolbox, quickbooks, books, ledger, inventory, pricelists,
   employees, time, labour, sops, safety, compliance, security, calcs, bending, measure, panels, controlpanels, walkthroughs, testing, punchlist, dailylog, faverification, irinspection, rfis, submittals, drawingrevisions, procurement, settings, integrations, assistant, billing,
   importer, developer, connectors, onboarding, notifications, help,
 ];

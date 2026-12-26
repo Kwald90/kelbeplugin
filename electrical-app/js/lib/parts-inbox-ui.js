@@ -6,6 +6,7 @@ import { createPdf } from './pdf.js';
 import { moneyFormatter } from './money.js';
 import { jobLabel } from './job-focus.js';
 import { SI, SM, online, pickJob, pull, shortDate, suggestionsFor } from './parts-ui.js';
+import { shelfOn } from './parts-shelf-ui.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 export const ACCEPT = '.pdf,.xlsx,.xlsm,.csv,.tsv,.txt,.jpg,.jpeg,.png,.heic,application/pdf,image/*,text/csv';
@@ -271,7 +272,7 @@ function fileAllSheet(ctx, list, onDone) {
     let done = 0;
     for (const r of rows) {
       if (r.state?.ok) continue;
-      try { await api.post(`${SI}/${r.i.id}/file`, { jobId: r.jobId }); r.state = { ok: true }; done++; } catch (e) { r.state = { ok: false, message: e.message }; }
+      try { await api.post(`${SI}/${r.i.id}/file`, { jobId: r.jobId, ...(!r.jobId && shelfOn(ctx) && store.settings().parts?.shelf ? { shelf: true } : {}) }); r.state = { ok: true }; done++; } catch (e) { r.state = { ok: false, message: e.message }; }
       draw();
     }
     await pull(ctx); onDone?.();

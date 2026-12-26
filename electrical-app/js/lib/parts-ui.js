@@ -5,6 +5,7 @@ import { isOpenJob, jobLabel, rankJobs } from './job-focus.js';
 import { pickJobSheet } from './day-timeline.js';
 import { FEATURE_PLAN } from '../plans.js';
 import { vendorName } from './purchasing.js';
+import { newItemFromLine, perItemUnit } from './shelf.js';
 import { STOCK, withPoMemory } from './parts-review.js';
 import { buildParts, convertPrice, fmtUnitPrice, normPart, suggestItems, supplierFamily, unitCost, unitLabel, withSupplierPart } from './parts.js';
 
@@ -35,13 +36,13 @@ export const jobNames = (store) => new Map(store.list('jobs').map((j) => [j.id, 
 export const NO_JOB = 'Stock and shop';
 
 /** What every price is worked out from. The bills' attached pages are left out: they are big and not needed. */
-const read = (store) => ({ bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), items: store.list('items'), vendors: store.list('vendors') });
+const read = (store) => ({ bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), items: store.list('items'), vendors: store.list('vendors'), stockMoves: store.list('stockMoves') });
 
 // Kept until one of those records changes, so moving between these screens doesn't work out years of
 // invoices again each time. Read only: everyone gets the same lists, so sort a copy.
 let kept = { key: null };
 function keptFor(store) {
-  const key = store.revision('bills', 'priceHistory', 'items', 'vendors');
+  const key = store.revision('bills', 'priceHistory', 'items', 'vendors', 'stockMoves');
   if (kept.key !== key) {
     const src = read(store);
     for (const list of Object.values(src)) Object.freeze(list);
@@ -124,10 +125,10 @@ export function searchSheet(ui, { title, subtitle, placeholder = 'Search', searc
 }
 
 /** Pick a job: open ones first, finished ones found by typing. Resolves an id, '' for none, null when closed. */
-export function pickJob(ctx, { title = 'Which job?', subtitle, current = null, noneLabel = NO_JOB, noneSub = 'Not for one job', also = null } = {}) {
+export function pickJob(ctx, { title = 'Which job?', subtitle, current = null, allowNone = true, noneLabel = NO_JOB, noneSub = 'Not for one job', also = null } = {}) {
   const all = ctx.store.list('jobs', (j) => j.status !== 'cancelled' || j.id === current);
   const jobs = [...rankJobs(all.filter(isOpenJob)), ...all.filter((j) => !isOpenJob(j)).sort((a, b) => String(b.number || '').localeCompare(String(a.number || ''), undefined, { numeric: true }))];
-  return pickJobSheet(ctx, { title, subtitle, jobs, current, noneLabel, noneSub, also });
+  return pickJobSheet(ctx, { title, subtitle, jobs, current, allowNone, noneLabel, noneSub, also });
 }
 /** The job for one line. Resolves '' for the invoice's own job, STOCK for stock on an invoice that has a job, else a job id; null when closed. */
 export function pickLineJob(ctx, { invoiceJobId = null, current = null, title, subtitle } = {}) {
@@ -149,16 +150,7 @@ const roundsBadly = (dollars) => { const c = Math.round(dollars * 100); return d
 /** The fields of a new price-book item for a bought line. */
 export function itemFromLine(ctx, line, vendorId) {
   const { store, ui } = ctx;
-  const c = unitCost(line);
-  const cost = c ? Math.round(c.dollars * 100) : 0;
-  const markup = Number(store.settings().markupPct) || 0;
-  const v = store.get('vendors', vendorId);
-  return {
-    sku: String(line.mfrNo || line.partNo || '').slice(0, 60), name: String(line.description || line.partNo || 'Item').slice(0, 200), category: 'Material', unit: c?.unit ? unitLabel(c.unit) : 'each',
-    costCents: cost, priceCents: Math.round(cost * (1 + markup / 100)), labourHours: 0, lastCostUpdate: ui.today(),
-    ...(line.upc ? { barcode: String(line.upc) } : {}),
-    supplierParts: line.partNo ? withSupplierPart({}, { supplier: v ? supplierFamily(v) : line.family || 'unknown', vendorId: vendorId || null, partNo: line.partNo, uom: line.uom || null }) : [],
-  };
+  return newItemFromLine(line, { vendorId: vendorId || null, vendor: store.get('vendors', vendorId), markupPct: store.settings().markupPct, today: ui.today() });
 }
 
 /** Add a bought part to the price book after a look at the details. onDone(item). */
@@ -220,7 +212,7 @@ export async function updateCost(ctx, part) {
   const { store, ui } = ctx;
   const it = part.item;
   if (!it || !part.last) return false;
-  const inBook = convertPrice(part.last.price, part.unit, null);
+  const inBook = convertPrice(perItemUnit(part.last.price, part.unit, it), part.unit, null);
   const cents = Math.round(inBook * 100);
   const ok = await ui.confirmDialog(`${it.name}: cost ${ui.fmtMoney(it.costCents || 0)} becomes ${ui.fmtMoney(cents)} per ${it.unit || unitLabel(part.unit)}. Quotes and invoices already made don’t change.${roundsBadly(inBook) ? ` You paid ${fmtUnitPrice(inBook)}; the price book keeps whole cents.` : ''}`, { title: 'Update price book cost?', okLabel: 'Update cost', danger: false });
   if (!ok) return false;

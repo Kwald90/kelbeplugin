@@ -28,6 +28,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `#/parts/jobs`, `#/parts/jobs/:id`, `#/parts/jobs/none` : what each job (or stock) bought; print and CSV
 - `#/parts/setup` : email address, watched folder, Windows helper keys, AI account, remembered layouts, imports, removed
 - `#/parts/import` : past purchases from a spreadsheet: which sheets, projects as jobs, new suppliers; undo in Setup
+- With [Shelf stock](shelf.md) on: items without a job go on the shelf when an invoice is filed, what a job took from the
+  shelf counts as its cost, in Overview, on the job and when billing, and a line can go to the [toolbox](toolbox.md)
 - Links in: Purchasing home, a supplier's page ("Parts bought here"), a job's Materials
 
 ## Server routes/API
@@ -57,7 +59,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/lib/parts-copy.js` : the copy on the company's own drive (File System Access API)
 - `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open; `jobsForPo()` finds the
   job earlier invoices with the same PO went to (worked out on the device from `bills.source.po`, so it is never stale). An
-  emailed invoice is still filed by itself only when the PO names the job
+  emailed invoice is still filed by itself only when the PO names the job. A PO that only says SHOP or Stock is for the shop:
+  it never picks a job unless one is called exactly that (`stockPo()` in `lib/supplier-mail.js`)
 - `electrical-app/js/lib/parts-history.js` : past purchases from a spreadsheet; `linkProjects()` takes each line's project
   from another sheet by line ID (a heading ending in ID or Key, one value per line), never by position;
   `sameLists()` turns a repeated sheet off and `onlyHere()` finds the invoices only that sheet has
@@ -101,7 +104,7 @@ A filed invoice never changes the price book by itself. The part page offers **U
 ## Tests
 - Unit: `electrical-app/tests/parts.test.mjs`, `parts-overview.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
 - Server: `server/test/invoice-reader.test.js`, `supplier-invoices.test.js`, `supplier-invoice-parts.test.js`, `supplier-mail.test.js`, `mcp.test.js`
-- E2E: `electrical-app/tests/e2e/parts.e2e.mjs <folder> invoices` and `... projects` (run side by side)
+- E2E: `electrical-app/tests/e2e/parts.e2e.mjs <folder> invoices`, `projects`, `activity` and `shelf` (run side by side)
 
 ## Related docs
 - [Supplier invoices](../office/supplier-invoices.md), [Supplier invoices by email](../office/supplier-email.md), [Job costing](../office/job-costing.md)

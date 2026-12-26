@@ -56,7 +56,7 @@ export function toolActions(tool, { manager = true } = {}) {
 
 // ---- reading it back ------------------------------------------------------------------------------------
 
-/** "Hog barn · Sam": where a tool is, in words. `jobName(id)`, `personName(id)` give the names. */
+/** "Dairy barn · Sam": where a tool is, in words. `jobName(id)`, `personName(id)` give the names. */
 export function whereIs(tool, { jobName = () => '', personName = () => '' } = {}) {
   const s = statusOf(tool);
   const who = (tool.holderId && personName(tool.holderId)) || tool.holderName || '';

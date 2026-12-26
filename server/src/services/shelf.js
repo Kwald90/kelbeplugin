@@ -85,11 +85,24 @@ export async function afterBillWrite(tx, records, { id, before, after, who }) {
       if (!back) came.add(item.id);
     }
     for (const itemId of touched) {
-      const it = items.get(itemId);
+      const it = await neverHere(tx, items.get(itemId));
       await records.patchRecord(tx, by.sys, 'items', itemId, { stock: it.stock, ...(it.avgCostExact == null ? {} : { avgCostExact: it.avgCostExact, avgCostCents: it.avgCostCents }) }, null, by.who);
     }
     await gotIt(tx, records, by, [...came], id);
   } catch (e) { if (!isOff(e)) throw e; }
+}
+
+/**
+ * Something put on the shelf by mistake and taken back off (a drill that is a tool) was never shelf stock:
+ * its empty place goes, so it isn't shown as run out. Something used up keeps its place at zero.
+ */
+async function neverHere(tx, item) {
+  const empty = Object.keys(item.stock || {}).filter((l) => !num(item.stock[l]));
+  if (!empty.length) return item;
+  const moves = await list(tx, 'stock_moves', "data->>'itemId' = $2", [item.id]);
+  const used = (l) => moves.some((m) => (m.fromLocationId === l || m.toLocationId === l) && !(m.use === 'receive' && m.billId));
+  const stock = Object.fromEntries(Object.entries(item.stock).filter(([l]) => !empty.includes(l) || used(l)));
+  return { ...item, stock };
 }
 
 /** Lines a purchase order already received into stock: line -> boolean. */

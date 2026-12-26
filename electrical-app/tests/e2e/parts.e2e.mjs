@@ -8,7 +8,7 @@
 //   activity (docs/modules/activity.md): people are told once, HQ sees screens and sticking points, never typing.
 //
 //   cd server && npm ci
-//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects|activity]   (one part, to run them at once)
+//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects|shelf|activity]   (one part, to run them at once)
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
-const PART = ['invoices', 'projects', 'activity'].includes(process.argv[3]) ? process.argv[3] : 'all';
+const PART = ['invoices', 'projects', 'shelf', 'activity'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -735,6 +735,136 @@ try {
     if (/\$|upgrade|choose|stripe|let's talk/i.test(text)) throw new Error(text.slice(0, 400));
     await own.evaluate('window.fetch = window.__fetch; delete window.Capacitor; true');
     await go(own, '#/parts'); await go(own, '#/billing'); await has(own, /Prices in CAD/i, 'the web still sells plans'); await own.shot('76-plans-on-the-web');
+  });
+  }
+  if (PART === 'shelf' || PART === 'all') {
+  // Shelf stock and the toolbox (docs/modules/shelf.md, toolbox.md): an invoice onto the shelf, two taken for a repair, low
+  // things on the shopping list, a tool from an invoice with its proof of purchase, signed out to a job.
+  const phone = (p, dark = false) => p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }).then(() => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })).then(() => sleep(350));
+  const desk = (p) => p.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }).then(() => p.send('Emulation.setEmulatedMedia', { features: [] })).then(() => sleep(350));
+  const click = (p, sel) => p.evaluate(`(() => { const e = [...document.querySelectorAll(${J(sel)})].at(-1); if (!e) throw new Error('missing ' + ${J(sel)}); (e.matches('button, a, input') ? e : e.querySelector('button, a, input') || e).click(); return true; })()`, { gesture: true });
+  const gone = (p) => p.waitFor('!document.querySelector(".sheet, .dialog")', 'the sheet closed');
+  const item = async (like) => (await row("SELECT id, data FROM items WHERE tenant_id = $1 AND deleted_at IS NULL AND data->>'name' ILIKE $2", [tg, `%${like}%`]))[0];
+  const onHand = (it) => Object.values(it.data.stock || {}).reduce((s, n) => s + n, 0);
+  const setQty = (p, label, n) => p.fill(`.sheet input[aria-label="${label}"]`, n);
+  const SHOP = put('Westburne 8800100.pdf', westburne('8800100', '2026-12-18', 'SHOP', [['PVC90-12', 'ELBOW 90 DEG PVC 1/2 IN', 10, '1.85', 'E', 18.5], ['LN-050', 'LOCKNUT STEEL 1/2 IN', 5, '0.40', 'E', 2], ['WN-RED', 'WIRE CONNECTOR RED BOX OF 100', 2, '14.00', 'E', 28], ['2904-20', 'MILWAUKEE HAMMER DRILL 18V', 1, '289.00', 'E', 289]]));
+
+  await step('an invoice with no job goes on the shelf when it is filed', async () => {
+    await superDb.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [tg]);
+    // The sample price book has items with a reorder number of their own.
+    await superDb.query("UPDATE items SET data = data - 'reorderPoint' WHERE tenant_id = $1", [tg]);
+    if (PART === 'shelf') await signInOwner(own, people.owner); else { await desk(own); await own.goto('/?again=2#/parts'); }
+    await own.waitFor('kelbe.sync?.status().state === "synced"', 'signed in', 30000);
+    await go(own, '#/shelf'); await has(own, /Nothing on the shelf yet/, 'the empty shelf'); await own.shot('90-shelf-empty');
+    await go(own, '#/parts'); await choose(own, 'Choose files', [SHOP]); await openWaiting(own, '8800100');
+    await own.waitFor('!!document.querySelector("[data-shelf-switch]")', 'the switch');
+    await click(own, '[data-shelf-switch]'); await own.waitFor('document.querySelector("[data-shelf-switch]").dataset.shelfSwitch === "1"', 'on'); await sleep(300); await own.shot('91-review-shelf');
+    await tap(own, 'File invoice'); await own.waitFor('/^#\\/parts/.test(location.hash) && !/invoices/.test(location.hash)', 'filed', 15000); await synced(own);
+    const e = await item('ELBOW');
+    if (!e || onHand(e) !== 10) throw new Error(J(e?.data));
+    await go(own, '#/shelf'); await own.waitFor('document.querySelectorAll("[data-shelf]").length === 4', 'four on the shelf');
+    const worth = await own.evaluate('document.querySelector("[data-shelf-worth]").dataset.shelfWorth');
+    if (worth !== '33750') throw new Error(`worth ${worth}`);
+    await own.shot('92-shelf');
+    return 'worth $337.50';
+  });
+
+  await step('on the filed invoice: a box holds 100, and the drill is a tool with its proof of purchase', async () => {
+    const [b] = (await bills()).filter((x) => x.data.number === '8800100');
+    await go(own, `#/parts/bills/${b.id}`); await own.waitFor('document.querySelectorAll("[data-shelved]").length === 4', 'the four');
+    await own.evaluate('document.querySelector("[data-shelved]").scrollIntoView({ block: "center" }); true'); await own.shot('93-bill-shelf');
+    await click(own, '[data-shelved="2"]'); await sheetHas(own, /How many are in each/); await setQty(own, 'How many in one', 100); await sleep(150); await own.shot('94-pack');
+    await own.click('Save', TOP); await gone(own); await synced(own);
+    const w = await item('WIRE CONNECTOR');
+    if (onHand(w) !== 200 || Math.abs((w.data.costExact ?? w.data.costCents) - 14) > 0.5) throw new Error(J(w.data));
+    await click(own, '[data-shelved="3"]'); await tap(own, 'This is a tool', TOP); await sheetHas(own, /Read the plate/, 'the tool form'); await sleep(300);
+    await own.fill('.sheet input[name=serial]', 'J47AD21542904'); await own.evaluate('[...document.querySelectorAll(".sheet .shf-years button")].find((x) => x.textContent.trim() === "5 years").click(); true'); await own.shot('95-tool-from-invoice');
+    await own.click('Add tool', TOP); await own.waitFor('document.querySelectorAll("[data-shelved]").length === 3', 'off the shelf', 15000); await synced(own);
+    const [t] = await row('SELECT id, data FROM tools WHERE tenant_id = $1', [tg]);
+    if (t.data.billId !== b.id || t.data.priceCents !== 28900 || t.data.warrantyEnd !== '2031-12-18') throw new Error(J(t.data));
+    return 'the tool keeps the invoice';
+  });
+
+  await step('aisle 2, row 2, bin A, and "order when below"', async () => {
+    const n = await item('LOCKNUT');
+    await go(own, `#/shelf/item/${n.id}`); await own.waitFor('!!document.querySelector("[data-spot]")', 'the place'); await click(own, '[data-spot]');
+    for (const [k, v] of [['aisle', '2'], ['row', '2'], ['bin', 'A']]) await own.fill(`.sheet input[name=${k}]`, v);
+    await own.shot('96-spot'); await own.click('Save', TOP); await gone(own); await has(own, /Aisle 2/, 'the spot');
+    await own.click('Edit', 'main'); await own.fill('.sheet input[name=reorderPoint]', '3'); await own.fill('.sheet input[name=maxStock]', '50'); await own.click('Save', TOP); await gone(own); await synced(own); await sleep(200); await own.shot('97-item');
+    await go(own, '#/shelf'); await own.fill('main input[type=search]', '2-2-A'); await own.waitFor('document.querySelectorAll("[data-shelf]").length === 1 && /LOCKNUT/i.test(document.querySelector("[data-shelf]").innerText)', 'found by its spot');
+  });
+
+  await step('take two elbows for a repair: the shelf goes down and the job goes up', async () => {
+    await phone(own); await go(own, '#/shelf/taken'); await go(own, '#/shelf'); await noOverflow(own, 'the shelf on a phone'); await own.shot('98-shelf-phone');
+    await tap(own, 'Take items'); await sheetHas(own, /What are you taking/); await click(own, '[data-take-add]');
+    const e = await item('ELBOW'); await own.waitFor(`!!document.querySelector('[data-pick="${e.id}"]')`, 'the elbow'); await pickRow(own, e.id); await own.waitFor(`!!document.querySelector('[data-take="${e.id}"]')`, 'in the basket');
+    await own.evaluate('[...document.querySelectorAll(".sheet .shf-step")].at(-1).click(); true');
+    await click(own, '[data-take-to]'); await own.waitFor('!!document.querySelector(\'[data-pick="__new"]\')', 'places'); await sleep(250); await own.shot('99-take-where'); await pickRow(own, '__new'); await sleep(300);
+    await own.fill('.dialog input, .sheet input[type=text]', 'Repair 2027'); await own.click('Add job', TOP);
+    await sheetHas(own, /Repair 2027/, 'the new job', 15000); await sleep(400); await own.shot('100-take'); await tap(own, 'Take 2', '.sheet-foot'); await gone(own); await synced(own);
+    if (onHand(await item('ELBOW')) !== 8) throw new Error('not 8 left');
+    const [j] = await row("SELECT id FROM jobs WHERE tenant_id = $1 AND data->>'title' = 'Repair 2027'", [tg]);
+    const [m] = await row("SELECT data FROM stock_moves WHERE tenant_id = $1 AND data->>'jobId' = $2", [tg, j.id]);
+    if (m.data.qty !== 2 || m.data.unitCostCents !== 185) throw new Error(J(m.data));
+    if ((await row("SELECT data->>'number' AS n FROM jobs WHERE tenant_id = $1 GROUP BY 1 HAVING count(*) > 1", [tg])).length) throw new Error('two jobs with one number');
+    await go(own, `#/parts/jobs/${j.id}`); await has(own, /From the shelf/i, 'the job’s shelf use'); await has(own, /\$3\.70/, 'what it cost'); await noOverflow(own, 'the project on a phone'); await own.shot('101-project-phone');
+    await go(own, `#/jobs/${j.id}?tab=materials`); await own.waitFor('!!document.querySelector("[data-job-shelf]")', 'on the job'); await own.shot('102-job-material');
+    await click(own, '[data-job-shelf]'); await sheetHas(own, /Bring back/); await setQty(own, 'Bring back', 1); await sleep(200); await tap(own, 'Bring back', '.sheet-foot'); await gone(own); await synced(own);
+    if (onHand(await item('ELBOW')) !== 9) throw new Error('not 9 left');
+    await go(own, '#/shelf/taken'); await has(own, /Brought back/, 'the history'); await own.shot('103-taken');
+    await desk(own); await go(own, '#/parts/jobs'); await has(own, /Repair 2027/, 'the list of projects'); await own.shot('104-projects');
+    await go(own, '#/parts/overview'); await has(own, /Taken from the shelf/i, 'the overview'); await own.shot('105-overview');
+  });
+
+  await step('the last lock nuts: on the shopping list by themselves, and bought again', async () => {
+    await phone(own); const n = await item('LOCKNUT');
+    await go(own, `#/shelf/item/${n.id}`); await tap(own, 'Take some'); await sheetHas(own, /What are you taking/); await setQty(own, n.data.name, 5); await click(own, '[data-take-to]'); await own.waitFor('!!document.querySelector(\'[data-pick="__shop"]\')', 'shop use'); await pickRow(own, '__shop'); await sleep(300);
+    await tap(own, 'Take 5', '.sheet-foot'); await sheetHas(own, /Running low/, 'the word that it ran out'); await sheetHas(own, /On the shopping list/i); await own.shot('106-low'); await own.click('Done', TOP); await gone(own);
+    await go(own, '#/shelf/list'); await own.waitFor(`!!document.querySelector('[data-buy="${n.id}"]')`, 'on the list'); await tap(own, 'Add').catch(() => null); await sleep(300);
+    if (await own.evaluate('!!document.querySelector(".sheet")')) { await own.fill('.sheet input[type=search]', 'black tape'); await sleep(300); await own.evaluate('[...document.querySelectorAll(\'[data-pick^="__text"]\')].at(-1).click(); true'); await sheetHas(own, /How many/i); await own.click('Save', TOP); await gone(own); }
+    await has(own, /black tape/, 'words on the list'); await noOverflow(own, 'the shopping list on a phone'); await own.shot('107-list'); await phone(own, true); await own.shot('108-list-dark'); await phone(own);
+    await click(own, `[data-buy="${n.id}"]`); await has(own, /Bought or on order/i, 'ticked'); await synced(own);
+    // It comes in on the next invoice, which the company has now said goes on the shelf by itself.
+    await desk(own); await go(own, '#/parts/setup'); await click(own, '[data-setting="shelf"]'); await sleep(300); await own.shot('109-setting');
+    await go(own, '#/parts'); await choose(own, 'Choose files', [put('Westburne 8800101.pdf', westburne('8800101', '2026-12-22', 'SHOP', [['LN-050', 'LOCKNUT STEEL 1/2 IN', 50, '0.44', 'E', 22]]))]); await openWaiting(own, '8800101');
+    await own.waitFor('document.querySelector("[data-shelf-switch]")?.dataset.shelfSwitch === "1"', 'on by itself'); await tap(own, 'File invoice'); await own.waitFor('!/invoices/.test(location.hash)', 'filed', 15000); await synced(own);
+    if (onHand(await item('LOCKNUT')) !== 50) throw new Error('not 50');
+    await go(own, '#/shelf/list'); await has(own, /black tape/); if (/LOCKNUT/i.test(await main(own))) throw new Error('still on the list');
+  });
+
+  await step('the toolbox: a list from the notes, a serial number scanned, tools at the barn', async () => {
+    await go(own, '#/toolbox'); await own.waitFor('document.querySelectorAll("[data-tool]").length === 1', 'the drill'); await tap(own, 'More').catch(() => click(own, '[aria-label="More"]')); await tap(own, 'Paste a list', TOP);
+    await sheetHas(own, /What was read|Add/); await own.fill('.sheet textarea', 'Milwaukee impact driver 2953-20 SN K12BC9981\nDeWalt laser DW088K\n8 ft ladder'); await sheetHas(own, /What was read/i); await sleep(200); await own.shot('110-paste'); await tap(own, 'Add 3 tools', '.sheet-foot'); await gone(own); await synced(own);
+    await phone(own); await go(own, '#/shelf'); await go(own, '#/toolbox'); await click(own, '[data-primary="sign-out"]'); await sheetHas(own, /Where it is going/i);
+    for (const t of await row("SELECT id, data FROM tools WHERE tenant_id = $1 AND (data->>'name' ILIKE '%ladder%' OR data->>'name' ILIKE '%laser%')", [tg])) { await click(own, '[data-add-tool]'); await own.waitFor(`!!document.querySelector('[data-pick="${t.id}"]')`, t.data.name); await pickRow(own, t.id); await sleep(300); }
+    await click(own, '[data-out-job]'); await own.waitFor('!!document.querySelector(\'[data-pick="job-b"]\')', 'the barn'); await pickRow(own, 'job-b'); await sleep(300); await own.shot('111-sign-out'); await tap(own, 'Sign out 2', '.sheet-foot'); await gone(own); await synced(own);
+    await own.waitFor('document.querySelector("[data-tools]").dataset.out === "2"', 'two out'); await noOverflow(own, 'the toolbox on a phone'); await own.shot('112-toolbox-phone'); await phone(own, true); await own.shot('113-toolbox-dark'); await phone(own);
+    await go(own, '#/jobs/job-b?tab=materials'); await own.waitFor('document.querySelectorAll("[data-job-tool]").length === 2', 'tools on the job'); await own.shot('114-job-tools');
+    // The maker's own barcode, typed where a camera would read it.
+    await go(own, '#/toolbox'); await tap(own, 'Scan'); await own.waitFor('!!document.querySelector(\'.sheet input[aria-label="Type a code"]\')', 'the scanner'); await own.fill('.sheet input[aria-label="Type a code"]', 'j47ad21542904'); await own.evaluate('(() => { const i = document.querySelector(\'.sheet input[aria-label="Type a code"]\'); const b = [...document.querySelectorAll(".sheet button")].find((x) => /^(Use|Go|Find|Enter|OK)/i.test(x.textContent.trim())); if (b) b.click(); else i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return true; })()');
+    await own.waitFor('/^#\\/toolbox\\/tool\\//.test(location.hash)', 'the drill opens'); await has(own, /J47AD21542904/, 'its serial'); await has(own, /8800100/, 'its invoice'); await sleep(600); await noOverflow(own, 'one tool on a phone'); await own.shot('115-tool-phone');
+    await desk(own); await sleep(200); await own.shot('116-tool'); await go(own, '#/toolbox'); await own.shot('117-toolbox');
+    await go(own, '#/toolbox/labels'); await sleep(400); await own.shot('118-tool-labels'); await go(own, '#/shelf/labels'); await sleep(400); await own.shot('119-shelf-labels');
+  });
+
+  await step('billing the customer includes what came off the shelf, once', async () => {
+    const [j] = await row("SELECT id FROM jobs WHERE tenant_id = $1 AND data->>'title' = 'Repair 2027'", [tg]);
+    await own.evaluate('kelbe.store.add("clients", { name: "Robin Sample", type: "residential", address: "2 Test Rd", email: "", phone: "", notes: "", tags: [] }); true');
+    await go(own, `#/parts/charge/${j.id}`); await has(own, /ELBOW/i, 'the elbow'); await own.fill('main input[name=markup]', '20'); await tap(own, 'Pick the customer'); await tap(own, 'Robin Sample', TOP); await sleep(300); await own.shot('120-charge');
+    await tap(own, 'Make the invoice'); await own.waitFor('/^#\\/invoices\\/./.test(location.hash)', 'the draft', 15000);
+    const inv = await own.evaluate('kelbe.store.get("invoices", decodeURIComponent(location.hash.split("/")[2]))');
+    if (inv.lines.length !== 1 || inv.lines[0].qty !== 1 || inv.lines[0].unitCents !== 222 || inv.tm.stockMoveIds.length !== 2) throw new Error(J({ l: inv.lines, tm: inv.tm }));
+    await go(own, `#/parts/charge/${j.id}`); await has(own, /Everything here is billed/, 'not twice');
+  });
+
+  await step('an electrician takes things and signs tools out, and sees no cost', async () => {
+    await signIn(sam, people.sam); await go(sam, '#/shelf'); await sam.waitFor('document.querySelectorAll("[data-shelf]").length === 3', 'the shelf'); if (/\$/.test(await main(sam))) throw new Error('a price on the shelf'); await noOverflow(sam, 'the crew’s shelf'); await sam.shot('121-crew-shelf');
+    const seen = await sam.evaluate('JSON.stringify([kelbe.store.list("items"), kelbe.store.list("stockMoves"), kelbe.store.list("tools")])');
+    if (/"(costCents|costExact|unitCostCents|unitCostExact|priceCents)":[1-9]/.test(seen)) throw new Error(`a cost on the phone: ${/.{60}"(costCents|costExact|unitCostCents|unitCostExact|priceCents)":[1-9].{40}/.exec(seen)?.[0]}`);
+    const e = await item('ELBOW'); await go(sam, `#/shelf/item/${e.id}`); await tap(sam, 'Take some'); await click(sam, '[data-take-to]'); await sam.waitFor('!!document.querySelector(\'[data-pick="job-a"]\')', 'the jobs'); await pickRow(sam, 'job-a'); await sleep(300); await tap(sam, 'Take 1', '.sheet-foot'); await gone(sam); await synced(sam);
+    const [m] = await row("SELECT data FROM stock_moves WHERE tenant_id = $1 AND data->>'jobId' = 'job-a'", [tg]);
+    if (m?.data.qty !== 1 || m.data.unitCostCents !== 185) throw new Error(J(m));
+    await go(sam, '#/toolbox'); await sam.waitFor('document.querySelectorAll("[data-tool]").length === 4', 'the tools'); if (/\$/.test(await main(sam))) throw new Error('a price in the toolbox'); await sam.shot('122-crew-toolbox');
   });
   }
   if (PART === 'activity' || PART === 'all') {

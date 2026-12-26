@@ -5,7 +5,7 @@
 //   chargeRows(jobId, sources, invoices)     what a project bought and nobody has billed yet
 //   chargeLine(row, markupPct)               one invoice line
 //   chargeInvoice(rows, { ... })             the lines and the marks for the draft
-import { collectPurchases, convertQty, normPart, partIndex, unitLabel } from './parts.js';
+import { collectPurchases, convertQty, normPart, partIndex, shelfUses, unitCost, unitLabel } from './parts.js';
 import { billedRefs } from './tm.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -22,23 +22,31 @@ export const withMarkup = (cents, pct) => Math.round(cents * (1 + num(pct) / 100
 
 /**
  * [{ key, itemId, name, partNo, unit, qty, costCents, refs, kind }], biggest cost first, one row per part.
- * A return takes its quantity off. Freight and other charges on the project's lines get a row each.
+ * What was taken off the shelf for the project is in, at what it cost. A return takes its quantity off. Freight and other charges on the project's lines get a row each.
  * `billed` on the result says how many purchases were left out because an invoice has them.
  */
-export function chargeRows(jobId, { bills = [], history = [], items = [], vendors = [] } = {}, invoices = []) {
+export function chargeRows(jobId, { bills = [], history = [], items = [], vendors = [], stockMoves = [] } = {}, invoices = []) {
   const done = billedRefs(invoices);
   const index = partIndex({ items, vendors });
   const rows = new Map(), seen = new Set();
   let billed = 0;
+  // One row for a part, from two suppliers too when they call it the same; bought by the metre and by the box can't be added up.
+  const add = ({ part, itemId, name, partNo, unit, qty, cents, ref }) => {
+    const same = normPart(name);
+    let r = [...rows.values()].find((x) => (x.part === part || (same && !x.itemId && !itemId && normPart(x.name) === same)) && convertQty(1, unit, x.unit) != null);
+    if (!r) { r = { key: `${part}|${unit || ''}`, part, itemId, name, partNo, unit, qty: 0, costCents: 0, refs: [], kind: 'material' }; rows.set(r.key, r); }
+    r.qty = round3(r.qty + convertQty(qty, unit, r.unit)); r.costCents += cents; r.refs.push(ref);
+  };
   for (const p of collectPurchases({ bills, history, items, vendors, index, jobId })) {
     const ref = p.source === 'bill' ? `billline:${p.billId}#${p.lineIndex}` : `histline:${p.historyId}#${p.lineIndex}`;
     seen.add(ref);
     if (done.has(ref)) { billed++; continue; }
-    // One row for a part, from two suppliers too when they call it the same; bought by the metre and by the box can't be added up.
-    const name = index.byId.get(p.itemId)?.name || p.name, same = normPart(name);
-    let r = [...rows.values()].find((x) => (x.part === p.key || (same && !x.itemId && !p.itemId && normPart(x.name) === same)) && convertQty(1, p.unit, x.unit) != null);
-    if (!r) { r = { key: `${p.key}|${p.unit || ''}`, part: p.key, itemId: p.itemId, name, partNo: p.partNo, unit: p.unit, qty: 0, costCents: 0, refs: [], kind: 'material' }; rows.set(r.key, r); }
-    r.qty = round3(r.qty + convertQty(p.qty, p.unit, r.unit)); r.costCents += p.amountCents; r.refs.push(ref);
+    add({ part: p.key, itemId: p.itemId, name: index.byId.get(p.itemId)?.name || p.name, partNo: p.partNo, unit: p.unit, qty: p.qty, cents: p.amountCents, ref });
+  }
+  for (const u of shelfUses({ stockMoves, items }, { jobId })) {
+    const ref = `move:${u.moveId}`;
+    if (done.has(ref)) { if (!u.back) billed++; continue; }
+    add({ part: `item:${u.itemId}`, itemId: u.itemId, name: u.name, partNo: index.byId.get(u.itemId)?.sku || null, unit: unitCost({ qty: 1, amountCents: 1, uom: u.unit })?.unit || null, qty: u.qty, cents: u.cents, ref });
   }
   const other = (l, ref) => {
     if (seen.has(ref) || !num(l.amountCents)) return;
@@ -73,7 +81,7 @@ export function chargeInvoice(rows, { markupPct = 0, oneLine = '' } = {}) {
   const each = rows.map((r) => chargeLine(r, markupPct));
   const lines = oneLine ? [{ itemId: null, description: String(oneLine).slice(0, 300), qty: 1, unitCents: each.reduce((s, l) => s + lineTotal(l), 0), labourHours: 0, kind: 'material' }] : each;
   const refs = rows.flatMap((r) => r.refs), of = (p) => refs.filter((r) => r.startsWith(p)).map((r) => r.slice(p.length));
-  return { lines, tm: { from: null, to: null, timeEntryIds: [], stockMoveIds: [], materialRequestIds: [], billLineIds: of('billline:'), historyLineIds: of('histline:'), markupPct: num(markupPct) } };
+  return { lines, tm: { from: null, to: null, timeEntryIds: [], stockMoveIds: of('move:'), materialRequestIds: [], billLineIds: of('billline:'), historyLineIds: of('histline:'), markupPct: num(markupPct) } };
 }
 
 /** What one of a part sells for: the last price paid plus the markup, up to the next cent. */

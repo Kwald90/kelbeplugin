@@ -31,3 +31,11 @@ test('resolveScan can target locations too', () => {
   assert.equal(hit?.kind, 'location');
   assert.equal(hit?.location?.id, 'loc1');
 });
+
+test('labels from Shelf stock: an item, a place, one that is gone, a broken one', () => {
+  const items = [{ id: 'i 1', name: 'Lock nut', sku: 'LN' }], locations = [{ id: 'shop', name: 'Shop' }];
+  assert.equal(resolveScan('https://app.fishtapehq.com/#/shelf/item/i%201', items)?.id, 'i 1');
+  assert.deepEqual(resolveScan('https://app.fishtapehq.com/#/shelf/place/shop', items, { locations }), { kind: 'location', location: locations[0] });
+  assert.equal(resolveScan('https://app.fishtapehq.com/#/shelf/item/gone', items), null);
+  assert.equal(resolveScan('#/shelf/item/%E0%A4%A', items), null, 'never throws');
+});

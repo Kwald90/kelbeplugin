@@ -121,6 +121,16 @@ export async function removeSecret(key) {
   await plugin('FishtapeKeychain').remove({ key });
 }
 
+// ---- labels and barcodes ----------------------------------------------------------
+
+/** Can this app read print and barcodes in a picture? (The iOS app from 1.0 with the FishtapeLabelReader plugin.) */
+export function readsLabels() { return isNativeApp() && !!cap()?.Plugins?.FishtapeLabelReader; }
+/** The printed lines and the barcodes in a JPEG data URL, read on the phone: { lines: [], codes: [{ value, format }] }. */
+export async function readLabelImage(dataUrl, { text = true } = {}) {
+  const r = await plugin('FishtapeLabelReader').read({ image: String(dataUrl).replace(/^data:[^,]*,/, ''), text });
+  return { lines: Array.isArray(r?.lines) ? r.lines.map(String) : [], codes: Array.isArray(r?.codes) ? r.codes.filter((c) => c?.value) : [] };
+}
+
 // ---- printing -------------------------------------------------------------------
 
 let printing = false;

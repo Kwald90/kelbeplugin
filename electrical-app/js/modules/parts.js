@@ -58,7 +58,7 @@ function renderHome(root, ctx, tab) {
     ui.segmented(TABS, tab, (t) => nav(TABS.find((x) => x.id === t).href), { label: 'Parts & prices', className: 'mx-seg pt-tabs' }), host));
   draw();
   // The inbox keeps itself current; the others are worked out from records that sync brings.
-  const offs = tab === 'inbox' ? [] : ['bills', 'items', 'priceHistory'].map((c) => { let t = null; const off = store.on(c, () => { clearTimeout(t); t = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement.tagName !== 'INPUT') draw(); }, 250); }); return () => { clearTimeout(t); off(); }; });
+  const offs = tab === 'inbox' ? [] : ['bills', 'items', 'priceHistory', 'stockMoves'].map((c) => { let t = null; const off = store.on(c, () => { clearTimeout(t); t = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement.tagName !== 'INPUT') draw(); }, 250); }); return () => { clearTimeout(t); off(); }; });
   return () => { cur?.off(); offs.forEach((f) => f()); };
 }
 

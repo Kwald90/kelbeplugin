@@ -27,6 +27,7 @@
 		F15A7A9E00000000000000A1 /* FishtapeSpeechPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E00000000000000A2 /* FishtapeSpeechPlugin.swift */; };
 		F15A7A9E000000000000D7A1 /* FishtapePencilPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E000000000000D7A2 /* FishtapePencilPlugin.swift */; };
 		F15A7A9E00000000000000B1 /* FishtapeIncomingFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E00000000000000B2 /* FishtapeIncomingFilesPlugin.swift */; };
+		F15A7A9E00000000000000C1 /* FishtapeLabelReaderPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E00000000000000C2 /* FishtapeLabelReaderPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -52,6 +53,7 @@
 		F15A7A9E00000000000000A2 /* FishtapeSpeechPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapeSpeechPlugin.swift; sourceTree = "<group>"; };
 		F15A7A9E000000000000D7A2 /* FishtapePencilPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapePencilPlugin.swift; sourceTree = "<group>"; };
 		F15A7A9E00000000000000B2 /* FishtapeIncomingFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapeIncomingFilesPlugin.swift; sourceTree = "<group>"; };
+		F15A7A9E00000000000000C2 /* FishtapeLabelReaderPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapeLabelReaderPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +124,7 @@
 				F15A7A9E00000000000000A2 /* FishtapeSpeechPlugin.swift */,
 				F15A7A9E000000000000D7A2 /* FishtapePencilPlugin.swift */,
 				F15A7A9E00000000000000B2 /* FishtapeIncomingFilesPlugin.swift */,
+				F15A7A9E00000000000000C2 /* FishtapeLabelReaderPlugin.swift */,
 			);
 			path = Plugins;
 			sourceTree = "<group>";
@@ -220,6 +223,7 @@
 				F15A7A9E00000000000000A1 /* FishtapeSpeechPlugin.swift in Sources */,
 				F15A7A9E000000000000D7A1 /* FishtapePencilPlugin.swift in Sources */,
 				F15A7A9E00000000000000B1 /* FishtapeIncomingFilesPlugin.swift in Sources */,
+				F15A7A9E00000000000000C1 /* FishtapeLabelReaderPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -129,7 +129,7 @@ export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], c
         here && !n ? ui.listGroup({ header: 'Where you are' }, row(here, suggested.text || 'You are at this job site')) : null,
         ui.listGroup({ header: here && !n ? 'Other jobs' : null },
           allowNone && !n ? ui.listRow({ icon: 'x', tone: 'gray', title: noneLabel, subtitle: noneSub, onClick: () => done(''), accessory: check(''), chevron: false, dataset: { pick: '' } }) : null,
-          also && !n ? ui.listRow({ icon: also.icon || 'box', tone: 'gray', title: also.title, onClick: () => done(also.id), accessory: check(also.id), chevron: false, dataset: { pick: also.id } }) : null,
+          !n ? [also].flat().filter(Boolean).map((a) => ui.listRow({ icon: a.icon || 'box', tone: a.tone || 'gray', title: a.title, subtitle: a.subtitle || null, onClick: () => done(a.id), accessory: check(a.id), chevron: false, dataset: { pick: a.id } })) : null,
           rows.map((j) => row(j)),
           !rows.length && n ? ui.listRow({ title: 'No open job matches', subtitle: 'Try a job number, name or street' }) : null));
     };

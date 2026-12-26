@@ -9,7 +9,7 @@ import { letterhead } from '../js/lib/invoice-fields.js';
 import { roleOf, sheetRows } from '../js/lib/invoice-table.js';
 import { restoreConflicts, unbilledTm } from '../js/lib/tm.js';
 import { endingOf, placeOf, safeName } from '../js/lib/parts-copy.js';
-import { buildParts } from '../js/lib/parts.js';
+import { buildParts, jobShelfRows } from '../js/lib/parts.js';
 
 const vendors = [{ id: 'v1', name: 'EECOL Electric' }, { id: 'v2', name: 'Anixter' }];
 const line = (partNo, qty, amountCents, o = {}) => ({ partNo, description: `PART ${partNo}`, qty, uom: 'EA', per: 1, price: amountCents / qty / 100, amountCents, costType: 'material', ...o });
@@ -167,4 +167,37 @@ test('billing: the same part from two suppliers is one row for the customer', ()
   const two = [bills[0], { id: 'b9', status: 'open', vendorId: 'v2', number: '9', date: '2026-03-01', jobId: 'j1', lines: [line('ZZ-1', 5, 3000, { description: 'PART A1' })] }];
   const r = chargeRows('j1', { bills: two, vendors }).rows.find((x) => x.name === 'PART A1');
   assert.deepEqual([r.qty, r.costCents, r.refs.length], [15, 8000, 2]);
+});
+
+// Ten elbows bought for the shelf at $2.00, three taken for j2 and one brought back.
+const shelfSrc = {
+  ...src,
+  items: [{ id: 'pvc', name: 'PVC 90 1/2', unit: 'each', sku: 'P90', stock: { shop: 8 } }],
+  bills: [...bills, { id: 'b9', status: 'open', vendorId: 'v1', number: '9', date: '2026-02-12', jobId: null, lines: [line('P90', 10, 2000, { itemId: 'pvc', shelf: { qty: 10, locationId: 'shop' } })] }],
+  stockMoves: [
+    { id: 'm0', itemId: 'pvc', toLocationId: 'shop', qty: 10, use: 'receive', billId: 'b9', unitCostCents: 200, unitCostExact: 200, date: '2026-02-12' },
+    { id: 'm1', itemId: 'pvc', fromLocationId: 'shop', jobId: 'j2', qty: 3, use: 'job', unitCostCents: 200, unitCostExact: 200, date: '2026-02-20' },
+    { id: 'm2', itemId: 'pvc', toLocationId: 'shop', jobId: 'j2', qty: 1, use: 'return', returnOf: 'm1', unitCostCents: 200, unitCostExact: 200, date: '2026-02-21' },
+  ],
+};
+
+test('taken off the shelf: the job’s cost goes up, what was spent does not', () => {
+  const before = overview({ ...shelfSrc, stockMoves: [] }), o = overview(shelfSrc);
+  assert.equal(o.cents, before.cents, 'spent once, when it was bought');
+  assert.equal(o.shelfCents, 400);
+  assert.equal(o.jobs.find((j) => j.jobId === 'j2').cents, before.jobs.find((j) => j.jobId === 'j2').cents + 400);
+  assert.equal(o.noJob.cents, before.noJob.cents - 400);
+  assert.equal(o.jobs.reduce((s, j) => s + j.cents, 0) + o.noJob.cents, o.cents);
+  assert.deepEqual(jobShelfRows('j2', shelfSrc), [{ itemId: 'pvc', name: 'PVC 90 1/2', unit: 'each', qty: 2, costCents: 400, lastDate: '2026-02-21' }]);
+  assert.deepEqual(jobShelfRows('j1', shelfSrc), []);
+});
+
+test('billing a customer for shelf stock: once, less what came back', () => {
+  const { rows } = chargeRows('j2', shelfSrc);
+  const r = rows.find((x) => x.itemId === 'pvc');
+  assert.deepEqual([r.qty, r.costCents, [...r.refs].sort()], [2, 400, ['move:m1', 'move:m2']]);
+  const inv = chargeInvoice([r], { markupPct: 25 });
+  assert.equal(inv.lines[0].qty * inv.lines[0].unitCents, 500);
+  const again = chargeRows('j2', shelfSrc, [{ id: 'inv', status: 'sent', ...inv }]);
+  assert.equal(again.rows.some((x) => x.itemId === 'pvc'), false);
 });

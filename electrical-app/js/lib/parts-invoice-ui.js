@@ -13,6 +13,9 @@ import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, u
 import { sureJob } from './parts-inbox-ui.js';
 import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
+import { stockPo } from './supplier-mail.js';
+import { billShelfGroup, billToolsRow, shelfOn, shelfSwitch } from './parts-shelf-ui.js';
+import { shelfable } from './shelf.js';
 
 /** An amount in US dollars, as this app writes money. */
 const usd = (money, cents) => `US ${money(cents)}`;
@@ -274,13 +277,13 @@ export function renderInvoice(root, ctx, id) {
   const page = ui.page({ title: 'Supplier invoice', back: { href: '#/parts', label: 'Parts & prices' }, className: 'pt-review' }, host);
   root.append(page);
   const offs = [];
-  let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, perItem, view = 'details', aiBusy = false;
+  let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, perItem, view = 'details', aiBusy = false, shelf = Boolean(store.settings().parts?.shelf);
   const selected = new Set();
   let bank = null; // the Bank of Canada's rate for this invoice's day: { day, rate, date } or { day, error }
   let parts = null, src = null;
   const refreshParts = () => { src = sources(store); parts = partsOf(ctx); };
 
-  const heads = h('div'), jobHost = h('div'), facts = h('div'), details = h('div', { class: 'pt-details' }), linesHost = h('div'), totals = h('div'), barHost = h('div', { class: 'pt-bar' }), saveNote = h('span', { class: 'pt-saved', role: 'status' });
+  const heads = h('div'), jobHost = h('div'), shelfHost = h('div'), facts = h('div'), details = h('div', { class: 'pt-details' }), linesHost = h('div'), totals = h('div'), barHost = h('div', { class: 'pt-bar' }), saveNote = h('span', { class: 'pt-saved', role: 'status' });
 
   async function save() {
     clearTimeout(timer); timer = null;
@@ -375,7 +378,7 @@ export function renderInvoice(root, ctx, id) {
   function drawJob() {
     const job = store.get('jobs', jobId);
     const sug = inv.suggestions.map((s) => ({ ...s, job: store.get('jobs', s.jobId) })).filter((s) => s.job && s.jobId !== jobId).slice(0, 3);
-    const why = job ? inv.suggestions.find((s) => s.jobId === jobId)?.reason : draft.po && !sug.length ? `Nothing matched PO ${draft.po}` : null;
+    const why = job ? inv.suggestions.find((s) => s.jobId === jobId)?.reason : draft.po && !sug.length ? (stockPo(draft.po) ? `PO ${draft.po}` : `Nothing matched PO ${draft.po}`) : null;
     const pick = async () => { const j = await pickJob(ctx, { title: perItem ? 'Job for the rest' : 'Which job?', current: jobId || '', subtitle: draft.po ? `PO ${draft.po}` : null }); if (j !== null) setJob(j || null); };
     const used = byJob(draft.lines, jobId);
     const seg = ui.segmented([{ id: 'one', label: 'One job' }, { id: 'each', label: 'Choose per item' }], perItem ? 'each' : 'one', (v) => setPerItem(v === 'each', seg), { label: 'Jobs on this invoice', className: 'pt-jobs-seg' });
@@ -387,6 +390,8 @@ export function renderInvoice(root, ctx, id) {
         : ui.listGroup({ footer: 'For every item on this invoice.' }, ui.listRow({ icon: 'briefcase', tone: job ? 'orange' : 'gray', title: job ? jobLabel(job) : NO_JOB, subtitle: why, onClick: pick, dataset: { fact: 'job' } }),
           sug.map((s) => ui.listRow({ title: jobLabel(s.job), subtitle: s.reason, accessory: ui.button('Use', { size: 'sm', onClick: () => setJob(s.jobId) }), chevron: false })))));
   }
+  /** Under the job: the items without one can go on the shelf. */
+  const drawShelf = () => ui.clear(shelfHost).append(shelfSwitch(ctx, { lines: draft.lines, jobId, on: shelf, onChange: (v) => { shelf = v; drawShelf(); } }) || '');
   async function setPerItem(on, seg) {
     if (on === perItem) return;
     if (!on && draft.lines.some((l) => l.jobId)) {
@@ -400,7 +405,7 @@ export function renderInvoice(root, ctx, id) {
     jobHost.querySelector('.segment[aria-checked="true"]')?.focus({ preventScroll: true });
   }
   /** Per item, the items come right after the jobs. */
-  const place = () => details.replaceChildren(...(perItem ? [jobHost, linesHost, facts, totals] : [jobHost, facts, linesHost, totals]));
+  const place = () => details.replaceChildren(...(perItem ? [jobHost, shelfHost, linesHost, facts, totals] : [jobHost, shelfHost, facts, linesHost, totals]));
   // ---- US dollars ----
   /** The rate, and the Bank of Canada's for that day as something to tap. The bill is kept in Canadian dollars. */
   function rateGroup() {
@@ -445,6 +450,7 @@ export function renderInvoice(root, ctx, id) {
   const splitTo = (l, ls) => setLine(l.key, ls.map((x, n) => ({ ...x, key: `${l.key}-${n}-${Date.now()}` })));
   const setLine = (key, next) => setLines(draft.lines.flatMap((l) => (l.key === key ? next : [l])));
   function drawLines() {
+    drawShelf();
     const all = draft.lines.length && draft.lines.every((l) => selected.has(l.key));
     ui.clear(linesHost).append(h('section', { class: 'ios-group', 'aria-label': 'Lines' },
       h('div', { class: 'ios-group-header' }, h('h2', null, `Items (${draft.lines.length})`), draft.lines.length > 1 ? ui.button(all ? 'Select none' : 'Select all', { size: 'sm', variant: 'ghost', onClick: () => { if (all) selected.clear(); else draft.lines.forEach((l) => selected.add(l.key)); drawLines(); drawBar(); } }) : null),
@@ -515,7 +521,7 @@ export function renderInvoice(root, ctx, id) {
     await save();
     if (dirty) return;
     try {
-      const r = await api.post(`${SI}/${id}/file`, { jobId: jobId || null, vendorId: draft.vendorId || null, ...(force ? { force: true } : {}) });
+      const r = await api.post(`${SI}/${id}/file`, { jobId: jobId || null, vendorId: draft.vendorId || null, ...(force ? { force: true } : {}), ...(shelf && shelfOn(ctx) && draft.lines.some((l) => shelfable(l, { jobId })) ? { shelf: true } : {}) });
       await pull(ctx);
       const rest = await api.get(`${SM}?view=inbox`).then((x) => x.items.filter((i) => !i.reading && i.id !== id), () => []);
       ui.toast(rest.length ? `Filed. ${rest.length} more to check.` : 'Filed', 'success', 3500);
@@ -618,7 +624,9 @@ export function renderBill(root, ctx, id) {
           onJob: async (l) => { const j = await pickLineJob(ctx, { title: 'Job for this line', subtitle: lineName(l), invoiceJobId: b.jobId, current: l.jobId }); if (j !== null) setJob(l, j); },
           onItem: (l, r, item) => itemFlow(ctx, l, b.vendorId, null, r, item, (itemId) => { if (!ro) { const now = store.get('bills', id); store.update('bills', id, { lines: now.lines.map((x, n) => (String(n) === l.key ? { ...x, itemId } : x)) }, { summary: `${b.number || 'Invoice'}: price-book link` }); } }) }),
         ro ? null : h('p', { class: 'ios-group-footer' }, 'Pick a job on each item, or tick several and put them on a job together. Split puts part of an item on another job.')),
+      billShelfGroup(ctx, b, { readOnly: ro }),
       ui.listGroup({},
+        ro ? null : billToolsRow(ctx, b),
         mailId ? ui.listRow({ icon: 'file-text', tone: 'blue', title: 'See the original', onClick: openOriginal }) : null,
         canPurchase ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'Open the bill in Purchasing', subtitle: 'Due date, payment and tax details', href: `#/purchasing/bills/${id}` }) : null,
         !ro ? ui.listRow({ title: 'Filed by mistake? Void it', danger: true, onClick: voidIt }) : null),

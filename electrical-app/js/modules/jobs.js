@@ -185,6 +185,7 @@ import { jobFocus, onJobFocus, isOpenJob } from '../lib/job-focus.js';
 import { chooseFocus } from '../lib/job-focus-ui.js';
 import { jobPhotosSection } from '../lib/photo-proof-ui.js';
 import { proofProgress } from '../lib/photo-proof.js';
+import { jobShelfCount, jobShelfGroups } from '../lib/job-shelf-ui.js';
 
 const STATUSES = ['lead', 'scheduled', 'in-progress', 'on-hold', 'complete', 'invoiced', 'cancelled'];
 const ACTIVE = new Set(['scheduled', 'in-progress', 'on-hold']);
@@ -396,7 +397,7 @@ function detailView(root, ctx, id) {
   // Crew never see prices or costs (the server strips them too): no money tab or totals.
   const showMoney = seesMoney(auth);
   const money$ = showMoney;
-  const on = (m) => (ctx.on ? ctx.on(m) : moduleOn(store.settings(), m)) && auth.can(({ materials: 'jobs', tickets: 'jobs', files: 'jobs' })[m] || m);
+  const on = (m) => (ctx.on ? ctx.on(m) : moduleOn(store.settings(), m)) && auth.can(({ materials: 'jobs', tickets: 'jobs', files: 'jobs', shelf: 'jobs', toolbox: 'jobs' })[m] || m);
   const expanded = new Set();
   const disclosure = (key, label, ...children) => h('details', { class: 'job-exp-details', open: expanded.has(key),
     onToggle: (e) => { if (!e.currentTarget.isConnected) return; if (e.currentTarget.open) expanded.add(key); else expanded.delete(key); } },
@@ -452,7 +453,7 @@ function detailView(root, ctx, id) {
       on('tickets') ? { id: 'tickets', label: 'Field tickets', count: nTickets } : null,
       on('schedule') ? { id: 'schedule', label: 'Schedule' } : null,
       on('time') ? { id: 'time', label: 'Time' } : null,
-      on('materials') ? { id: 'materials', label: 'Material', count: nReq } : null,
+      on('materials') || on('shelf') || on('toolbox') ? { id: 'materials', label: on('toolbox') ? 'Material and tools' : 'Material', count: (on('materials') ? nReq : 0) + jobShelfCount(ctx, job.id) } : null,
       on('compliance') ? { id: 'compliance', label: 'Compliance' } : null,
       on('panels') ? { id: 'panels', label: 'Panels' } : null,
     ].filter(Boolean);
@@ -869,11 +870,14 @@ function detailView(root, ctx, id) {
   function materials(el, job) {
     const rows = store.list('materialRequests', (r) => r.jobId === job.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const items = new Map(store.list('items').map((i) => [i.id, i]));
+    const asks = ctx.on('materials');
     el.append(ui.listGroup({},
-      !ctx.readOnly ? ui.listRow({ icon: 'plus', tone: 'teal', title: 'Request material', href: `#/materials?new=1&jobId=${job.id}` }) : null,
+      asks && !ctx.readOnly ? ui.listRow({ icon: 'plus', tone: 'teal', title: 'Request material', href: `#/materials?new=1&jobId=${job.id}` }) : null,
       canEdit ? ui.listRow({ icon: 'book', tone: 'purple', title: 'Apply a standard', onClick: () => applyStandardSheet(ctx, job) }) : null,
-      canEdit ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All material requests', href: '#/materials' }) : null,
+      asks && canEdit ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All material requests', href: '#/materials' }) : null,
       ctx.on('parts') && auth.can('invoices') ? ui.listRow({ icon: 'box', tone: 'blue', title: 'Parts bought and what they cost', href: `#/parts/jobs/${encodeURIComponent(job.id)}` }) : null));
+    el.append(...jobShelfGroups(ctx, job, { money: money$ }));
+    if (!asks && !rows.length) return;
     el.append(rows.length ? ui.listGroup({ header: `${rows.length} request${rows.length === 1 ? '' : 's'}` }, rows.map((r) => ui.listRow({
       icon: 'truck', tone: r.urgent ? 'orange' : 'teal',
       title: `${r.qty ?? ''} ${r.unit || ''} ${(r.itemId && items.get(r.itemId)?.name) || r.description || 'Material'}`.trim(),
@@ -1121,7 +1125,7 @@ function detailView(root, ctx, id) {
 
   root.append(host);
   draw();
-  const offs = ['jobs', 'estimates', 'invoices', 'payments', 'timeEntries', 'schedule', 'drawings', 'permits', 'inspections', 'stockMoves', 'jobSafety', 'materialRequests', 'fieldTickets', 'clients', 'workTasks', 'employees', 'items'].map((c) => store.on(c, draw));
+  const offs = ['jobs', 'estimates', 'invoices', 'payments', 'timeEntries', 'schedule', 'drawings', 'permits', 'inspections', 'stockMoves', 'jobSafety', 'materialRequests', 'fieldTickets', 'clients', 'workTasks', 'employees', 'items', 'tools'].map((c) => store.on(c, draw));
   offs.push(onJobFocus(draw));
   return () => { offs.forEach((f) => f()); sectionCleanup?.(); };
 }

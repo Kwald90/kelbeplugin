@@ -103,3 +103,10 @@ test('what the PO says itself comes first, and a finished job is only offered', 
   assert.equal(withPoMemory([], 'PO 5512', bills, () => false)[0].score, 0.5);
   assert.deepEqual(withPoMemory(undefined, null, bills), []);
 });
+
+test('an earlier SHOP invoice that went to a job doesn’t send the next one there by itself', () => {
+  const bills = [{ id: 'b', number: '7', status: 'open', date: '2026-11-01', jobId: 'j1', source: { po: 'SHOP STOCK' }, lines: [{ jobId: null }] }];
+  assert.ok(withPoMemory([], 'SHOP STOCK', bills).every((s) => s.score <= 0.5));
+  const named = [{ ...bills[0], source: { po: 'BARN 44' } }];
+  assert.equal(withPoMemory([], 'BARN 44', named)[0].score, 0.9);
+});

@@ -1,9 +1,10 @@
 // Scan a QR sticker or barcode with the device camera and resolve it to an inventory item or bin.
 // Works offline and under the strict CSP: a native BarcodeDetector is used where the browser has it
-// (Android/desktop, also reads 1-D barcodes); elsewhere (iOS WKWebView) the vendored jsQR decodes
-// QR codes from camera frames. Everything degrades to typing the code by hand, so there is always a
+// (Android/desktop, also reads 1-D barcodes); the iOS app reads both with its own label reader;
+// elsewhere (Safari) the vendored jsQR decodes QR codes from camera frames. Everything degrades to typing the code by hand, so there is always a
 // way through. The camera path can only be verified on a real device — the resolve logic is tested.
 import jsQR from '../../vendor/jsqr-1.4.0/jsQR.js';
+import { readsLabels, readLabelImage } from './native.js';
 
 /** Is a camera available to scan with? (Typing a code always works regardless.) */
 export function scanSupported() {
@@ -23,6 +24,15 @@ const norm = (s) => String(s == null ? '' : s).trim();
 export function resolveScan(code, items = [], { locations = [] } = {}) {
   const raw = norm(code);
   if (!raw) return null;
+  // Labels printed from Shelf stock name the item or place itself.
+  const own = /#\/shelf\/(item|place)\/([^/?#\s]+)/.exec(raw);
+  if (own) {
+    let id = own[2];
+    try { id = decodeURIComponent(id); } catch { /* as printed */ }
+    if (own[1] === 'item') return (items || []).find((i) => i.id === id) || null;
+    const location = (locations || []).find((l) => l.id === id);
+    return location ? { kind: 'location', location } : null;
+  }
   const loc = (raw.match(/[#?&]loc=([^&\s]+)/) || [])[1];
   if (loc) {
     const id = decodeURIComponent(loc);
@@ -36,6 +46,11 @@ export function resolveScan(code, items = [], { locations = [] } = {}) {
   return item || null;
 }
 
+function ensureScanStyles() {
+  if (document.querySelector('link[href$="css/inventory-labels.css"]')) return;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'css/inventory-labels.css' }));
+}
+
 /**
  * Open a camera scanner in a sheet. `onCode(text)` fires for each distinct scan. In `continuous`
  * mode the sheet stays open (for counting many items); otherwise it closes on the first hit. Always
@@ -45,6 +60,7 @@ export function resolveScan(code, items = [], { locations = [] } = {}) {
  */
 export function openScanner(ui, { title = 'Scan a code', hint, continuous = false, onCode } = {}) {
   const { h } = ui;
+  ensureScanStyles();
   const supported = scanSupported();
   const video = h('video', { class: 'scan-video', playsinline: true, muted: true, autoplay: true });
   const status = h('div', { class: 'scan-status muted' }, supported ? 'Point the camera at a QR sticker or barcode…' : 'Camera not available here — type the code below.');
@@ -81,7 +97,11 @@ export function openScanner(ui, { title = 'Scan a code', hint, continuous = fals
       canvas.width = w; canvas.height = ht;
       const cx = canvas.getContext('2d', { willReadFrequently: true });
       cx.drawImage(video, 0, 0, w, ht);
-      if (detector) {
+      if (readsLabels()) {
+        // A few looks a second are plenty, and each frame crosses to the app as a small JPEG.
+        try { const { codes } = await readLabelImage(canvas.toDataURL('image/jpeg', 0.7), { text: false }); if (codes[0]) hit(codes[0].value); } catch { /* the next frame */ }
+        await new Promise((r) => { setTimeout(r, 220); });
+      } else if (detector) {
         try { const codes = await detector.detect(canvas); if (codes && codes[0] && codes[0].rawValue) hit(codes[0].rawValue); }
         catch { detector = null; }
       } else {

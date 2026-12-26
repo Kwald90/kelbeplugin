@@ -460,7 +460,11 @@ export const store = {
     const prefix = { job: 'J', estimate: 'E', invoice: 'INV', po: 'PO', credit: 'CR', ticket: 'T' }[kind] || kind.toUpperCase();
     const s = this.settings();
     // A settings record from before a kind existed (po) starts at its default, not 1.
-    const n = s.nextNumbers?.[kind] ?? DEFAULT_SETTINGS.nextNumbers[kind] ?? 1;
+    let n = s.nextNumbers?.[kind] ?? DEFAULT_SETTINGS.nextNumbers[kind] ?? 1;
+    // Never one that is taken already (records brought in from somewhere else carry their own numbers).
+    const coll = { job: 'jobs', estimate: 'estimates', invoice: 'invoices', po: 'purchaseOrders', ticket: 'fieldTickets' }[kind];
+    const taken = coll ? new Set([...bucket(coll).values()].map((r) => r?.number)) : null;
+    while (taken?.has(`${prefix}-${n}`)) n++;
     this.update('settings', 'settings', { nextNumbers: { ...s.nextNumbers, [kind]: n + 1 } }, { silent: true });
     return `${prefix}-${n}`;
   },

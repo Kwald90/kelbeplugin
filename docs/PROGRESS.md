@@ -19,6 +19,16 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **Shelf stock, a shopping list and a toolbox** ([shelf](modules/shelf.md), [toolbox](modules/toolbox.md), [parts](modules/parts.md)).
+  File a supplier invoice and the items without a job go on the shelf at the price paid; take two for a repair and the
+  shelf goes down by what the job goes up, and billing that job includes them once. Items have an aisle, row and bin, print
+  QR labels, and go on the shopping list by themselves when they run low. The toolbox keeps each tool's serial number, invoice
+  and warranty, and which job or person has it; a list pasted from notes, or in the iPhone app a picture of the plate, fills it in.
+  Fixed on the way: "Receive a delivery" answered 404 in production (its route was never registered); an invoice with PO "SHOP"
+  could go on a job with "shop" in its name; a new job could get a number another job already had. Migration 0197. v0.34.0.
+  Open: `tickets.js`, `receivables.js` and `reports.js` are not registered either. The first two email customers, so they stay
+  off until Kelvin decides.
+
 - **One invoice, several jobs, in plain sight** ([parts](modules/parts.md)). Putting single items on different jobs was already
   possible, but as a small chip below the fold, and people missed it. The invoice now starts with **One job** or **Choose per
   item**; per item, every line has a full-size job button and the page shows what each job gets. Several items can be ticked

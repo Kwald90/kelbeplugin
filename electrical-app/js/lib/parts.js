@@ -374,6 +374,17 @@ export function shelfByJob(sources, only) {
   return out;
 }
 
+/** One job's shelf use, a row per item, what was brought back taken off: [{ itemId, name, unit, qty, costCents, lastDate }]. */
+export function jobShelfRows(jobId, sources) {
+  const rows = new Map();
+  for (const u of jobId ? shelfUses(sources, { jobId }) : []) {
+    const r = rows.get(u.itemId) || { itemId: u.itemId, name: u.name, unit: u.unit, qty: 0, costCents: 0, lastDate: '' };
+    r.qty = Math.round((r.qty + u.qty) * 1000) / 1000; r.costCents += u.cents; if (u.date > r.lastDate) r.lastDate = u.date;
+    rows.set(u.itemId, r);
+  }
+  return [...rows.values()].filter((r) => r.qty || r.costCents).sort((a, b) => b.costCents - a.costCents || a.name.localeCompare(b.name));
+}
+
 // ---- jobs -----------------------------------------------------------------------------------------------
 
 /** What one job used: a row per part with quantity, price range and cost, biggest cost first. */
@@ -442,7 +453,7 @@ function totalsByJob({ bills = [], history = [], stockMoves = [], items = [] } =
 
 /** Jobs with purchases: [{ jobId, ...totals }], biggest first. jobId null is stock and shop. */
 export function jobsWithParts(sources) {
-  return [...totalsByJob(sources)].filter(([jobId, t]) => jobId || t.bills).map(([jobId, t]) => ({ jobId, ...t })).sort((a, b) => b.totalCents - a.totalCents);
+  return [...totalsByJob(sources)].filter(([jobId, t]) => (jobId ? t.lines || t.shelfCents : t.bills)).map(([jobId, t]) => ({ jobId, ...t })).sort((a, b) => b.totalCents - a.totalCents);
 }
 
 /**

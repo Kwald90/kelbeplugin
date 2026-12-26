@@ -41,7 +41,7 @@ export function renderCharge(root, ctx, param) {
   const totals = () => { const p = picked(), cost = p.reduce((s, r) => s + r.costCents, 0), price = p.reduce((s, r) => s + lineTotal(chargeLine(r, markup)), 0); return { n: p.length, cost, price }; };
   const drawTotals = () => {
     const t = totals();
-    ui.clear(tiles).append(summary(ui, [{ label: 'You paid', value: ui.fmtMoney(t.cost), hint: 'before tax' }, { label: 'Markup', value: ui.fmtMoney(t.price - t.cost), hint: `${markup}%` }, { label: 'Customer pays', value: ui.fmtMoney(t.price), hint: 'plus tax', tone: 'accent', dataset: { tile: 'price' } }]));
+    ui.clear(tiles).append(summary(ui, [{ label: 'You paid', value: ui.fmtMoney(t.cost), hint: 'before tax' }, { label: 'Markup', value: ui.fmtMoney(markup ? t.price - t.cost : 0), hint: markup ? `${markup}%` : 'at cost, prices to the cent' }, { label: 'Customer pays', value: ui.fmtMoney(t.price), hint: 'plus tax', tone: 'accent', dataset: { tile: 'price' } }]));
     allBox.checked = t.n === rows.length; allBox.indeterminate = t.n > 0 && t.n < rows.length;
     ui.clear(bar).append(ui.actionBar({ label: t.n ? `Make the invoice, ${ui.fmtMoney(t.price)}` : 'Pick what to bill', icon: 'receipt', disabled: !t.n || t.price <= 0 || busy, onClick: make }));
   };

@@ -597,6 +597,12 @@ export function similarity(a, b) {
 }
 
 const compact = (s) => norm(s).replace(/ /g, '');
+const STOCK_WORDS = new Set(['shop', 'stock', 'inventory', 'shelf', 'warehouse', 'truck', 'van', 'supplies', 'supply', 'restock', 'for', 'the', 'general']);
+/** A PO that says the order was for the shop itself ("SHOP", "Shop stock", "Truck stock"), not a job. */
+export function stockPo(ref) {
+  const w = norm(ref).split(' ').filter(Boolean);
+  return w.length > 0 && w.length <= 4 && w.every((x) => STOCK_WORDS.has(x)) && w.some((x) => ['shop', 'stock', 'inventory', 'shelf', 'warehouse', 'restock'].includes(x));
+}
 const CLOSED = new Set(['complete', 'invoiced', 'cancelled', 'lead']);
 
 /**
@@ -622,6 +628,8 @@ export function matchJob(parsed, { jobs = [], clients = [] } = {}) {
     const r = compact(ref);
     const words = meaningful(ref);
     const addr = addressKey(ref);
+    // "SHOP" is stock, unless a job is called just that; "Shop lighting" is another matter.
+    if (stockPo(ref)) { for (const j of live) if (r === compact(j.title) || (compact(j.number) && r === compact(j.number))) add(j, 0.95, `Job name ${j.title}`); continue; }
     // 1. the job number, alone or inside the PO ("J1042 SMITH", "#1042")
     for (const j of live) {
       const n = compact(j.number);

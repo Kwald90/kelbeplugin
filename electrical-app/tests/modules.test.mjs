@@ -69,10 +69,11 @@ describe('module switches', () => {
   });
 
   test('writes are blocked by the switch that owns the collection; shared collections never are', () => {
-    const s = withModules(M.nextModules(null, { invoices: false, inventory: false, materials: false }));
+    const s = withModules(M.nextModules(null, { invoices: false, inventory: false, shelf: false, materials: false }));
     assert.equal(M.blockingSwitch(s, 'invoices'), 'invoices');
     assert.equal(M.blockingSwitch(s, 'payments'), 'invoices');
     assert.equal(M.blockingSwitch(s, 'stockMoves'), 'inventory');
+    assert.equal(M.blockingSwitch(withModules(M.nextModules(null, { inventory: false })), 'stockMoves'), null, 'shelf stock moves stock too');
     assert.equal(M.blockingSwitch(s, 'items'), null, 'the price book is still on');
     assert.equal(M.blockingSwitch(s, 'materialRequests'), 'materials');
     for (const c of ['jobs', 'clients', 'settings', 'employees', 'outbox', 'auditLog']) assert.equal(M.blockingSwitch(s, c), null, c);

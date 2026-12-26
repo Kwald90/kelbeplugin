@@ -8,7 +8,8 @@
 import { apiFetch, api } from '../session.js';
 import { kvGet, kvSet, canWatch } from './parts-folder.js';
 import { jobLabel } from './job-focus.js';
-import { buildParts, jobTotals, unitLabel } from './parts.js';
+import { buildParts, jobTotals, shelfUses, unitLabel } from './parts.js';
+import { shelfRows, spotLabel } from './shelf.js';
 import { overview, spendLines } from './parts-overview.js';
 import { SM, sources, vendorNames } from './parts-ui.js';
 import { buildXlsx } from './xlsx.js';
@@ -38,10 +39,11 @@ export function placeOf(bill, supplier) {
 }
 export const endingOf = (file) => EXT[file.contentType] || (/\.([a-z0-9]{2,4})$/i.exec(file.filename || '')?.[1] || 'bin').toLowerCase();
 
-/** The workbook: four sheets anyone can open in Excel, sorted and with headings. */
+/** The workbook: sheets anyone can open in Excel, sorted and with headings. */
 export function copyBook(store, today) {
   const src = sources(store), names = vendorNames(store), jobs = new Map(store.list('jobs').map((j) => [j.id, jobLabel(j)]));
   const parts = buildParts({ ...src, today }), all = overview(null, { all: spendLines(src) });
+  const stock = shelfRows({ items: src.items }), took = shelfUses(src).reverse();
   const cents = (c) => Math.round(c) / 100, who = (x) => names.get(x.vendorId) || x.supplier || '';
   const head = { font: { bold: true }, fill: '#e8e8ed' };
   const sheet = (name, cols, heads, rows) => ({ name, cols, rows: [{ cells: heads.map((v) => ({ v, s: head })) }, ...rows.map((r) => ({ cells: r.map((v) => (v == null || v === '' ? null : { v })) }))] });
@@ -51,6 +53,8 @@ export function copyBook(store, today) {
     sheet('Parts', [44, 20, 8, 12, 12, 12, 14, 24, 12, 14], ['Part', 'Part number', 'Unit', 'Last price', 'Lowest', 'Highest', 'Last bought', 'Last supplier', 'Quantity', 'Spent'], parts.map((p) => [p.name, p.partNos[0], unitLabel(p.unit), p.last?.price, p.low, p.high, p.last?.date, p.last ? who(p.last) : '', p.qty, cents(p.spentCents)])),
     sheet('Projects', [40, 14, 14, 10, 14, 14], ['Project', 'First purchase', 'Last purchase', 'Items', 'Before tax', 'With tax'], all.jobs.map((j) => [jobs.get(j.jobId) || 'A deleted job', j.first, j.last, j.lines, cents(j.cents), cents(jobTotals(j.jobId, src).totalCents)])),
     sheet('Suppliers', [32, 12, 14, 14], ['Supplier', 'Invoices', 'Last invoice', 'Before tax'], all.suppliers.map((s) => [who(s) || 'Not known', s.invoices, s.last, cents(s.cents)])),
+    ...(stock.length ? [sheet('Shelf stock', [44, 12, 10, 14, 30, 14], ['Item', 'On the shelf', 'Unit', 'Worth', 'Where', 'Reorder below'], stock.map((r) => [r.item.name, r.qty, r.item.unit, cents(r.worthCents), Object.entries(r.item.spots || {}).map(([id, s]) => [store.get('locations', id)?.name, spotLabel(s)].filter(Boolean).join(' ')).join(', '), r.item.reorderPoint || '']))] : []),
+    ...(took.length ? [sheet('Taken from the shelf', [12, 44, 10, 10, 14, 40], ['Date', 'Item', 'Quantity', 'Unit', 'Cost', 'Project'], took.map((u) => [u.date, u.name, u.qty, u.unit, cents(u.cents), jobs.get(u.jobId) || '']))] : []),
   ] });
 }
 
@@ -111,7 +115,7 @@ export async function copyNow(ctx) {
 
 const listen = (ctx) => {
   C.off?.();
-  const offs = ['bills', 'priceHistory'].map((c) => ctx.store.on(c, () => { clearTimeout(C.timer); if (C.state === 'on') C.timer = setTimeout(() => copyNow(ctx), WAIT); }));
+  const offs = ['bills', 'priceHistory', 'stockMoves'].map((c) => ctx.store.on(c, () => { clearTimeout(C.timer); if (C.state === 'on') C.timer = setTimeout(() => copyNow(ctx), WAIT); }));
   C.off = () => { offs.forEach((f) => f()); clearTimeout(C.timer); C.off = null; };
 };
 

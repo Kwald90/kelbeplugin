@@ -13,6 +13,8 @@ const JOB_SHORTCUTS = [
   ['walkthroughs', 'jobs', 'Photos & walkthroughs', 'image', '#/walkthroughs'],
   ['punchlist', 'jobs', 'Punch list', 'list', '#/punchlist'],
   ['time', 'time', 'Time', 'clock', '#/time'],
+  ['shelf', 'jobs', 'Take from the shelf', 'layers', '#/shelf'],
+  ['toolbox', 'jobs', 'Tools', 'wrench', '#/toolbox'],
   ['rfis', 'jobs', 'RFIs', 'info', '#/rfis'],
 ];
 

@@ -10,7 +10,7 @@
 //   jobsForPo / withPoMemory       the job an earlier invoice with the same PO went to
 //
 // Pure: no DOM, no network.
-import { checkTotals } from './supplier-mail.js';
+import { checkTotals, stockPo } from './supplier-mail.js';
 
 const has = (v) => v !== null && v !== undefined && v !== '';
 const PERS = [1, 10, 100, 1000];
@@ -180,7 +180,7 @@ export function jobsForPo(po, bills = []) {
 export function withPoMemory(suggestions, po, bills, isOpen = () => true) {
   const list = suggestions || [];
   if (list[0]?.score >= 0.85) return list;
-  const past = jobsForPo(po, bills).map((p) => (isOpen(p.jobId) ? p : { ...p, score: Math.min(p.score, 0.5) }));
+  const past = jobsForPo(po, bills).map((p) => (isOpen(p.jobId) && !stockPo(po) ? p : { ...p, score: Math.min(p.score, 0.5) }));
   const ids = new Set(past.map((p) => p.jobId));
   return [...past, ...list.filter((x) => !ids.has(x.jobId))].sort((a, b) => b.score - a.score);
 }

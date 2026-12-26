@@ -43,6 +43,7 @@ const MODULE_COLLECTIONS = {
   workplan: ['workPlans', 'workTasks', 'taskTemplates', 'huddles'], materials: ['materialRequests'],
   purchasing: ['vendors', 'bills', 'purchaseOrders'],
   parts: ['vendors', 'bills', 'priceHistory'],
+  shelf: ['items', 'locations', 'stockMoves', 'shopList'], toolbox: ['tools', 'toolMoves'],
   quickbooks: [], // nothing of QuickBooks is kept on the device (8.7): no read-only view without the plan
 };
 // Electricians and apprentices land on My day (their task list) instead of the dashboard.
@@ -381,6 +382,8 @@ const SEARCH_ALIASES = {
   inventory: 'stock parts van warehouse',
   purchasing: 'supplier vendor purchase order bill receipt',
   parts: 'supplier invoice scan price history material cost eecol westburne anixter nedco drop folder',
+  shelf: 'inventory stock aisle row bin shop shopping list to buy barcode label take sign out count',
+  toolbox: 'tools drill ladder laser serial number warranty sign out borrow who has',
   panels: 'panel schedule circuit directory',
   drawings: 'plans markup sheets',
   walkthroughs: 'video walkthrough site reel transcript',

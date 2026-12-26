@@ -5,7 +5,7 @@
 //   overview(sources, { from, to, vendorId, jobId })   the totals, months, projects, suppliers
 //   periodRange(id, today)                             the dates of a period, and the ones before it
 //   chartBuckets(months)                               months, or quarters once there are too many
-import { normPart, supplierFamily } from './parts.js';
+import { normPart, shelfUses, supplierFamily } from './parts.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const pad = (n) => String(n).padStart(2, '0');
@@ -28,8 +28,11 @@ export function periodRange(id, today) {
 
 const nameKey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 
-/** Every line bought, one shape for filed invoices and imported purchases. */
-export function spendLines({ bills = [], history = [], vendors = [] } = {}) {
+/**
+ * Every line bought, one shape for filed invoices and imported purchases. What was taken off the shelf
+ * for a job is a line too (`shelf: true`): it is the job's cost, and was spent when it was bought.
+ */
+export function spendLines({ bills = [], history = [], vendors = [], stockMoves = [], items = [] } = {}) {
   const out = [];
   // An imported row that only names its supplier belongs with the supplier of that name.
   const byFamily = new Map(vendors.map((v) => [supplierFamily(v), v.id]));
@@ -49,6 +52,7 @@ export function spendLines({ bills = [], history = [], vendors = [] } = {}) {
       out.push({ date: r.date || '', vendorId, supplier: vendorId ? null : r.supplier || null, invoice: r.invoiceNumber ? `h:${vendorId || nameKey(r.supplier)}:${normPart(r.invoiceNumber)}` : null, jobId: r.jobId || null, cents: num(r.amountCents) });
     }
   }
+  if (out.length) for (const u of shelfUses({ stockMoves, items })) out.push({ date: u.date, vendorId: null, supplier: null, invoice: null, jobId: u.jobId, cents: u.cents, shelf: true });
   return out;
 }
 
@@ -57,32 +61,38 @@ const monthsFrom = (a, b) => { const out = []; let [y, m] = a.split('-').map(Num
 
 /**
  * { cents, lines, invoices, months: [{ month, cents }], jobs: [{ jobId, cents, lines, first, last }],
- *   suppliers: [{ vendorId, supplier, cents, invoices, last }], noJob: { cents, lines } }.
+ *   suppliers: [{ vendorId, supplier, cents, invoices, last }], noJob: { cents, lines }, shelfCents }.
+ * cents, months and suppliers are what was bought. jobs has what each one took from the shelf added, and noJob
+ * has it taken off; shelfCents is that amount.
  * `all`: lines from spendLines(), to work out several periods from one pass.
  */
 export function overview(sources, { from = '', to = '', vendorId = null, supplier = null, jobId, all = null } = {}) {
-  const lines = (all || spendLines(sources)).filter((l) => l.date && within(l.date, from, to) && (!vendorId || l.vendorId === vendorId) && (!supplier || l.supplier === supplier) && (jobId === undefined || l.jobId === jobId));
+  const every = (all || spendLines(sources)).filter((l) => l.date && within(l.date, from, to) && (!vendorId || l.vendorId === vendorId) && (!supplier || l.supplier === supplier) && (jobId === undefined || l.jobId === jobId));
   const jobs = new Map(), sup = new Map(), month = new Map(), invoices = new Set(), noJob = { cents: 0, lines: 0 };
-  let cents = 0, first = '', last = '';
+  const lines = every.filter((l) => !l.shelf);
+  let cents = 0, first = '', last = '', shelfCents = 0;
+  const onJob = (l) => {
+    const j = jobs.get(l.jobId) || { jobId: l.jobId, cents: 0, lines: 0, first: l.date, last: l.date };
+    j.cents += l.cents; j.lines++; if (l.date < j.first) j.first = l.date; if (l.date > j.last) j.last = l.date;
+    jobs.set(l.jobId, j);
+  };
   for (const l of lines) {
     cents += l.cents;
     if (!first || l.date < first) first = l.date;
     if (l.date > last) last = l.date;
     month.set(l.date.slice(0, 7), (month.get(l.date.slice(0, 7)) || 0) + l.cents);
     if (l.invoice) invoices.add(l.invoice);
-    if (l.jobId) {
-      const j = jobs.get(l.jobId) || { jobId: l.jobId, cents: 0, lines: 0, first: l.date, last: l.date };
-      j.cents += l.cents; j.lines++; if (l.date < j.first) j.first = l.date; if (l.date > j.last) j.last = l.date;
-      jobs.set(l.jobId, j);
-    } else { noJob.cents += l.cents; noJob.lines++; }
+    if (l.jobId) onJob(l); else { noJob.cents += l.cents; noJob.lines++; }
     const k = l.vendorId || `name:${nameKey(l.supplier)}`;
     const s = sup.get(k) || { vendorId: l.vendorId, supplier: l.supplier, cents: 0, set: new Set(), last: l.date };
     s.cents += l.cents; if (l.invoice) s.set.add(l.invoice); if (l.date > s.last) s.last = l.date;
     sup.set(k, s);
   }
+  for (const l of every) if (l.shelf) { shelfCents += l.cents; onJob(l); }
+  noJob.cents = Math.max(Math.min(0, noJob.cents), noJob.cents - Math.max(0, shelfCents)); // stock from before the period can be used in it
   const start = from || first, end = to || last;
   return {
-    cents, lines: lines.length, invoices: invoices.size, first, last, noJob,
+    cents, lines: lines.length, invoices: invoices.size, first, last, noJob, shelfCents,
     months: start && end && lines.length ? monthsFrom(start.slice(0, 7), end.slice(0, 7)).map((m) => ({ month: m, cents: month.get(m) || 0 })) : [],
     jobs: [...jobs.values()].sort((a, b) => b.cents - a.cents),
     suppliers: [...sup.values()].map(({ set, ...s }) => ({ ...s, invoices: set.size })).sort((a, b) => b.cents - a.cents),

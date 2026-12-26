@@ -79,7 +79,8 @@ Special endpoints (called through `receiveSheet()` from purchasing.js):
   [monthend](monthend.md), [books](books.md)
 
 ## Known gaps / next upgrades
-- Trailer and van layout maps (shelves and bins, "where is it?", counts per bin) are not built
-  (docs/BACKLOG.md:145).
-- Tool tracking with QR/NFC check-out and check-in is not built (docs/BACKLOG.md:146).
+- Aisle, row and bin, taking stock for a job by scan, and a shopping list are in [Shelf stock](shelf.md), tools in
+  [Toolbox](toolbox.md). Both use the same items and moves. Drawn trailer and van maps are not built (docs/BACKLOG.md).
+- "Receive a delivery" answered 404 in production until v0.34.0: `routes/v1/receiving.js` was never registered. A test now
+  checks that every route file is registered or listed as off on purpose.
 - No TODO, VERIFY or FIXME comments in inventory.js, stock-counts.js or reorder.js.

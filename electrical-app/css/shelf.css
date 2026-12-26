@@ -1,0 +1,66 @@
+/* Shelf stock and Toolbox (modules/shelf.js, modules/toolbox.js, lib/shelf-ui.js, lib/labels-ui.js).
+   Tokens only. Builds on app.css (lists, sheets), parts.css (pt-) and inventory-labels.css (stickers). */
+
+.shf-tabs { max-width: 560px; }
+.shf-view { margin-top: var(--s4); }
+/* One Edit: in the bar on a phone, beside the title on a computer. */
+@media (max-width: 1023px) { .shf-item > .page-head .actions { display: none; } }
+@media (min-width: 1024px) { .shf-item > .navbar .navbar-trailing { display: none; } }
+.shf-seg { flex: 1 1 auto; margin: 0; max-width: 420px; }
+.shf-by { justify-content: flex-end; color: var(--text-muted); font-size: var(--fs-footnote); }
+.shf-page .action-bar .btn svg { flex: none; }
+.shf-count { color: var(--text); font-weight: 600; }
+.shf-warn { color: var(--danger); }
+p.shf-warn:empty { display: none; }
+.shf-all { margin: calc(-1 * var(--s3)) 0 var(--s5) var(--s4); }
+.shf-all .btn { min-height: var(--tap); }
+
+/* − 2 + : 44pt each, for gloves. */
+.shf-stepper { display: inline-flex; align-items: center; flex: none; border-radius: var(--r-md); background: var(--fill); }
+.shf-step { display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--accent); cursor: pointer; }
+.shf-step:active { background: var(--fill-strong); }
+.shf-step:focus-visible, .shf-x:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+.input.shf-qty { width: 60px; height: 36px; min-height: 0; padding: 0 var(--s1); border-color: transparent; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--surface); }
+.input.shf-qty[aria-invalid] { border-color: var(--danger); }
+.shf-take { display: inline-flex; align-items: center; }
+.shf-x { display: grid; place-items: center; width: 36px; height: var(--tap); padding: 0; margin-right: -8px; border: 0; background: none; color: var(--text-muted); cursor: pointer; }
+@media (max-width: 480px) {
+  .shf-view .pt-head-row:has(.shf-seg) { flex-wrap: wrap; row-gap: var(--s2); }
+  .shf-seg { flex: 1 1 100%; max-width: none; }
+  .shf-seg + select { margin-left: auto; }
+  .ios-row:has(.shf-stepper) { flex-wrap: wrap; }
+  .ios-row:has(.shf-stepper) .ios-row-body { flex-wrap: wrap; row-gap: var(--s2); }
+  .ios-row:has(.shf-stepper) .ios-row-text { flex: 1 1 100%; }
+  .shf-take { flex: 1 1 100%; justify-content: space-between; }
+}
+
+/* The shopping list: tick on the left, the thing on the right. */
+.shf-buy { display: flex; align-items: center; }
+.shf-buy + .shf-buy { border-top: .5px solid var(--separator); }
+.shf-buy > .pt-tick { width: 52px; height: 60px; margin: 0 -8px 0 4px; }
+.shf-buy > .ios-row-wrap { flex: 1; min-width: 0; }
+.shf-tick { width: 24px; height: 24px; accent-color: var(--accent-fill); }
+.pt-tick input.shf-tick { width: 24px; height: 24px; }
+.shf-text { margin: 0; white-space: pre-wrap; font: inherit; }
+.shf-print-box { width: 24px; }
+
+/* Adding a tool. */
+.shf-plate { display: grid; gap: var(--s2); }
+.shf-plate .btn { min-height: 50px; justify-content: center; }
+.shf-years { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.shf-years .btn { min-height: 36px; }
+.input.shf-paste { min-height: 180px; padding: var(--s3); font-size: var(--fs-callout); line-height: var(--lh-callout); background: var(--surface); }
+
+/* Stickers and shelf tags. */
+.shf-label-big { font-size: 22px; font-weight: 750; line-height: 1.1; letter-spacing: .01em; }
+.inv-labels.is-big { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.is-big .inv-label svg { width: 96px; height: 96px; }
+.is-big .shf-label-big { font-size: 40px; }
+.is-big .inv-label-name { font-size: 18px; }
+@media print {
+  .shf-label-big { font-size: 15pt; }
+  .inv-labels.is-big { grid-template-columns: repeat(2, 1fr); }
+  .is-big .inv-label svg { width: 34mm; height: 34mm; }
+  .is-big .shf-label-big { font-size: 30pt; }
+  .is-big .inv-label-name { font-size: 15pt; }
+}

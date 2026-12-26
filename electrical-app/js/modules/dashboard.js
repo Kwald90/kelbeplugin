@@ -10,6 +10,8 @@ import { weekHoursTile } from './time.js';
 import { moduleOn, switchOn, hrefModule } from '../lib/modules.js';
 import { WHEEL, wheelPrefs, orderWheelByUse, addedShortcuts } from '../lib/wheel.js';
 import { noteUse } from '../lib/usage-rank.js';
+import { isShort } from '../lib/shelf.js';
+import { toolAlerts, toolPath, toolTitle } from '../lib/toolbox.js';
 import { jobFocus, onJobFocus, jobLabel } from '../lib/job-focus.js';
 import { workingOnPicker } from '../lib/job-focus-ui.js';
 import { renderWheelEditor } from '../lib/wheel-editor.js';
@@ -169,9 +171,18 @@ export default {
       for (const l of openLeads.filter((x) => x.nextActionAt && ui.daysUntil(x.nextActionAt) <= 0)) {
         add('accent', 'funnel', `Follow up: ${l.title} (${l.contactName || 'lead'})`, '#/leads');
       }
-      for (const it of switchOn(settings, 'inventory') ? store.list('items', (x) => x.reorderPoint > 0) : []) {
+      for (const it of switchOn(settings, 'inventory') && !moduleOn(settings, 'shelf') ? store.list('items', (x) => x.reorderPoint > 0) : []) {
         const total = Object.values(it.stock || {}).reduce((s, q) => s + (Number(q) || 0), 0);
         if (total < it.reorderPoint) add('warning', 'box', `Low stock: ${it.name} (${total} ${it.unit})`, '#/inventory');
+      }
+      if (moduleOn(settings, 'shelf')) {
+        const n = store.count('items', (x) => !x.archived && !x.mergedInto && isShort(x));
+        if (n) add('warning', 'layers', n === 1 ? 'One item on the shelf is low' : `${n} items on the shelf are low`, '#/shelf/list');
+      }
+      if (moduleOn(settings, 'toolbox')) {
+        const t = toolAlerts(store.list('tools', null, { omit: ['photos'] }), ui.today());
+        if (t.overdue.length) add('warning', 'wrench', t.overdue.length === 1 ? `${toolTitle(t.overdue[0])} was due back ${ui.fmtDate(t.overdue[0].dueBack)}` : `${t.overdue.length} tools are late coming back`, t.overdue.length === 1 ? toolPath(t.overdue[0].id) : '#/toolbox');
+        for (const x of auth.isManager() ? t.warranty.slice(0, 3) : []) add('info', 'wrench', `${toolTitle(x)}: warranty ends ${ui.fmtDate(x.warrantyEnd)}`, toolPath(x.id));
       }
       // Company set-up that invoices and the code book depend on.
       if (auth.can('settings')) {

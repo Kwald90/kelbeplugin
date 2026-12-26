@@ -15,6 +15,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(FishtapeSpeechPlugin())
         bridge?.registerPluginInstance(FishtapePencilPlugin())
         bridge?.registerPluginInstance(FishtapeIncomingFilesPlugin())
+        bridge?.registerPluginInstance(FishtapeLabelReaderPlugin())
 
         // --bg in electrical-app/css/tokens.css (light #f1efea, dark #16171a)
         let background = UIColor { traits in

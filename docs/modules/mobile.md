@@ -28,6 +28,8 @@ None of its own. The app talks to the same API as the web; session-starting call
   - `FishtapeGeofence` : job-site arrivals and departures in the background (JS side `lib/location.js`, `lib/auto-day-device.js`)
   - `FishtapeSpeech` : on-device dictation for walkthroughs (JS side `lib/transcribe.js`)
   - `FishtapePencil` : Pencil double-tap and squeeze (JS side `js/canvas/gestures.js`)
+  - `FishtapeLabelReader` : barcodes, and the print on a tool's plate, in one picture, read on the phone by Apple's Vision; the
+    picture is not sent or kept (`Plugins/FishtapeLabelReaderPlugin.swift`; JS side `lib/native.js` `readLabelImage()`)
   - `FishtapeIncomingFiles` : files handed to the app by other apps (JS side `lib/files-share.js`)
 - npm Capacitor plugins (Swift Package Manager, `mobile/ios/App/CapApp-SPM/Package.swift`): Browser, Filesystem, Geolocation, Share, pinned exactly in `mobile/package.json`.
 - `electrical-app/js/lib/native.js` : `isNativeApp()` :17, `saveAndShare()` :53 (Filesystem + share sheet), `openExternal()` :73, `getSecret()`/`setSecret()`/`removeSecret()` :104-114 (Keychain), `installNativePrint()` :170 (runs on import, :180)

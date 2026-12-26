@@ -279,8 +279,9 @@ export default {
     const locName = (id) => (id ? store.get('locations', id)?.name || '?' : null);
     const useBadge = (m) => (m.use === 'own-use' ? ui.badge(`Own use${m.ownUseReason ? `: ${OWN_USE_REASON_LABEL[m.ownUseReason] || m.ownUseReason}` : ''}`, 'warning')
       : m.use === 'adjust' ? ui.badge('Count', 'neutral') : m.use === 'receive' ? ui.badge('Received', 'info') : m.reversesId ? ui.badge('Reversal', 'neutral') : null);
-    /** A move in a closed period changes by an opposite move dated today (2.6); any other can be undone. */
+    /** What an invoice put on the shelf changes on the invoice. A move in a closed period changes by an opposite move dated today (2.6); any other can be undone. */
     const moveFix = (m) => {
+      if (m.billId) return { kind: 'bill', label: 'Open the invoice' };
       if (!isLocked(locks(), 'stockMoves', m, { zone: zone() })) return { kind: 'undo', label: 'Undo move' };
       if (store.list('stockMoves', (x) => x.reversesId === m.id).length) return { kind: 'reversed', label: 'Reversed' };
       return { kind: 'reverse', label: REVERSAL_ACTION.stockMoves };
@@ -313,7 +314,8 @@ export default {
             job ? ui.listRow({ icon: 'briefcase', tone: 'orange', title: [job.number, job.title].filter(Boolean).join(' · '), href: '#/jobs/' + job.id }) : null,
             useBadge(m) ? ui.listRow({ icon: 'receipt', tone: 'gray', title: 'Use', badge: useBadge(m) }) : null,
             m.note ? ui.listRow({ icon: 'pen', tone: 'gray', title: m.note, subtitle: 'Note', multiline: true }) : null),
-          fix.kind === 'reversed' ? h('p', { class: 'ios-group-footer' }, 'In a closed period and already reversed.')
+          fix.kind === 'bill' ? ui.listGroup({ footer: 'It came from a supplier invoice. Change how many went on the shelf there.' }, ctx.on('parts') && auth.can('invoices') && store.get('bills', m.billId) ? ui.listRow({ icon: 'file-text', tone: 'blue', title: fix.label, onClick: () => { s.close(); ctx.nav(`#/parts/bills/${encodeURIComponent(m.billId)}`); } }) : null)
+            : fix.kind === 'reversed' ? h('p', { class: 'ios-group-footer' }, 'In a closed period and already reversed.')
             : ui.listGroup({ className: 'inv-danger', footer: fix.kind === 'reverse' ? 'This move is in a closed period: it changes by an opposite move dated today.' : 'Stock goes back to where it was.' },
               ui.listRow({ title: fix.label, danger: fix.kind === 'undo', onClick: async () => { if (await fixMove(m)) s.close(); } }))),
       });
@@ -340,9 +342,9 @@ export default {
               title: it?.name || '(deleted item)',
               subtitle: [moveLabel(m, locName), m.jobId ? store.get('jobs', m.jobId)?.number || 'job' : null, m.note].filter(Boolean).join(' · '),
               value: `${ui.fmtNum(qtyN, Number.isInteger(qtyN) ? 0 : 2)} ${it?.unit || ''}`.trim(),
-              badge: useBadge(m) || (fix.kind !== 'undo' ? h('span', { class: 'inv-lock', title: 'In a closed period' }, ui.icon('lock', 14)) : null),
+              badge: useBadge(m) || (['reverse', 'reversed'].includes(fix.kind) ? h('span', { class: 'inv-lock', title: 'In a closed period' }, ui.icon('lock', 14)) : null),
               onClick: () => moveSheet(m), dataset: { move: m.id },
-              swipe: fix.kind === 'reversed' ? [] : [{ label: fix.kind === 'undo' ? 'Undo' : 'Reverse', icon: fix.kind === 'undo' ? 'undo' : 'lock', tone: fix.kind === 'undo' ? 'danger' : 'neutral', onClick: () => fixMove(m) }],
+              swipe: ['reversed', 'bill'].includes(fix.kind) ? [] : [{ label: fix.kind === 'undo' ? 'Undo' : 'Reverse', icon: fix.kind === 'undo' ? 'undo' : 'lock', tone: fix.kind === 'undo' ? 'danger' : 'neutral', onClick: () => fixMove(m) }],
             });
           })));
         }

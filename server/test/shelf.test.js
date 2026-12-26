@@ -107,12 +107,13 @@ describe('the shelf', { skip }, () => {
     await ok(office.token, [bill('b3', [L('Lock nut 1/2', 'LN-5', 50, 'EA', 1000), L('Strap 1/2', 'ST-5', 20, 'EA', 600)])]);
     await post(office.token, 'bills/b3', { all: true });
     const nut = (await by('Lock nut 1/2')).id, strap = (await by('Strap 1/2')).id;
-    const at = async () => [(await item(nut)).stock[shop], (await item(strap)).stock[shop]];
+    const at = async () => [(await item(nut)).stock[shop] ?? 0, (await item(strap)).stock[shop] ?? 0];
     const lines = async () => (await get(A.token, 'bills/b3')).lines;
     assert.deepEqual(await at(), [50, 20]);
     let ls = await lines();
     assert.equal((await patch(office.token, 'bills', 'b3', { lines: [ls[0], { ...ls[1], jobId: 'repair' }] })).status, 200);
     assert.deepEqual(await at(), [50, 0], 'on a job now: off the shelf');
+    assert.deepEqual((await item(strap)).stock, {}, 'and not shown as run out: it was never shelf stock');
     ls = await lines();
     assert.equal((await patch(office.token, 'bills', 'b3', { lines: [{ ...ls[0], shelf: { ...ls[0].shelf, qty: 40 } }, { ...ls[1], jobId: null }] })).status, 200);
     assert.deepEqual(await at(), [40, 20], 'and back on it');
@@ -131,6 +132,13 @@ describe('the shelf', { skip }, () => {
     const off = await post(office.token, 'bills/b2', { lines: [{ index: 0, on: false }] });
     assert.equal(off.status, 200, JSON.stringify(off.body));
     assert.equal((await by('Marrette small')).stock[shop], 2000);
+    // Used up is different: it keeps its place at zero, and is on the shopping list.
+    await ok(office.token, [bill('b3u', [L('Used up bushing', 'UB-1', 2, 'EA', 400)])]);
+    await post(office.token, 'bills/b3u', { all: true });
+    const ub = (await by('Used up bushing')).id;
+    assert.equal((await post(office.token, 'take', { items: [{ itemId: ub, qty: 2 }], jobId: 'repair' })).status, 201);
+    await patch(office.token, 'bills', 'b3u', { notes: 'x' });
+    assert.equal((await item(ub)).stock[shop], 0);
   });
 
   test('more than is there has to be said twice; the shop’s own use; another place', async () => {

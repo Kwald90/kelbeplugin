@@ -4,22 +4,22 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../js/lib/toolbox.js';
 
-const names = { jobName: (id) => ({ hog: 'J-1001 · Hog barn' })[id] || '', personName: (id) => ({ sam: 'Sam' })[id] || '' };
+const names = { jobName: (id) => ({ dairy: 'J-1001 · Dairy barn' })[id] || '', personName: (id) => ({ sam: 'Sam' })[id] || '' };
 const at = '2026-12-10T15:00:00.000Z';
 const drill = { id: 't1', name: 'Hammer drill', make: 'Milwaukee', model: '2904-20', serial: 'K42AD2210', status: 'in' };
 
 describe('where a tool is', () => {
   test('out to a job and a person, and back', () => {
-    const o = T.moveTool(drill, 'out', { jobId: 'hog', holderId: 'sam', holderName: 'Sam', dueBack: '2026-12-12', note: ' loft ', at, by: 'sam', byName: 'Sam' });
-    assert.deepEqual(o.patch, { status: 'out', jobId: 'hog', holderId: 'sam', holderName: 'Sam', outAt: at, dueBack: '2026-12-12', placeNote: 'loft' });
-    assert.deepEqual([o.move.toolId, o.move.kind, o.move.jobId, o.move.byName], ['t1', 'out', 'hog', 'Sam']);
+    const o = T.moveTool(drill, 'out', { jobId: 'dairy', holderId: 'sam', holderName: 'Sam', dueBack: '2026-12-12', note: ' loft ', at, by: 'sam', byName: 'Sam' });
+    assert.deepEqual(o.patch, { status: 'out', jobId: 'dairy', holderId: 'sam', holderName: 'Sam', outAt: at, dueBack: '2026-12-12', placeNote: 'loft' });
+    assert.deepEqual([o.move.toolId, o.move.kind, o.move.jobId, o.move.byName], ['t1', 'out', 'dairy', 'Sam']);
     const out = { ...drill, ...o.patch };
-    assert.equal(T.whereIs(out, names), 'J-1001 · Hog barn · Sam');
+    assert.equal(T.whereIs(out, names), 'J-1001 · Dairy barn · Sam');
     assert.ok(T.isOverdue(out, '2026-12-13') && !T.isOverdue(out, '2026-12-12'));
     const lost = { ...out, ...T.moveTool(out, 'lost', { at }).patch };
-    assert.equal(T.whereIs(lost, names), 'Missing, last at J-1001 · Hog barn · Sam');
+    assert.equal(T.whereIs(lost, names), 'Missing, last at J-1001 · Dairy barn · Sam');
     const found = T.moveTool(lost, 'found', { at });
-    assert.deepEqual([found.patch.status, found.patch.jobId, found.move.fromJobId], ['in', null, 'hog']);
+    assert.deepEqual([found.patch.status, found.patch.jobId, found.move.fromJobId], ['in', null, 'dairy']);
     assert.throws(() => T.moveTool(drill, 'out', { at }), /job or a person/);
     assert.throws(() => T.moveTool(drill, 'eat', { at }));
   });
@@ -29,8 +29,8 @@ describe('where a tool is', () => {
     assert.deepEqual(T.toolActions({ status: 'sold' }, { manager: false }), []);
   });
   test('grouped by job, then people, then the shop', () => {
-    const g = T.byPlace([drill, { ...drill, id: 'a', status: 'out', jobId: 'hog' }, { ...drill, id: 'b', status: 'out', holderId: 'sam' }, { ...drill, id: 'c', status: 'repair' }], names);
-    assert.deepEqual(g.map((x) => [x.name, x.tools.length]), [['J-1001 · Hog barn', 1], ['With Sam', 1], ['At repair', 1], ['In the shop', 1]]);
+    const g = T.byPlace([drill, { ...drill, id: 'a', status: 'out', jobId: 'dairy' }, { ...drill, id: 'b', status: 'out', holderId: 'sam' }, { ...drill, id: 'c', status: 'repair' }], names);
+    assert.deepEqual(g.map((x) => [x.name, x.tools.length]), [['J-1001 · Dairy barn', 1], ['With Sam', 1], ['At repair', 1], ['In the shop', 1]]);
   });
   test('found by anything on it, dashes or not', () => {
     for (const q of ['k42ad', 'milwaukee drill', '290420', 'in the shop']) assert.ok(T.toolMatches(drill, q, names), q);

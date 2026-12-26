@@ -82,6 +82,8 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | [purchasing](purchasing.md) | `#/purchasing` | Supplier bills and receipts, suppliers, purchase orders, receiving, supplier invoices by email |
 | [parts](parts.md) | `#/parts` | Parts & prices: any supplier's invoice split into parts, price history by part and supplier, what each job bought |
 | [inventory](inventory.md) | `#/inventory` | Price book, stock by location, moves, counts, valuation, QR labels, auto-reorder |
+| [shelf](shelf.md) | `#/shelf` | Shelf stock: what is in the shop by aisle and row, taken for jobs, and a shopping list; fills itself from supplier invoices |
+| [toolbox](toolbox.md) | `#/toolbox` | Every tool with its serial number, warranty and invoice, signed out to a job or a person |
 | [pricelists](pricelists.md) | `#/pricelists` | Import a distributor price file and update price-book costs |
 | [quickbooks](quickbooks.md) | `#/quickbooks` | QuickBooks Online two-way sync: connection, wizard, mappings, conflicts, log |
 

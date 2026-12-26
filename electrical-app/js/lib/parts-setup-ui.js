@@ -156,7 +156,8 @@ export function renderSetup(root, ctx) {
 
   /** One job an invoice, or one an item: how a new invoice opens. The office may change this one (server/src/auth/access.js). */
   const jobsGroup = () => ui.listGroup({ header: 'Jobs on invoices', footer: 'Either way you can switch on the invoice itself, and change jobs after filing.' },
-    switchRow(ui, { title: 'Choose a job for each item', subtitle: 'New invoices open with a job button on every item. Off: one job for the whole invoice', checked: Boolean(store.settings().parts?.jobPerItem), disabled: !canEdit(ctx), onChange: (on) => savePartsSettings(ctx, { jobPerItem: on }), dataset: { setting: 'jobPerItem' } }));
+    switchRow(ui, { title: 'Choose a job for each item', subtitle: 'New invoices open with a job button on every item. Off: one job for the whole invoice', checked: Boolean(store.settings().parts?.jobPerItem), disabled: !canEdit(ctx), onChange: (on) => savePartsSettings(ctx, { jobPerItem: on }), dataset: { setting: 'jobPerItem' } }),
+    ctx.on('shelf') ? switchRow(ui, { title: 'Put the rest on the shelf', subtitle: 'Items you don’t put on a job go into shelf stock when you file the invoice', checked: Boolean(store.settings().parts?.shelf), disabled: !canEdit(ctx), onChange: (on) => savePartsSettings(ctx, { shelf: on }), dataset: { setting: 'shelf' } }) : null);
 
   const layoutsGroup = () => {
     if (!s.layouts.length) return null;

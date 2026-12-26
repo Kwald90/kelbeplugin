@@ -360,3 +360,13 @@ test('a supplier Fishtape does not know is found by its own name printed on the 
   assert.equal(S.vendorInText('Cobbeson Electrical', v), null, 'whole words only');
   assert.equal(S.vendorInText('', v), null);
 });
+
+test('a PO that says SHOP is stock: never a job that only has the word in its name', () => {
+  for (const po of ['SHOP', 'Shop stock', 'stock', 'Truck stock', 'for the shop']) assert.equal(S.stockPo(po), true, po);
+  for (const po of ['', null, 'Shop lighting', 'Truck', '1042', 'Dairy barn', 'supplies']) assert.equal(S.stockPo(po), false, String(po));
+  const lighting = { id: 'l', number: 'J-9001', title: 'Shop lighting', status: 'active' };
+  assert.equal(S.matchJob({ po: 'SHOP' }, { jobs: [lighting] }).jobId, null);
+  assert.equal(S.matchJob({ po: 'Shop lighting' }, { jobs: [lighting] }).jobId, 'l', 'the whole name still works');
+  const shop = { id: 's', number: 'J-9002', title: 'Shop', status: 'active' };
+  assert.equal(S.matchJob({ po: 'SHOP' }, { jobs: [lighting, shop] }).jobId, 's', 'unless a job is called just that');
+});
