@@ -15,6 +15,7 @@ import { renderMarkdown } from '../lib/markdown.js';
 import { PLANS, monthlyCents } from '../plans.js';
 import { apiFetch } from '../session.js';
 import { confirmSend } from '../lib/doc-view.js';
+import { sellsPlans } from '../lib/native.js';
 
 const PLUG = '<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 01-12 0z"/><path d="M12 17v5"/>';
 const ICONS = { stripe: 'dollar', resend: 'mail', sendgrid: 'send', twilio: 'phone', facebook: 'funnel', anthropic: 'zap', openai: 'zap', gemini: 'zap' };
@@ -100,7 +101,7 @@ async function copy(text) {
 const TONES = { stripe: 'purple', resend: 'blue', sendgrid: 'blue', twilio: 'red', facebook: 'blue', anthropic: 'orange', openai: 'green', gemini: 'blue' };
 
 function statusBadge(c) {
-  if (!c.entitled) return UI.badge(`${c.planName || 'Upgrade'} plan`, 'neutral');
+  if (!c.entitled) return UI.badge(`${c.planName || 'Higher'} plan`, 'neutral');
   if (c.status === 'not_connected') return UI.badge('Not connected', 'neutral');
   if (c.status === 'incomplete') return UI.badge('Incomplete', 'warning');
   if (c.status === 'error') return UI.badge('Error', 'danger');
@@ -164,11 +165,11 @@ function providerSheet(ctx, c, refresh, close) {
       body: h('div', { class: 'stack adm-sheet int-sheet int-locked', dataset: { provider: c.provider } },
         h('p', { class: 'int-blurb' }, c.blurb),
         h('div', { class: 'int-lock-note' }, ui.icon('lock', 16), h('span', null,
-          `Included in the ${c.planName || 'next'} plan${price != null ? ` (from ${ui.fmtMoney(price, { whole: true })}/month)` : ''}.${PLANS[ctx.plan] ? ` You are on ${PLANS[ctx.plan].name}.` : ''}`)),
+          `Included in the ${c.planName || 'next'} plan${price != null && sellsPlans() ? ` (from ${ui.fmtMoney(price, { whole: true })}/month)` : ''}.${PLANS[ctx.plan] ? ` You are on ${PLANS[ctx.plan].name}.` : ''}`)),
         ui.listGroup({}, guideRow,
           anySet ? ui.listRow({ title: 'Remove saved keys', danger: true, onClick: () => { close(); disconnect(ctx, c, refresh); } }) : null)),
       actions: [ui.button('Close', { variant: 'ghost', onClick: close }), h('span', { class: 'grow' }),
-        ui.button(`Upgrade to ${c.planName || 'unlock'}`, { variant: 'primary', icon: 'unlock', href: upgradeHref() })],
+        sellsPlans() ? ui.button(`Upgrade to ${c.planName || 'unlock'}`, { variant: 'primary', icon: 'unlock', href: upgradeHref() }) : null].filter(Boolean),
     };
   }
 

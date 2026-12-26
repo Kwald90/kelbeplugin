@@ -1,22 +1,27 @@
 // Parts & prices (#/parts, docs/modules/parts.md): drop in any supplier's invoice, check what was read,
 // file it on a job (or line by line on several), and see every part's price over time and every job's cost.
 //   #/parts                    add invoices, the ones to check, the latest filed
+//   #/parts/overview           spending by month, project and supplier, top parts, price changes
 //   #/parts/prices             every part bought, with its last price
 //   #/parts/changes            what went up or down, and who charges less
 //   #/parts/jobs[/:id|none]    what each job bought; one job's breakdown
+//   #/parts/charge/:jobId      bill the customer for a project's parts, at cost plus a markup
 //   #/parts/invoices/:id       check one invoice before filing        #/parts/bills/:id   one that is filed
 //   #/parts/item/:key          one part                               #/parts/setup, #/parts/import
 // Office only (the invoices permission): electricians never receive a cost.
 import { jobLabel } from '../lib/job-focus.js';
+import { renderCharge } from '../lib/parts-charge-ui.js';
 import { changesView, pricesView, renderItem } from '../lib/parts-item-ui.js';
 import { dropZone, inbox } from '../lib/parts-inbox-ui.js';
 import { renderBill, renderInvoice } from '../lib/parts-invoice-ui.js';
 import { jobsView, renderJob } from '../lib/parts-jobs-ui.js';
+import { copyPicked, resumeCopy } from '../lib/parts-copy.js';
+import { overviewView } from '../lib/parts-overview-ui.js';
 import { folderPicked, folderStatus, onFolder, resumeFolder } from '../lib/parts-folder.js';
 import { renderImport, renderSetup } from '../lib/parts-setup-ui.js';
 import { NO_JOB, billHref, ensurePartsStyles, online, shortDate, vendorNames } from '../lib/parts-ui.js';
 
-const TABS = [{ id: 'inbox', label: 'Invoices', href: '#/parts' }, { id: 'prices', label: 'Prices', href: '#/parts/prices' }, { id: 'changes', label: 'Changes', href: '#/parts/changes' }, { id: 'jobs', label: 'Jobs', href: '#/parts/jobs' }];
+const TABS = [{ id: 'inbox', label: 'Invoices', href: '#/parts' }, { id: 'overview', label: 'Overview', href: '#/parts/overview' }, { id: 'prices', label: 'Prices', href: '#/parts/prices' }, { id: 'changes', label: 'Changes', href: '#/parts/changes' }, { id: 'jobs', label: 'Jobs', href: '#/parts/jobs' }];
 
 export default {
   id: 'parts',
@@ -28,12 +33,14 @@ export default {
     ensurePartsStyles();
     const tenant = ctx.app?.session?.me?.tenant?.id;
     if (online(ctx) && folderPicked()) resumeFolder(tenant).catch(() => {});
+    if (online(ctx) && copyPicked()) resumeCopy(ctx, tenant).catch(() => {});
     const [section, id] = ctx.params;
     const key = id ? decodeURIComponent(id) : null;
     if (section === 'invoices' && id) return renderInvoice(root, ctx, key);
     if (section === 'bills' && id) return renderBill(root, ctx, key);
     if (section === 'item' && id) return renderItem(root, ctx, key);
     if (section === 'jobs' && id) return renderJob(root, ctx, key);
+    if (section === 'charge' && id) return renderCharge(root, ctx, key);
     if (section === 'setup') return renderSetup(root, ctx);
     if (section === 'import') return renderImport(root, ctx);
     return renderHome(root, ctx, TABS.some((t) => t.id === section) ? section : 'inbox');
@@ -43,7 +50,7 @@ export default {
 function renderHome(root, ctx, tab) {
   const { ui, nav, store } = ctx;
   const { h } = ui;
-  const view = { inbox: inboxView, prices: pricesView, changes: changesView, jobs: jobsView }[tab];
+  const view = { inbox: inboxView, overview: overviewView, prices: pricesView, changes: changesView, jobs: jobsView }[tab];
   const host = h('div');
   let cur = null;
   const draw = () => { cur?.off(); cur = view(ctx); ui.clear(host).append(cur.el); };

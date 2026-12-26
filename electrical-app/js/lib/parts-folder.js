@@ -24,8 +24,11 @@ const idb = (mode, fn) => new Promise((resolve, reject) => {
     tx.onerror = () => { open.result.close(); reject(tx.error); };
   };
 });
-const load = () => idb('readonly', (s) => s.get('watch')).catch(() => null);
-const save = (v) => idb('readwrite', (s) => (v ? s.put(v, 'watch') : s.delete('watch')));
+/** Folder handles kept on this device (lib/parts-copy.js keeps its own here too). */
+export const kvGet = (key) => idb('readonly', (s) => s.get(key)).catch(() => null);
+export const kvSet = (key, v) => idb('readwrite', (s) => (v ? s.put(v, key) : s.delete(key)));
+const load = () => kvGet('watch');
+const save = (v) => kvSet('watch', v);
 
 const W = { tenant: null, state: 'off', name: null, last: null, sent: 0, message: null, timer: null, busy: false, subs: new Set() };
 const tell = () => { for (const f of W.subs) f(); };

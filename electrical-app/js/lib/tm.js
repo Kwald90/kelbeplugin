@@ -56,13 +56,14 @@ const defaultDay = (iso) => String(iso || '').slice(0, 10);
 const inRange = (day, from, to) => Boolean(day) && (!from || day >= from) && (!to || day <= to);
 const round2 = (n) => Math.round(n * 100) / 100;
 
-/** The records one T&M invoice bills: 'time:<id>', 'move:<id>', 'req:<id>', 'billline:<billId>#<index>'. */
+/** The records one T&M invoice bills: 'time:<id>', 'move:<id>', 'req:<id>', 'billline:<billId>#<index>', 'histline:<historyId>#<index>' (an imported purchase, lib/parts-charge.js). */
 function invoiceRefs(inv) {
   return [
     ...(inv?.tm?.timeEntryIds || []).map((id) => `time:${id}`),
     ...(inv?.tm?.stockMoveIds || []).map((id) => `move:${id}`),
     ...(inv?.tm?.materialRequestIds || []).map((id) => `req:${id}`),
     ...(inv?.tm?.billLineIds || []).map((id) => `billline:${id}`),
+    ...(inv?.tm?.historyLineIds || []).map((id) => `histline:${id}`),
   ];
 }
 

@@ -17,6 +17,7 @@ import { costCodeLabel } from '../lib/cost-codes.js';
 import { vendorName } from '../lib/purchasing.js';
 import { hasFeature, FEATURE_PLAN } from '../plans.js';
 import { card, summary, note, factSheet, matches } from '../lib/money-ui.js';
+import { sellsPlans } from '../lib/native.js';
 
 const RULES_META = 'rules';
 const SECTIONS = [
@@ -216,7 +217,7 @@ function wipSection(body, ctx, src, state, redraw) {
   const { ui, nav } = ctx;
   const { h } = ui;
   if (!wipAllowed(ctx)) {
-    h(body, null, ui.empty({ icon: 'lock', title: 'Work in progress is on the Pro plan', text: 'Earned revenue, over and under billing and the completed-contracts list for your bonding company.', action: ui.button('Plans', { href: '#/billing' }) }));
+    h(body, null, ui.empty({ icon: 'lock', title: 'Work in progress is on the Pro plan', text: 'Earned revenue, over and under billing and the completed-contracts list for your bonding company.', action: sellsPlans() ? ui.button('Plans', { href: '#/billing' }) : null }));
     return;
   }
   const w = wipReport({ ...src, asOf: state.asOf });

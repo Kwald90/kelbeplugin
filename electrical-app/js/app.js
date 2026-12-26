@@ -28,6 +28,7 @@ import { usageFromChange, noteJobUse } from './lib/job-focus.js';
 import { focusChip } from './lib/job-focus-ui.js';
 import { initSwipeBack, swipedJustNow } from './lib/swipe-back.js';
 import { startProofUploader } from './lib/photo-proof-ui.js';
+import { sellsPlans } from './lib/native.js';
 
 const { h, icon } = ui;
 const put = (el, ...kids) => h(ui.clear(el), null, ...kids);
@@ -146,7 +147,7 @@ function trialBanner(mod) {
   try { if (sessionStorage.getItem('ft.trialBanner') === text) return null; } catch { /* storage blocked */ }
   const bar = h('div', { class: 'trial-banner no-print', role: 'status' },
     icon('clock', 16), h('span', { class: 'grow' }, text),
-    h('a', { href: '#/billing' }, 'Billing'),
+    sellsPlans() ? h('a', { href: '#/billing' }, 'Billing') : null,
     h('button', {
       type: 'button', class: 'trial-banner-x', 'aria-label': 'Hide for now',
       onClick: () => { try { sessionStorage.setItem('ft.trialBanner', text); } catch { /* storage blocked */ } bar.remove(); },

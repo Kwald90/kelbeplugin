@@ -4,6 +4,7 @@
 import { toCSV } from './csv.js';
 import { printNode } from './doc-view.js';
 import { isOpenJob, jobLabel } from './job-focus.js';
+import { canCharge } from './parts-charge-ui.js';
 import { plural, summary } from './money-ui.js';
 import { fmtUnitPrice, jobParts, jobTotals, jobsWithParts, unitLabel } from './parts.js';
 import { NO_JOB, billHref, jobHref, pagedList, partHref, qtyText, qtyUnit, shortDate, sources, vendorNames } from './parts-ui.js';
@@ -74,7 +75,7 @@ export function renderJob(root, ctx, param) {
     const pick = h('select', { class: 'mx-inline', 'aria-label': 'Sort by' }, [['cost', 'Biggest cost'], ['qty', 'Biggest quantity'], ['name', 'Name']].map(([v, l]) => h('option', { value: v, selected: v === sort }, l)));
     pick.addEventListener('change', () => { sort = pick.value; drawParts(); });
     drawParts();
-    wrap.append(ui.page({ title, subtitle: job?.address || null, back: { href: '#/parts/jobs', label: 'Jobs' }, className: 'pt-job', actions: [ui.button('Print', { icon: 'printer', onClick: () => printJob(ctx, title, job, d) }), ui.button('CSV', { icon: 'download', title: 'Download the parts', onClick: csv })] },
+    wrap.append(ui.page({ title, subtitle: job?.address || null, back: { href: '#/parts/jobs', label: 'Jobs' }, className: 'pt-job', actions: [job && canCharge(ctx) ? ui.button('Bill the customer', { icon: 'receipt', variant: 'primary', href: `#/parts/charge/${encodeURIComponent(job.id)}` }) : null, ui.button('Print', { icon: 'printer', onClick: () => printJob(ctx, title, job, d) }), ui.button('CSV', { icon: 'download', title: 'Download the parts', onClick: csv })].filter(Boolean) },
       summary(ui, [{ label: 'Total cost', value: ui.fmtMoney(t.totalCents), hint: 'tax included' }, { label: 'Parts', value: ui.fmtMoney(t.materialCents), hint: plural(d.parts.length, 'part') }, t.otherCents ? { label: 'Freight and other', value: ui.fmtMoney(t.otherCents) } : null, { label: 'Tax', value: ui.fmtMoney(t.taxCents), hint: tax.map(([k]) => k).join(' and ') || null }]),
       h('div', { class: 'pt-head-row' }, h('h2', null, 'Parts used'), pick), d.parts.length > 12 ? ui.searchField({ placeholder: 'Find a part', onInput: (v) => { q = v; drawParts(); }, value: q }) : null, list,
       d.other.length ? ui.listGroup({ header: 'Freight and other' }, d.other.map((o) => ui.listRow({ icon: 'truck', tone: 'gray', title: o.name, subtitle: o.supplier, value: ui.fmtMoney(o.cents), href: billHref(o.bill.id) }))) : null,

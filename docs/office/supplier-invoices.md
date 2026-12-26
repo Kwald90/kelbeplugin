@@ -16,6 +16,9 @@ Open **Parts & prices** in the menu. Only owners, admins and the office can see 
 | Windows helper | **Setup**, make a key and save the small script. It sends new files from a folder even when Fishtape is closed |
 | Email | Have the supplier email invoices to your company's address ([Supplier invoices by email](supplier-email.md)) |
 
+A file can hold **several invoices**: a month saved as one PDF, or a workbook with a sheet for each. Each one
+is listed by itself. An **order confirmation** or quote is marked, so it isn't filed as a bill by mistake.
+
 The same file twice is noticed and not added again. Files are only read and copied: nothing in your
 folder is moved, changed or deleted.
 
@@ -32,6 +35,15 @@ Open one from the list. The original is on the left and what Fishtape read is on
 
 **File all** files every invoice that adds up in one go. An invoice that came as a file is never
 filed without a person, however well it reads.
+
+### US dollars
+
+An invoice in US dollars asks for the rate. Tap the Bank of Canada's rate for that day, or type what your
+card was charged. Prices and job costs are kept in Canadian dollars.
+
+### When the supplier isn't recognised
+
+Some files never print the supplier's name. Pick it once and later files laid out the same way are matched.
 
 ### When the headings are new
 
@@ -58,13 +70,34 @@ use a paid key for invoices.
 - The same part under two suppliers' numbers? Link both to one price-book item, and its history joins up.
 
 **Past purchases:** Setup, **Bring in past purchases**, takes a supplier's purchase history or your
-own spreadsheet. It adds to the price history only, never to your bills. You can undo a whole import.
+own spreadsheet. Choose which sheets to use; one that repeats another is off so nothing counts twice. Projects
+in the file can become jobs and new suppliers can be added. It adds to the price history only, never to your
+bills. You can undo a whole import.
+
+## Overview
+
+**Overview** shows what you spent, by month, by job and by supplier, what is on no job, what you still have to
+pay, and the biggest price changes. Pick a period, a supplier or a job.
 
 ## Jobs
 
 **Jobs** shows what each job bought. Open one for the total with tax, every part with quantity, price
 and cost, the suppliers and the invoices. Print it or download a CSV. Material with no job is under
 **Stock and shop**. Labour is not in it: that is in [Job costing](job-costing.md).
+
+## Billing the customer
+
+Open a job and tap **Bill the customer**. Set the markup, untick what you don't want to charge, and show every
+part or one line. It makes a draft invoice with your logo, name and address (Settings, Company). Parts already
+billed are marked and left out next time. On any invoice, **Parts bought** adds a part at your last price
+plus markup. Jobs and customer invoices need a plan that has them.
+
+## A copy on your own drive
+
+**Setup**, **A copy on your own drive**: pick a folder or a portable drive. Fishtape saves every filed invoice
+there by year and supplier, plus **Parts and prices.xlsx** with all purchases, parts, projects and suppliers.
+It keeps up while Fishtape is open in Chrome or Edge on that computer. It is a copy you can open without
+Fishtape; the program itself does not run from the drive.
 
 ## Fixing a mistake
 
@@ -74,7 +107,7 @@ and cost, the suppliers and the invoices. Print it or download a CSV. Material w
 
 ## Limits
 
-10 MB a file, 500 files a company a day. A PDF over 8 MB, or past its 8th page, is not read by itself.
+10 MB a file, 500 files a company a day. A PDF over 8 MB, or past its 80th page, is not read by itself.
 Old Excel files (`.xls`) have to be saved as `.xlsx` first.
 
 ## Security

@@ -146,6 +146,26 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 .pt-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin: 0 0 var(--s2); padding: 0 var(--s4); }
 .pt-head-row h2 { margin: 0; font-size: var(--fs-headline); line-height: var(--lh-headline); font-weight: 600; }
 
+/* beats app.css input[type=checkbox] sizing */
+.adm-switch-row input.switch { flex: none; width: 50px; height: 30px; margin-left: auto; }
+
+/* ---- overview ---- */
+.pt-over .pt-filters { margin-top: 0; }
+.pt-over-grid { display: grid; gap: 0 var(--s5); align-items: start; }
+.pt-over-grid > * { min-width: 0; }
+@media (min-width: 1024px) { .pt-over-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.pt-chart.is-months { min-height: 240px; } .pt-chart.is-bars { min-height: 0; }
+.pt-over .pt-sheet { margin: 0; }
+.pt-chart.is-bars .apexcharts-bar-area { cursor: pointer; }
+
+/* ---- billing the customer ---- */
+.pt-charge-line { padding-top: 0; padding-bottom: 0; }
+.pt-charge-line .pt-line-top { min-height: 0; padding: 11px 0; }
+.pt-charge-line.is-out .pt-line-main { opacity: .5; }
+.pt-pct { display: inline-flex; align-items: center; gap: 4px; } .pt-pct .pt-fact { width: 76px; }
+.pt-all { display: inline-flex; align-items: center; gap: var(--s2); min-height: 32px; font-size: var(--fs-subhead); cursor: pointer; }
+.pt-all input { width: 20px; height: 20px; accent-color: var(--accent-fill); }
+
 /* ---- a job's breakdown on paper ---- */
 .pt-print h1 { margin: 0 0 4pt; font-size: 18pt; } .pt-print p { margin: 0 0 12pt; font-size: 9pt; }
 .pt-print-table { width: 100%; margin: 0 0 14pt; border-collapse: collapse; font-size: 9pt; }

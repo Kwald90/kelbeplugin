@@ -13,6 +13,9 @@ needs no QuickBooks and no AI. How it reads, and how to use it:
 A filed invoice never changes the price book by itself. The part page offers **Update cost**.
 
 ## Screens
+- `#/parts/overview` : what was spent, on which jobs, with which suppliers, by month; what is on no job and what is still
+  to pay; biggest price changes. Filters for period, supplier and job
+- `#/parts/charge/:jobId` : bill the customer for a job's parts at cost plus a markup, whole or one line, never twice
 - `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; the latest filed
 - `#/parts/invoices/:id` : one invoice before filing. The original beside what was read: supplier, number,
   date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total
@@ -23,7 +26,7 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `#/parts/changes` : what went up or down, and parts another supplier charged less for
 - `#/parts/jobs`, `#/parts/jobs/:id`, `#/parts/jobs/none` : what each job (or stock) bought; print and CSV
 - `#/parts/setup` : email address, watched folder, Windows helper keys, AI account, remembered layouts, imports, removed
-- `#/parts/import` : past purchases from a spreadsheet, with undo in Setup
+- `#/parts/import` : past purchases from a spreadsheet: which sheets, projects as jobs, new suppliers; undo in Setup
 - Links in: Purchasing home, a supplier's page ("Parts bought here"), a job's Materials
 
 ## Server routes/API
@@ -45,6 +48,12 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/modules/parts.js` : routes and tabs
 - `electrical-app/js/lib/parts.js` : pure logic: part identity, unit prices, purchases, changes, savings, job totals, splitting
 - `electrical-app/js/lib/invoice-table.js` : reads any item table from its headings; `solveLine()` checks quantity x price = amount
+- `electrical-app/js/lib/invoice-fields.js` : supplier, number, date, PO, currency, totals, letterhead; tells an order
+  confirmation from an invoice; `splitPages()` finds several invoices in one PDF
+- `electrical-app/js/lib/parts-overview.js`, `parts-overview-ui.js` : totals and charts for the overview
+- `electrical-app/js/lib/parts-charge.js`, `parts-charge-ui.js` : cost plus markup into a customer invoice (`tm.billLineIds`,
+  `tm.historyLineIds` mark what was billed); **Parts bought** in the invoice editor
+- `electrical-app/js/lib/parts-copy.js` : the copy on the company's own drive (File System Access API)
 - `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open
 - `electrical-app/js/lib/parts-history.js` : past purchases from a spreadsheet
 - `electrical-app/js/lib/parts-{inbox,invoice,item,jobs,setup}-ui.js`, `parts-ui.js` : the screens and shared pickers; `css/parts.css`
@@ -52,6 +61,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/lib/apex.js`, `electrical-app/vendor/apexcharts-4.7.0/` : ApexCharts 4.7.0 (MIT), loaded when a chart is
   drawn. Later major versions are not MIT; read its README before upgrading
 - `server/src/services/supplier-invoices.js` : receiving files, saving readings, layouts, folder keys
+- `server/src/services/invoice-split.js` : one entry per invoice when a file holds several (up to 200)
+- `server/src/services/fx.js` : the Bank of Canada's US dollar rate for a date. Only the date goes out
 - `server/src/services/invoice-ai.js` : reading a picture with Claude, ChatGPT or Gemini on the company's key
 - `server/src/services/supplier-mail.js` : reading and filing, shared with emailed invoices
 - `server/src/email/{pdf-text,sheet-text,sheet-worker,file-kind}.js` : PDF rows with positions, spreadsheets in a
@@ -70,7 +81,7 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `priceHistory` (synced): imported purchases, 200 rows a record. They never touch the books
 - `supplier_emails` holds every invoice waiting or done, whatever way it came (`source`: email, upload, scan, folder)
 - `supplier_layouts` : remembered columns. `supplier_folder_keys` : helper keys, stored as SHA-256
-- Migrations `0192_supplier_uploads.sql`, `0193_price_history.sql`. Originals are in `MAIL_DIR`
+- Migrations `0192_supplier_uploads.sql`, `0193_price_history.sql`, `0195_invoice_parts.sql`. Originals are in `MAIL_DIR`
 - Settings: `settings.parts.aiProvider`, `settings.parts.aiAuto`
 - Environment: `SUPPLIER_UPLOADS_PER_DAY` (500 a company), `AI_INVOICE_MODEL`, `AI_INVOICE_EFFORT`, `OPENAI_INVOICE_MODEL`
 
@@ -82,18 +93,20 @@ A filed invoice never changes the price book by itself. The part page offers **U
   needs a plan with jobs
 
 ## Tests
-- Unit: `electrical-app/tests/parts.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
-- Server: `server/test/invoice-reader.test.js`, `supplier-invoices.test.js`, `supplier-mail.test.js`, `mcp.test.js`
-- E2E: `electrical-app/tests/e2e/parts.e2e.mjs`
+- Unit: `electrical-app/tests/parts.test.mjs`, `parts-overview.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
+- Server: `server/test/invoice-reader.test.js`, `supplier-invoices.test.js`, `supplier-invoice-parts.test.js`, `supplier-mail.test.js`, `mcp.test.js`
+- E2E: `electrical-app/tests/e2e/parts.e2e.mjs <folder> invoices` and `... projects` (run side by side)
 
 ## Related docs
 - [Supplier invoices](../office/supplier-invoices.md), [Supplier invoices by email](../office/supplier-email.md), [Job costing](../office/job-costing.md)
 - Modules: [purchasing](purchasing.md), [inventory](inventory.md), [pricelists](pricelists.md), [jobs](jobs.md), [integrations](integrations.md)
 
 ## Known gaps / next upgrades
-- Tested on made-up invoices only. Real ones from EECOL, Anixter, Westburne and Cobbe's are needed to prove the layouts
+- Checked on real invoices from three suppliers and on a workbook laid out like EECOL's. Real files from EECOL, Anixter,
+  Westburne and Cobbe's are still needed
 - AI reading is tested against stand-in servers, not yet with a real Claude, ChatGPT or Gemini key
 - Old `.xls` files are refused with a message to save as `.xlsx`; Word files are not read
-- A PDF over 8 MB or past its 8th page is not read by itself; type the rest or split the file
+- A PDF over 8 MB or past its 80th page is not read by itself; split the file
+- The copy on a drive needs Chrome or Edge on a computer with Fishtape open. It is a copy: Fishtape does not run from it
 - Browser folder watching needs Chrome or Edge on a computer with Fishtape open. The helper is for Windows only
 - The in-app assistant can't read parts and prices; that waits on the open question about purchasing records (BACKLOG)

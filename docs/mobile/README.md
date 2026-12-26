@@ -408,15 +408,10 @@ Other review points:
   (guideline 5.1.1(v)). The app doesn't offer sign-up today; if it does, add "Delete account".
 - **5.1.1 Privacy.** The camera text says what it's for. If the app later uploads photos or
   location, add the matching purpose strings and update the App Privacy answers.
-- **Payments (guideline 3.1), a real risk.** Customers paying a contractor's invoice with Stripe is
-  payment for real-world services, which in-app purchase rules don't cover. Fishtape's own plans are
-  different: the Billing screen (owners and admins) opens Stripe Checkout and the customer portal,
-  and in the app those open in a Safari sheet. Apple generally requires in-app purchase for digital
-  subscriptions sold in an iOS app, and outside the US storefront doesn't allow buttons or links to
-  other ways of paying. Fishtape is sold to companies for their crews, which may fit the
-  "enterprise services" exception (3.1.3(c)), but that is Apple's call. Options before submitting:
-  hide the plan purchase and portal buttons in the iOS app (show the current plan only), argue
-  3.1.3(c) in the review notes, or add in-app purchase. Kelvin to decide.
+- **Payments (guideline 3.1).** Customers paying a contractor's invoice with Stripe is payment for
+  real-world services, which in-app purchase rules don't cover. Fishtape's own plans are sold on the web
+  only: in the app, Billing shows the plan and what it includes, with no prices, buttons or links to buy
+  (`sellsPlans()` in `js/lib/native.js`, used wherever a screen would offer an upgrade).
 - **Placeholder content.** The icon and launch image are Fishtape's own, drawn from
   `electrical-app/icons/icon.svg` (the Capacitor placeholders are gone). Seeded demo data should not
   appear in the review build's screenshots as if it were real customers.

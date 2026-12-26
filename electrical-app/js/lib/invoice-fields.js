@@ -218,7 +218,9 @@ export function letterhead(rows, { own = [], until = rows.length } = {}) {
       if (i < 15 && COMPANY.test(c.s)) add(c.s, 7 - i * 0.2);
     }
   });
-  const first = rows.slice(0, 4).flatMap((r) => r.cells).find((c) => !mine.has(c) && c.s.length >= 3);
+  // In a spreadsheet, a row of four or more cells is headings or an item, never a letterhead.
+  const sheet = !rows.some((r) => r.y != null);
+  const first = rows.slice(0, 4).filter((r) => !sheet || r.cells.length < 4).flatMap((r) => r.cells).find((c) => !mine.has(c) && c.s.length >= 3);
   if (first) add(first.s, 3);
   found.sort((a, b) => b.score - a.score);
   return found[0]?.name || null;

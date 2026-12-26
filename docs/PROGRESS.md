@@ -19,6 +19,13 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-25
 
+- **Parts & prices reads real invoices without AI, and runs projects from invoice to customer bill** ([parts](modules/parts.md)).
+  Supplier, number, date, PO, taxes and totals come from the page itself; several invoices in one file are split; order
+  confirmations are marked; US dollars use the Bank of Canada's rate or your own. New: Overview, projects and suppliers from
+  a workbook, billing a job's parts at cost plus markup, and a copy of every invoice on the company's own drive. The company
+  logo now prints on documents. Fixed: an invoice with no printed subtotal never added up after a correction. The iPhone app
+  no longer offers plans for sale (Apple's rule). Migration 0195. v0.32.0.
+  Open: real EECOL and Anixter files, a first reading with real AI keys, the price.
 - **TG Electric is off Fishtape's web server** ([deploy](modules/deploy.md)). It has its own container, files, image name and
   nightly backup on the box; Fishtape's nginx, settings and setup guide no longer mention it. Rate limits and sign-in
   lockouts now count each visitor's own address (every visitor used to be 127.0.0.1). v0.31.0, production.

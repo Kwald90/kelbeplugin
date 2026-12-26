@@ -7,10 +7,11 @@ import { parseCSV, decodeText, looksLikeXlsx, readWorkbook } from './csv.js';
 import { COLUMN_ROLES, headKey } from './invoice-table.js';
 import { card, details, note, plural } from './money-ui.js';
 import { historyRecords, fmtUnitPrice } from './parts.js';
-import { historyRows, importsOf, readHistorySheets } from './parts-history.js';
+import { historyRows, importsOf, readHistorySheets, sameLists } from './parts-history.js';
 import { SCRIPT_NAME, allowFolder, canWatch, folderScript, folderStatus, onFolder, pickFolder, stopFolder } from './parts-folder.js';
+import { BOOK, allowCopy, canCopy, copyNow, copyStatus, onCopy, pickCopy, stopCopy } from './parts-copy.js';
 import { chooseFiles } from './parts-inbox-ui.js';
-import { SI, SM, canEdit, forgetSetup, online, dateRange, qtyText, searchSheet, setup, shortDate, vendorNames } from './parts-ui.js';
+import { SI, SM, canEdit, forgetSetup, online, dateRange, planHas, qtyText, searchSheet, setup, shortDate, vendorNames } from './parts-ui.js';
 import { vendorChoices, vendorName } from './purchasing.js';
 import { openAddressSheet } from './supplier-mail-ui.js';
 
@@ -96,6 +97,19 @@ export function renderSetup(root, ctx) {
     if (admin) rows.push(ui.listRow({ icon: 'download', tone: 'teal', title: 'Windows helper', subtitle: 'Watches a folder even when Fishtape is closed', multiline: true, onClick: helper, dataset: { folder: 'helper' } }));
     return ui.listGroup({ header: 'From a folder', footer: 'Save or scan invoices into the folder and they show up in Parts & prices. Files are only read, never moved or deleted.' }, rows.length ? rows : ui.listRow({ title: 'Use Chrome or Edge on a computer to watch a folder.' }));
   };
+  /** A copy of everything on the company's own drive. */
+  const copyGroup = () => {
+    const c = copyStatus(), rows = [];
+    if (!canCopy()) return null;
+    if (c.state === 'off') rows.push(ui.listRow({ icon: 'download', tone: 'green', title: 'Pick a folder or a portable drive', subtitle: 'Every invoice’s original, sorted by year and supplier, and one Excel workbook', multiline: true, onClick: async () => { try { if (await pickCopy(ctx, tenantId(ctx))) ui.toast('Copying to your drive', 'success'); } catch { ui.toast('The browser wouldn’t open that folder. Make a new folder on the drive and pick that.', 'error', 5000); } }, dataset: { copy: 'pick' } }));
+    else {
+      rows.push(ui.listRow({ icon: 'folder', tone: c.state === 'on' || c.state === 'copying' ? 'green' : 'amber', title: c.name, multiline: true, badge: ui.badge({ on: 'Up to date', copying: 'Copying', paused: 'Paused', error: 'Stopped' }[c.state], c.state === 'on' || c.state === 'copying' ? 'success' : 'warning'),
+        subtitle: c.message || (c.state === 'copying' ? (c.total ? `${c.files} of ${plural(c.total, 'new invoice')}` : 'Looking for what is new') : c.state === 'paused' ? 'The browser wants your OK again after a restart.' : c.last ? `Copied ${ui.fmtDateTime(new Date(c.last).toISOString())}` : 'Not copied yet'), dataset: { copy: c.state } }),
+      c.state === 'paused' ? ui.listRow({ title: 'Allow the folder again', chevron: false, onClick: async () => { if (!(await allowCopy(ctx))) ui.toast('The browser said no. Pick the folder again.', 'warning', 4000); } }) : c.state !== 'copying' ? ui.listRow({ title: 'Copy now', chevron: false, onClick: () => copyNow(ctx), dataset: { copy: 'now' } }) : null,
+      ui.listRow({ title: 'Stop copying', danger: true, onClick: async () => { await stopCopy(); ui.toast('Stopped. The copies stay on the drive.'); } }));
+    }
+    return ui.listGroup({ header: 'A copy on your own drive', footer: `While Fishtape is open on this computer, new invoices and “${BOOK}” are kept there. Read them without internet, with or without Fishtape.` }, rows);
+  };
   async function watch() {
     try {
       const ok = await pickFolder(tenantId(ctx), { ask: async (n) => { const a = await searchSheet(ui, { title: `${plural(n, 'file')} already in there`, search: () => [{ id: 'all', title: 'Add them too', subtitle: 'Ones Fishtape already has are skipped', icon: 'plus', tone: 'green' }, { id: 'new', title: 'Only new files from now on', icon: 'clock', tone: 'blue' }] }); return a === null ? null : a === 'all'; } });
@@ -163,7 +177,7 @@ export function renderSetup(root, ctx) {
     else if (!s) kids.push(h('div', { class: 'pt-skeleton' }, h('span'), h('span'), h('span')));
     else kids.push(
       ui.listGroup({ header: 'By email', footer: 'Ask each supplier to email your invoices here, or forward them yourself.' }, ui.listRow({ icon: 'mail', tone: 'teal', title: 'Your invoice address', onClick: () => openAddressSheet(ctx), dataset: { supplierMail: 'address' } })),
-      folderGroup(), aiGroup());
+      folderGroup(), copyGroup(), aiGroup());
     kids.push(importsGroup());
     if (s) kids.push(layoutsGroup(), removedGroup());
     ui.clear(host).append(...kids.filter(Boolean));
@@ -175,7 +189,7 @@ export function renderSetup(root, ctx) {
     try { removed = (await api.get(`${SM}?view=removed`)).items; draw(); } catch { /* the rest of the page is enough */ }
   }
   draw(); load();
-  const offs = [onFolder(draw), store.on('priceHistory', draw)];
+  const offs = [onFolder(draw), onCopy(draw), store.on('priceHistory', draw)];
   return () => { gone = true; offs.forEach((f) => f()); };
 }
 
@@ -192,8 +206,9 @@ export function renderImport(root, ctx) {
   const { ui, store, nav } = ctx;
   const { h } = ui;
   const host = h('div');
-  root.append(ui.page({ title: 'Bring in past purchases', subtitle: 'A supplier’s purchase history, or your own list', back: { href: '#/parts/setup', label: 'Setup' }, className: 'is-reading' }, host));
-  let file = null, raw = null, sheets = null, vendorId = null, busy = false;
+  root.append(ui.page({ title: 'Bring in past purchases', subtitle: 'A supplier’s purchase history, or your own workbook', back: { href: '#/parts/setup', label: 'Setup' }, className: 'is-reading' }, host));
+  let file = null, raw = null, sheets = null, vendorId = null, busy = false, off = new Set(), same = new Map(), addJobs = true, addVendors = true;
+  const canJobs = () => ctx.on('jobs') && planHas(ctx, 'jobs') && ctx.auth.can('jobs');
   const layouts = {};
   const open = async (f) => {
     if (/\.xls$/i.test(f.name)) { ui.toast('That is the old Excel format. Open it in Excel, save it as .xlsx, and try again.', 'warning', 6000); return; }
@@ -204,8 +219,15 @@ export function renderImport(root, ctx) {
       file = f; read();
     } catch (e) { ui.toast(e.message || 'Couldn’t read that file', 'error', 5000); }
   };
-  const read = () => { sheets = readHistorySheets(raw, layouts); draw(); };
-  const lines = () => (sheets || []).flatMap((s) => s.lines);
+  const read = () => { sheets = readHistorySheets(raw, layouts); same = sameLists(sheets); off = new Set(same.keys()); draw(); };
+  const lines = () => (sheets || []).flatMap((s, i) => (off.has(i) ? [] : s.lines));
+  const matched = () => historyRows(lines(), { vendors: store.list('vendors'), jobs: store.list('jobs'), bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), vendorId, near: ui.today() });
+  /** The tabs with purchases in them, when there is more than one: which to bring in. */
+  const sheetsGroup = () => {
+    const lists = sheets.map((s, i) => ({ s, i })).filter(({ s }) => s.lines.length);
+    if (lists.length < 2) return null;
+    return ui.listGroup({ header: 'Sheets with purchases', footer: same.size ? 'A sheet that repeats another one is off, so nothing counts twice.' : null }, lists.map(({ s, i }) => switchRow(ui, { title: s.name, subtitle: same.has(i) ? `The same purchases as “${sheets[same.get(i)].name}”` : plural(s.lines.length, 'line'), checked: !off.has(i), onChange: (on) => { if (on) off.delete(i); else off.add(i); draw(); }, dataset: { sheet: s.name } })));
+  };
 
   function columnsCard(s) {
     const c = s.candidates[0];
@@ -227,16 +249,16 @@ export function renderImport(root, ctx) {
   function draw() {
     ui.clear(host);
     if (!sheets) {
-      host.append(h('section', { class: 'pt-drop is-solo' }, h('span', { class: 'pt-drop-ico', 'aria-hidden': 'true' }, ui.icon('grid', 26)), h('div', { class: 'pt-drop-text' }, h('h2', null, 'Choose the spreadsheet'), h('p', null, 'One row per item bought, with a date and a price. Most suppliers can send you this for the past year or two.')),
+      host.append(h('section', { class: 'pt-drop is-solo' }, h('span', { class: 'pt-drop-ico', 'aria-hidden': 'true' }, ui.icon('grid', 26)), h('div', { class: 'pt-drop-text' }, h('h2', null, 'Choose the spreadsheet'), h('p', null, 'One row per item bought, with a date and a price. Your own Excel workbook works too, projects included.')),
         h('div', { class: 'pt-drop-actions' }, ui.button('Choose file', { variant: 'primary', icon: 'file-text', onClick: () => chooseFiles(ui, { accept: '.xlsx,.xlsm,.xls,.csv,.tsv,.txt', multiple: false, onFiles: ([f]) => open(f) }) }))));
       return;
     }
     const known = lines(), ask = sheets.filter((s) => s.needsColumns);
-    if (!known.length) {
+    if (!known.length && !off.size) {
       if (ask.length) { host.append(note(ui, `Found headings in ${file.name}, but not which one is the date.`, { tone: 'warning' }), ...ask.map(columnsCard)); } else host.append(ui.empty({ icon: 'grid', title: 'No list of purchases in this file', text: 'It needs a row of headings such as Date, Part number, Description, Quantity, Price.', action: ui.button('Choose another file', { onClick: () => { sheets = null; draw(); } }) }));
       return;
     }
-    const r = historyRows(known, { vendors: store.list('vendors'), jobs: store.list('jobs'), bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), vendorId, near: ui.today() });
+    const r = matched(), projects = r.unknownJobs;
     const names = vendorNames(store), left = r.dropped;
     host.append(...[
       ui.listGroup({ header: file.name },
@@ -245,6 +267,12 @@ export function renderImport(root, ctx) {
         r.vendorIds.length || r.unknownSuppliers.length ? ui.listRow({ title: 'Suppliers', value: [...r.vendorIds.map((id) => names.get(id)), ...r.unknownSuppliers].slice(0, 3).join(', ') + (r.vendorIds.length + r.unknownSuppliers.length > 3 ? ` and ${r.vendorIds.length + r.unknownSuppliers.length - 3} more` : '') }) : null,
         r.noSupplier || vendorId ? ui.listRow({ title: 'Bought from', value: vendorId ? names.get(vendorId) : 'Pick the supplier', onClick: pickVendor, dataset: { importVendor: '1' } }) : null,
         r.jobIds.length ? ui.listRow({ title: 'Matched to jobs', value: plural(r.jobIds.length, 'job') }) : null),
+      sheetsGroup(),
+      projects.length ? ui.listGroup({ header: `Projects in the file (${projects.length})`, footer: canJobs() ? (addJobs ? 'Each becomes a job with this name, with its purchases on it.' : 'Their purchases come in without a job.') : 'Jobs aren’t part of your plan, so these purchases come in without one.' },
+        canJobs() ? switchRow(ui, { title: 'Add them as jobs', checked: addJobs, onChange: (on) => { addJobs = on; draw(); }, dataset: { addJobs: '1' } }) : null,
+        projects.slice(0, 12).map((p) => ui.listRow({ icon: 'briefcase', tone: canJobs() && addJobs ? 'orange' : 'gray', title: p.name, subtitle: `${plural(p.count, 'purchase')}, last ${shortDate(ui, p.last)}`, value: ui.fmtMoney(p.cents), dataset: { project: p.name } })),
+        projects.length > 12 ? ui.listRow({ title: `And ${projects.length - 12} more` }) : null) : null,
+      r.unknownSuppliers.length ? ui.listGroup({ header: `New suppliers (${r.unknownSuppliers.length})` }, switchRow(ui, { title: 'Add them to your suppliers', subtitle: r.unknownSuppliers.slice(0, 6).join(', ') + (r.unknownSuppliers.length > 6 ? ` and ${r.unknownSuppliers.length - 6} more` : ''), checked: addVendors, onChange: (on) => { addVendors = on; draw(); }, dataset: { addVendors: '1' } })) : null,
       left.noDate + left.billed + left.repeated ? ui.listGroup({ header: 'Left out' },
         left.repeated ? ui.listRow({ title: 'Already brought in', value: left.repeated.toLocaleString() }) : null,
         left.billed ? ui.listRow({ title: 'Already filed as an invoice', value: left.billed.toLocaleString() }) : null,
@@ -259,13 +287,21 @@ export function renderImport(root, ctx) {
     const id = await searchSheet(ui, { title: 'Which supplier?', placeholder: 'Supplier', emptyText: 'Add the supplier first, by filing an invoice from them.', search: (q) => vendorChoices(store.list('vendors'), vendorId).filter((v) => vendorName(v).toLowerCase().includes(q.toLowerCase())).map((v) => ({ id: v.id, title: vendorName(v), icon: 'truck', tone: 'blue' })) });
     if (id !== null) { vendorId = id; draw(); }
   }
-  async function run(r) {
+  async function run(found) {
+    let r = found;
     if (r.noSupplier && !vendorId && store.list('vendors').length && !(await ui.confirmDialog(`${plural(r.noSupplier, 'purchase')} don’t say which supplier. You can still see their prices, but not compare suppliers.`, { title: 'Bring them in without a supplier?', okLabel: 'Bring them in', danger: false }))) return;
     busy = true;
+    const from = `From ${file.name}`.slice(0, 200), made = { jobs: 0, vendors: 0 };
+    if (addVendors) for (const name of r.unknownSuppliers.slice(0, 200)) { store.add('vendors', { name: name.slice(0, 100), active: true, notes: from }); made.vendors++; }
+    if (addJobs && canJobs()) {
+      for (const p of r.unknownJobs.slice(0, 500)) { store.add('jobs', { number: store.nextNumber('job'), title: p.name, status: 'in-progress', clientId: null, address: '', crewIds: [], notes: from, estimateId: null, changeOrders: [] }); made.jobs++; }
+    }
+    // Read again, so every line finds the job and supplier just made.
+    if (made.jobs || made.vendors) r = matched();
     const at = new Date().toISOString();
     for (const rec of historyRecords(r.rows, { batchId: `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, file: file.name, at })) store.add('priceHistory', rec);
-    ui.toast(`${plural(r.rows.length, 'purchase')} brought in`, 'success', 3500);
-    nav('#/parts/prices');
+    ui.toast([`${plural(r.rows.length, 'purchase')} brought in`, made.jobs ? `${plural(made.jobs, 'job')} added` : null].filter(Boolean).join(', '), 'success', 4000);
+    nav('#/parts/overview');
   }
   draw();
   return undefined;

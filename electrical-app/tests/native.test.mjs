@@ -4,7 +4,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  isNativeApp, safeFileName, toBase64, isShareCancel, saveAndShare, getSecret, setSecret, removeSecret, nativePrint, installNativePrint, openExternal, closeExternal,
+  isNativeApp, sellsPlans, safeFileName, toBase64, isShareCancel, saveAndShare, getSecret, setSecret, removeSecret, nativePrint, installNativePrint, openExternal, closeExternal,
 } from '../js/lib/native.js';
 
 afterEach(() => { delete globalThis.Capacitor; });
@@ -221,4 +221,10 @@ test("WebKit's own print events don't reach the screens while the sheet is open"
   assert.deepEqual(seen, ['screen afterprint']);
   win.dispatchEvent(new Event('afterprint')); // once the sheet is closed, events pass again
   assert.equal(seen.length, 2);
+});
+
+test('plans are sold on the web only, never in the iOS app (App Store guideline 3.1)', () => {
+  assert.equal(sellsPlans(), true);
+  mockBridge();
+  assert.equal(sellsPlans(), false);
 });

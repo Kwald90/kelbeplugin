@@ -55,7 +55,7 @@ export async function loadTenantPlan(db, tenantId) {
 }
 
 export function featureNotInPlan(feature) {
-  return new ApiError(403, 'feature_not_in_plan', 'Your plan does not include this. Upgrade to use it.', { feature, plan: planFor(feature) });
+  return new ApiError(403, 'feature_not_in_plan', 'Your plan does not include this.', { feature, plan: planFor(feature) });
 }
 
 /** Throws 403 feature_not_in_plan unless the company has `feature`. */

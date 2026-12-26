@@ -80,8 +80,10 @@ export function roleOf(heading) {
   if (!k) return null;
   for (const [role, re] of HEADINGS) if (re.test(k)) return role;
   // "Item Description", "Net Price (CAD)", "Qty Shipped (EA)": try again without what is in brackets.
-  const bare = headKey(String(heading).replace(/\([^)]*\)|\bcad\b|\$/gi, ' '));
-  if (bare && bare !== k) for (const [role, re] of HEADINGS) if (re.test(bare)) return role;
+  // "PartNumber", "LineTotal", "InvoiceDate": a heading written as one word, as in someone's own workbook.
+  for (const again of [String(heading).replace(/\([^)]*\)|\bcad\b|\$/gi, ' '), String(heading).replace(/([a-z])([A-Z])/g, '$1 $2')].map(headKey)) {
+    if (again && again !== k) for (const [role, re] of HEADINGS) if (re.test(again)) return role;
+  }
   return null;
 }
 

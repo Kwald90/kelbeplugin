@@ -8,7 +8,7 @@
 import { qboApi } from '../lib/qbo-api.js';
 import * as Q from '../lib/qbo-ui.js';
 import { openGuide } from './integrations.js';
-import { openExternal, closeExternal, isNativeApp } from '../lib/native.js';
+import { openExternal, closeExternal, isNativeApp, sellsPlans } from '../lib/native.js';
 
 /** The last status this run loaded: shown greyed while offline. Memory only. */
 let lastStatus = null;
@@ -221,8 +221,8 @@ function stateCard(ctx, kind, status, reload) {
   switch (kind) {
     case 'loading': return card(h('p', { class: 'muted' }, 'Loading…'));
     case 'unavailable': return card(h('h3', null, "QuickBooks isn't available on this server yet."), h('p', { class: 'muted', style: { margin: 0 } }, 'Fishtape support turns it on once Intuit has approved the app for this server.'));
-    case 'plan': return card(h('h3', null, 'QuickBooks sync is in the Pro plan and up'), h('p', { class: 'muted', style: { margin: 0 } }, 'Upgrade to send invoices, payments and time to QuickBooks Online and bring changes back.'),
-      ui.button('See plans', { variant: 'primary', icon: 'unlock', href: '#/billing' }));
+    case 'plan': return card(h('h3', null, 'QuickBooks sync is in the Pro plan and up'), h('p', { class: 'muted', style: { margin: 0 } }, `${sellsPlans() ? 'Upgrade to send' : 'It sends'} invoices, payments and time to QuickBooks Online and ${sellsPlans() ? 'bring' : 'brings'} changes back.`),
+      sellsPlans() ? ui.button('See plans', { variant: 'primary', icon: 'unlock', href: '#/billing' }) : null);
     case 'not_connected':
     case 'disconnected': return card(
       h('h3', null, kind === 'disconnected' ? 'Disconnected from QuickBooks' : 'Connect QuickBooks Online'),
@@ -265,7 +265,7 @@ function stateCard(ctx, kind, status, reload) {
         waitingLine(ui, status),
         h('div', { class: 'row' },
           p.canResume ? ui.button(p.brake ? 'Resume…' : 'Resume', { variant: 'primary', icon: 'play', onClick: (e) => resume(ctx, status, e.currentTarget, reload) }) : null,
-          p.needsUpgrade ? ui.button('Upgrade', { variant: 'primary', icon: 'unlock', href: '#/billing' }) : null,
+          p.needsUpgrade && sellsPlans() ? ui.button('Upgrade', { variant: 'primary', icon: 'unlock', href: '#/billing' }) : null,
           admin ? ui.button('Disconnect from QuickBooks', { variant: 'ghost danger', onClick: () => disconnectSheet(ctx, status, reload) }) : null));
     }
     case 'reconnect_needed': return card(

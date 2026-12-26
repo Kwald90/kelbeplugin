@@ -3,7 +3,9 @@
 // (lib/invoice-table.js); nothing here touches bills or the books. Pure: no DOM, no network.
 //
 //   readHistorySheets(sheets, layouts)      every sheet with a list in it, with its lines
+//   sameLists(sheets)                       which sheets repeat another one (a backup tab, a price list)
 //   historyRows(lines, { ... })             lines -> rows to store, and why others were left out
+//   newJobTitle(name)                       a project's name in the sheet -> the title of its job
 import { headerCandidates, readPurchaseList, sheetRows, signatureOf } from './invoice-table.js';
 import { normPart, supplierFamily } from './parts.js';
 import { vendorName } from './purchasing.js';
@@ -44,7 +46,30 @@ export function readHistorySheets(sheets, layouts = null) {
 const key = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 
 /**
- * Lines -> { rows, dropped: { noDate, billed, repeated }, from, to, suppliers, unknownSuppliers, jobs }.
+ * A workbook often holds the same purchases twice: a backup tab, or a price list worked out from the
+ * purchases. Bringing both in would double every total. Returns Map(sheet index -> the index it repeats),
+ * for sheets where most lines (same part, same day) are in a fuller sheet.
+ */
+export function sameLists(sheets) {
+  const lists = (sheets || []).map((s, i) => ({ i, s, keys: new Set((s.lines || []).map((l) => `${String(l.date ?? '').trim()}|${normPart(l.partNo) || key(l.description)}`)) })).filter((x) => x.keys.size);
+  const has = (s, r) => (s.columns || []).some((c) => c.role === r);
+  const worth = ({ s }) => (/back ?_?up|\bcopy\b|\bold\b/i.test(s.name || '') ? 0 : 8) + (has(s, 'job') ? 4 : 0) + (has(s, 'amount') || has(s, 'qty') ? 2 : 0) + (has(s, 'invoiceNumber') ? 1 : 0);
+  const order = [...lists].sort((a, b) => worth(b) - worth(a) || b.s.lines.length - a.s.lines.length || a.i - b.i);
+  const out = new Map(), kept = [];
+  for (const x of order) {
+    const same = kept.find((k) => { let n = 0; for (const v of x.keys) if (k.keys.has(v)) n++; return n >= x.keys.size * 0.6; });
+    if (same) out.set(x.i, same.i); else kept.push(x);
+  }
+  return out;
+}
+
+/** The title a project from a sheet gets as a job: tidied, with a capital when it has none. */
+export const newJobTitle = (name) => { const t = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 120); return t && t === t.toLowerCase() ? t[0].toUpperCase() + t.slice(1) : t; };
+
+/**
+ * Lines -> { rows, dropped: { noDate, billed, repeated }, from, to, vendorIds, unknownSuppliers, jobIds, unknownJobs }.
+ * A line finds its job by number or by name, from its project column, or from its PO when it names no project. `unknownJobs`: projects in the
+ * sheet that aren't jobs yet, [{ name, count, cents, last }], biggest first.
  * `vendorId`: the supplier for lines that don't name one. A line is left out when it has no date, when its
  * invoice is already a bill (it would count twice), or when an earlier import holds the same line.
  */
@@ -62,6 +87,8 @@ export function historyRows(lines, { vendors = [], jobs = [], bills = [], histor
     return id ? { vendorId: id, supplier: null } : { vendorId: null, supplier: name };
   };
   const jobBy = new Map();
+  // Two jobs with one name: the newer number. A number always beats a name.
+  for (const j of [...jobs].sort((a, b) => String(a.number || '').localeCompare(String(b.number || ''), undefined, { numeric: true }))) if (key(j.title)) jobBy.set(key(j.title), j.id);
   for (const j of jobs) if (key(j.number)) jobBy.set(key(j.number), j.id);
   const billed = new Set(bills.filter((b) => ['open', 'paid'].includes(b.status) && key(b.number)).map((b) => `${b.vendorId}|${key(b.number)}`));
   const id = (r) => [r.vendorId || key(r.supplier), r.date, key(r.invoiceNumber), normPart(r.partNo) || key(r.description), r.qty, r.amountCents].join('|');
@@ -69,13 +96,14 @@ export function historyRows(lines, { vendors = [], jobs = [], bills = [], histor
   const have = new Map();
   for (const h of history) for (const r of h?.rows || []) have.set(id(r), (have.get(id(r)) || 0) + 1);
   const dropped = { noDate: 0, billed: 0, repeated: 0 };
-  const rows = [], unknown = new Set(), used = new Set(), jobIds = new Set();
+  const rows = [], unknown = new Set(), used = new Set(), jobIds = new Set(), unknownJobs = new Map();
   for (const l of lines) {
     const date = parseDate(l.date, { near });
     if (!date) { dropped.noDate++; continue; }
     const s = supplierOf(l.supplier);
     if (l.invoiceNumber && s.vendorId && billed.has(`${s.vendorId}|${key(l.invoiceNumber)}`)) { dropped.billed++; continue; }
-    const jobId = jobBy.get(key(l.job)) || jobBy.get(key(l.po)) || null;
+    // The PO only speaks when the line names no project: a PO of "Shop" is not the project beside it.
+    const jobId = jobBy.get(key(l.job) || key(l.po)) || null;
     const r = {
       date, vendorId: s.vendorId, ...(s.supplier ? { supplier: s.supplier } : {}), ...(l.invoiceNumber ? { invoiceNumber: l.invoiceNumber } : {}), partNo: l.partNo || null, description: l.description || l.partNo || '',
       qty: l.qty, uom: l.uom || null, price: l.price ?? null, per: l.per || 1, amountCents: l.amountCents, ...(l.mfrNo ? { mfrNo: l.mfrNo } : {}), ...(l.upc ? { upc: l.upc } : {}), ...(jobId ? { jobId } : {}), ...(l.job || l.po ? { ref: l.job || l.po } : {}),
@@ -85,9 +113,14 @@ export function historyRows(lines, { vendors = [], jobs = [], bills = [], histor
     rows.push(r);
     if (s.supplier) unknown.add(s.supplier); else if (s.vendorId) used.add(s.vendorId);
     if (jobId) jobIds.add(jobId);
+    else if (key(l.job)) {
+      const u = unknownJobs.get(key(l.job)) || { name: newJobTitle(l.job), count: 0, cents: 0, last: '' };
+      u.count++; u.cents += r.amountCents || 0; if (date > u.last) u.last = date;
+      unknownJobs.set(key(l.job), u);
+    }
   }
   const dates = rows.map((r) => r.date).sort();
-  return { rows, dropped, from: dates[0] || null, to: dates.at(-1) || null, vendorIds: [...used], unknownSuppliers: [...unknown], jobIds: [...jobIds], noSupplier: rows.filter((r) => !r.vendorId && !r.supplier).length };
+  return { rows, dropped, from: dates[0] || null, to: dates.at(-1) || null, vendorIds: [...used], unknownSuppliers: [...unknown], jobIds: [...jobIds], unknownJobs: [...unknownJobs.values()].sort((a, b) => b.cents - a.cents), noSupplier: rows.filter((r) => !r.vendorId && !r.supplier).length };
 }
 
 /** Imports made so far, newest first: [{ batchId, file, at, count, ids, from, to }]. */

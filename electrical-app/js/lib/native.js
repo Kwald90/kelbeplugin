@@ -18,6 +18,12 @@ export function isNativeApp() {
   try { return !!cap()?.isNativePlatform?.(); } catch { return false; }
 }
 
+/**
+ * False in the iOS app: Apple doesn't allow buying, or links to buying, a Fishtape plan outside its own
+ * purchases (App Store guideline 3.1), so the app shows the company's plan and sells nothing.
+ */
+export const sellsPlans = () => !isNativeApp();
+
 function plugin(name) {
   const p = cap()?.Plugins?.[name];
   if (!p) throw new Error(`This version of the app is missing the ${name} plugin.`);

@@ -3,6 +3,7 @@
 import { api } from '../session.js';
 import { isOpenJob, jobLabel, rankJobs } from './job-focus.js';
 import { pickJobSheet } from './day-timeline.js';
+import { FEATURE_PLAN } from '../plans.js';
 import { vendorName } from './purchasing.js';
 import { STOCK } from './parts-review.js';
 import { buildParts, convertPrice, fmtUnitPrice, normPart, suggestItems, supplierFamily, unitCost, unitLabel, withSupplierPart } from './parts.js';
@@ -22,6 +23,11 @@ export function ensurePartsStyles() {
 
 /** Signed in to a company (the demo and a device that never signed in have no server to read files). */
 export const online = (ctx) => Boolean(ctx.auth?.synced);
+/** Does the plan (with anything HQ added) have this feature? Everything is open in the demo. */
+export function planHas(ctx, feature) {
+  const ent = ctx.auth?.synced ? ctx.app?.session?.me?.entitlements : null;
+  return !ent || !Object.hasOwn(FEATURE_PLAN, feature) || (ent.features || []).includes(feature);
+}
 export const canEdit = (ctx) => ctx.auth.can('invoices');
 
 export const vendorNames = (store) => new Map(store.list('vendors').map((v) => [v.id, vendorName(v)]));

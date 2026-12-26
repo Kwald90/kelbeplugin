@@ -215,7 +215,7 @@ export function termsFields(settings) {
 }
 
 /** Days to pay: the client's terms, else the job's contract terms, else 14. */
-const termsDays = (client, job) => [client?.credit?.termsDays, job?.contract?.paymentTermsDays].find((v) => Number.isInteger(v) && v >= 0) ?? 14;
+export const termsDays = (client, job) => [client?.credit?.termsDays, job?.contract?.paymentTermsDays].find((v) => Number.isInteger(v) && v >= 0) ?? 14;
 
 /** Warn when a client is over its credit limit (4.6). */
 function limitWarning(ctx, clientId) {
@@ -225,6 +225,13 @@ function limitWarning(ctx, clientId) {
   if (!Number.isInteger(limit)) return;
   const exposure = R.creditExposure(client, { invoices: store.list('invoices'), payments: store.list('payments') });
   if (exposure > limit) ui.toast(`${client.name} is over its credit limit (${moneyFormatter(store.settings())(exposure, { whole: true })} owed or held against ${moneyFormatter(store.settings())(limit, { whole: true })}).`, 'error', 7000);
+}
+
+/** What a time-and-material invoice, or one made from bought parts, bills. */
+function tmText(inv) {
+  const n = (k) => (inv.tm[k] || []).length, bought = n('billLineIds') + n('historyLineIds');
+  if (inv.billingMode !== 'tm' && bought) return `${plural(bought, 'purchase')} from Parts & prices${inv.tm.markupPct ? ` at cost plus ${inv.tm.markupPct}%` : ''}. Voiding frees them to bill again.`;
+  return `${billingLabel('tm')}: ${plural(n('timeEntryIds'), 'time entry', 'time entries')}, ${n('stockMoveIds') + n('materialRequestIds') + bought} material record(s)${inv.tm.from || inv.tm.to ? `, ${inv.tm.from || '…'} to ${inv.tm.to || '…'}` : ''}. Voiding frees them to bill again.`;
 }
 
 // ---------- new ----------
@@ -426,7 +433,8 @@ function renderDetail(root, ctx, id) {
     fieldEl({ label: 'Due date', name: 'dueDate', type: 'date', value: doc.dueDate }, (v) => { doc.dueDate = v; }),
     taxNodes, noTax);
   const notes = fieldEl({ label: 'Notes shown on the invoice', name: 'notes', type: 'textarea', value: doc.notes, span: true }, (v) => { doc.notes = v; });
-  const editor = lineEditor({ doc, store, onChange: changed, readOnly: readOnly || ['holdback-release', 'interest'].includes(kind) });
+  const editor = lineEditor({ doc, store, onChange: changed, readOnly: readOnly || ['holdback-release', 'interest'].includes(kind),
+    more: ctx.on('parts') && store.count('bills') + store.count('priceHistory') ? [{ label: 'Parts bought', icon: 'truck', onClick: async (add) => (await import('../lib/parts-charge-ui.js')).pickBought(ctx, { job: job(), onPick: add }) }] : [] });
   const totals = totalsPanel(doc, { showMarkup: false, paidCents: paid, money });
   const refreshPaid = () => totals.update(doc);
   const job = () => (doc.jobId ? store.get('jobs', doc.jobId) : null);
@@ -472,7 +480,7 @@ function renderDetail(root, ctx, id) {
         // A change the server refused (holdback_invalid, tax_off_invalid, exemption_required...): shown where it happened.
         ...rejected.map((q) => h('p', { class: 'money-warn', dataset: { rejected: q.error?.code || 'rejected' } },
           ui.icon('alert', 14), ` Not saved on the server: ${q.error?.message || 'refused'}${q.error?.details?.line != null ? ` (line ${q.error.details.line + 1})` : ''}`)),
-        cur.tm ? h('div', { class: 'status-meta', dataset: { tmInvoice: '1' } }, `${billingLabel('tm')}: ${(cur.tm.timeEntryIds || []).length} time entr${(cur.tm.timeEntryIds || []).length === 1 ? 'y' : 'ies'}, ${(cur.tm.stockMoveIds || []).length + (cur.tm.materialRequestIds || []).length} material record(s)${cur.tm.from || cur.tm.to ? `, ${cur.tm.from || '…'} to ${cur.tm.to || '…'}` : ''}. Voiding frees them to bill again.`) : null,
+        cur.tm ? h('div', { class: 'status-meta', dataset: { tmInvoice: '1' } }, tmText(cur)) : null,
         cur.status === 'draft' ? lookupAction(ctx, { entity: 'invoices', clientId: cur.clientId }) : null),
     }));
 

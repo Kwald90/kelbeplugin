@@ -13,6 +13,7 @@ import { PLANS, planFor } from '../plans.js';
 import { BRAND } from '../brand.js';
 import { getUnits } from '../lib/units.js';
 import { formGroup, infoNote } from '../lib/admin-ui.js';
+import { sellsPlans } from '../lib/native.js';
 
 const { h } = ui;
 /** Replace an element's children; null/false/arrays handled like h() (replaceChildren would print "null"). */
@@ -488,8 +489,8 @@ export function upgradeCard(mod, { auth, hasData, onView, entitlements }) {
     h('section', { class: 'card upgrade-card' },
       h('div', { class: 'ico' }, ui.icon('lock', 24)),
       h('h2', null, plan ? `${mod.title} is part of ${plan.name}` : `${mod.title} is not in your plan`),
-      h('p', { class: 'muted' }, `Your company is on ${current}. ${plan?.blurb ? `${plan.name}: ${plan.blurb.replace(/\.?$/, '.')}` : ''}`),
-      admin
+      h('p', { class: 'muted' }, `Your company is on ${current}.${plan?.blurb && sellsPlans() ? ` ${plan.name}: ${plan.blurb.replace(/\.?$/, '.')}` : ''}`),
+      !sellsPlans() ? null : admin
         ? h('div', { class: 'row' }, ui.button(enterprise ? "Let's talk" : `See ${plan?.name || 'plans'}`, { variant: 'primary', icon: enterprise ? 'mail' : 'star', href: enterprise ? '#/billing?plan=enterprise' : `#/billing?plan=${need || ''}` }))
         : h('p', { class: 'muted' }, 'Ask an owner or admin to upgrade.'),
       hasData ? h('div', { class: 'stack upgrade-read' },
@@ -501,7 +502,7 @@ export function readOnlyBanner(mod) {
   const plan = PLANS[planFor(mod.id)];
   return h('div', { class: 'readonly-banner no-print', role: 'note' }, ui.icon('lock', 16),
     h('span', null, `Read-only: ${mod.title} is part of ${plan?.name || 'a higher plan'}. Changes you make here will not be saved to the server.`),
-    h('a', { href: '#/billing' }, 'Upgrade'));
+    sellsPlans() ? h('a', { href: '#/billing' }, 'Upgrade') : null);
 }
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@
 // No DOM work at import time: the public pricing page imports FEATURE_LABELS from here.
 import { PLANS, PLAN_IDS, FEATURE_PLAN, priceCents, periodOf, extraUserCents, planRank } from '../plans.js';
 import { apiFetch } from '../session.js';
-import { openExternal } from '../lib/native.js';
+import { openExternal, sellsPlans } from '../lib/native.js';
 import { trialDaysLeft } from '../lib/trial.js';
 
 /** Plain names for plans.js feature keys (pricing page and this screen). */
@@ -69,7 +69,7 @@ export default {
         info = await call('/api/v1/billing');
         draw();
         // #/billing?plan=<id> (the upgrade card's link) opens that plan.
-        if (!shownPlan && query.plan && PLANS[query.plan]) { shownPlan = true; planSheet(query.plan); }
+        if (sellsPlans() && !shownPlan && query.plan && PLANS[query.plan]) { shownPlan = true; planSheet(query.plan); }
       } catch (e) {
         ui.clear(body);
         if (e.status === 401 || e.code === 'mfa_required' || e.code === 'mfa_enrolment_required') {
@@ -84,6 +84,12 @@ export default {
 
     /** The plan on top: trial, payment problem or the subscription, with the one action it needs. */
     function statusCardFor(i) {
+      if (!sellsPlans()) {
+        const left = i.onTrial && i.trialEndsAt ? (new Date(i.trialEndsAt) > new Date() ? trialDaysLeft(i) : -1) : null;
+        return ui.statusCard({ tone: i.graceEndsAt ? 'warning' : 'info', icon: 'star', eyebrow: 'Your plan', title: i.planName,
+          meta: i.graceEndsAt ? 'There is a problem with your company\'s account. Contact Fishtape support.'
+            : left == null ? 'Set up for your whole company.' : left >= 0 ? `Trial: ${left} day${left === 1 ? '' : 's'} left` : 'Your trial has ended.' });
+      }
       if (i.graceEndsAt) {
         return ui.statusCard({ tone: 'danger', icon: 'alert', eyebrow: i.planName, title: 'Your last payment failed',
           meta: `Update your card before ${ui.fmtDate(i.graceEndsAt)} to keep ${i.planName}. After that the account drops to ${PLANS.starter.name} (your data stays).`,
@@ -106,6 +112,16 @@ export default {
     function draw() {
       ui.clear(body);
       const i = info;
+      if (!sellsPlans()) {
+        const has = (i.features || []).filter((f) => FEATURE_LABELS[f] && f !== 'billing');
+        body.append(statusCardFor(i),
+          ui.listGroup({ header: 'Your account', footer: 'Your company\'s plan can\'t be changed in this app.' },
+            ui.listRow({ icon: 'users', tone: 'blue', title: 'Users', value: `${i.seats.used}${i.seats.included != null ? ` of ${i.seats.included}` : ''}` }),
+            i.currentPeriodEnd ? ui.listRow({ icon: 'calendar', tone: 'red', title: 'Renews', value: ui.fmtDate(i.currentPeriodEnd) }) : null),
+          ui.listGroup({ header: 'What your plan includes' },
+            has.map((f) => ui.listRow({ leading: h('span', { class: 'billing-check', 'aria-hidden': 'true' }, ui.icon('check', 16)), title: FEATURE_LABELS[f], multiline: true }))));
+        return;
+      }
       const seatsOff = i.hasSubscription && i.seats.billed != null && (i.seats.included ?? 0) + i.seats.extra !== i.seats.billed;
       body.append(
         statusCardFor(i),

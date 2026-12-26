@@ -8,6 +8,7 @@ import { formatMoney } from '../lib/money.js';
 import { getUnits } from '../lib/units.js';
 import * as kit from '../ui.js';
 import { switchRow } from '../lib/admin-ui.js';
+import { sellsPlans } from '../lib/native.js';
 
 const SPARK = '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>';
 const TABS = [
@@ -75,7 +76,7 @@ function problemFor(status, mode = 'assistant') {
     return { title: 'The assistant is not available', text: e.message };
   }
   const feature = mode === 'cec' ? status.features.cec : status.features.assistant;
-  if (!feature) return { title: 'Part of the Business plan', text: 'The assistant, CEC helper and background agents come with Business. An owner can upgrade from Settings.', lock: true };
+  if (!feature) return { title: 'Part of the Business plan', text: 'The assistant, CEC helper and background agents come with Business.' + (sellsPlans() ? ' An owner can upgrade from Settings.' : ''), lock: true };
   if (status.provider === 'gemini') {
     if (!status.gemini?.available) return { title: 'Gemini is not configured', text: 'This company is set to run the assistant on Google Gemini, but no Gemini API key is set yet. An administrator sets it in HQ → Platform keys.' };
   } else if (!status.connected) {

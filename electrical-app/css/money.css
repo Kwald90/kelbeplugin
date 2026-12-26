@@ -60,6 +60,7 @@
 .doc-preview { background: var(--surface-2); padding: var(--s4); border-radius: var(--r-md); }
 .doc-sheet { background: #fff; color: #1c1b19; padding: 40px; border-radius: 4px; box-shadow: var(--shadow-card); font-size: 13px; line-height: 18px; max-width: 800px; margin: 0 auto; }
 .doc-top { display: flex; justify-content: space-between; gap: 24px; border-bottom: 3px solid #f5b301; padding-bottom: 16px; margin-bottom: 20px; }
+.doc-logo { display: block; max-width: 180px; max-height: 64px; margin: 0 0 8px; object-fit: contain; object-position: left center; }
 .doc-brand { font-size: 22px; line-height: 28px; font-weight: 800; letter-spacing: -0.02em; }
 .doc-title { text-align: right; }
 .doc-kind { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: #5f5a51; }

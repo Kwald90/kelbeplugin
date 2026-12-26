@@ -7,7 +7,7 @@
 //   electrician on a phone: no Parts & prices, and no cost on the device.
 //
 //   cd server && npm ci
-//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir]
+//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects]   (one half, to run both at once)
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
+const PART = ['invoices', 'projects'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -41,7 +42,7 @@ const { createValidator } = await mod('src/schemas.js');
 const { createMailStore } = await mod('src/email/storage.js');
 const { importSupplierEmail } = await mod('src/services/supplier-mail.js');
 const { setAnthropicClientFactory } = await mod('src/ai/client.js');
-const { INVOICES, scanPdf } = await mod('test/support/supplier-invoices.js');
+const { INVOICES, monthPdf, scanPdf, usPdf } = await mod('test/support/supplier-invoices.js');
 const { invoicePdf } = await mod('test/support/pdf.js');
 const { buildXlsx } = await import(pathToFileURL(join(APPDIR, 'js/lib/xlsx.js')).href);
 
@@ -315,6 +316,7 @@ try {
   const sam = await openPage('sam-phone', { width: 390, height: 844, mobile: true });
   pages.push(own, sam);
 
+  if (PART !== 'projects') {
   await step('owner on the lowest plan has Parts & prices', async () => {
     await signInOwner(own, people.owner);
     await synced(own);
@@ -426,7 +428,7 @@ try {
     await has(own, /EECOL Electric/, 'the supplier');
     await own.shot('11-import');
     await tap(own, 'Bring in 7 purchases');
-    await own.waitFor('location.hash === "#/parts/prices"', 'the prices');
+    await own.waitFor('location.hash === "#/parts/overview"', 'the overview');
     await synced(own);
     const n = await row("SELECT count(*)::int AS n FROM price_history WHERE tenant_id = $1 AND deleted_at IS NULL", [tg]);
     if (n[0].n !== 1) throw new Error(J(n));
@@ -543,12 +545,12 @@ try {
       await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
       const n = dark ? '5' : '4';
-      for (const [i, [hash, re]] of [['#/parts', /Add a supplier invoice/], ['#/parts/prices', /BREAKER/], ['#/parts/changes', /Went up/i], ['#/parts/jobs', /J-9002/], ['#/parts/jobs/job-b', /Parts used/i], ['#/parts/setup', /By email/i], [`#/parts/item/${encodeURIComponent(itemKey)}`, /Every purchase/i]].entries()) {
+      for (const [i, [hash, re]] of [['#/parts', /Add a supplier invoice/], ['#/parts/overview', /By supplier/i], ['#/parts/prices', /BREAKER/], ['#/parts/changes', /Went up/i], ['#/parts/jobs', /J-9002/], ['#/parts/jobs/job-b', /Parts used/i], ['#/parts/setup', /By email/i], [`#/parts/item/${encodeURIComponent(itemKey)}`, /Every purchase/i]].entries()) {
         await go(own, hash); await has(own, re, hash); await sleep(400); await noOverflow(own, hash); await own.shot(`${n}${i}-phone${dark ? '-dark' : ''}`);
       }
-      await openWaiting(own, 'PW-9001'); await noOverflow(own, 'the invoice'); await own.shot(`${n}8-phone-review`);
+      await openWaiting(own, 'PW-9001'); await noOverflow(own, 'the invoice'); await own.shot(`${n}9-phone-review`);
       await own.evaluate('[...document.querySelectorAll(".pt-seg .segment")].at(-1).click(); true');
-      await own.waitFor('!!document.querySelector(".pt-paper canvas")', 'the page on a phone'); await own.shot(`${n}9-phone-paper`);
+      await own.waitFor('!!document.querySelector(".pt-paper canvas")', 'the page on a phone'); await own.shot(`${n}a-phone-paper`);
     }
   });
 
@@ -560,6 +562,115 @@ try {
     const c = await sam.evaluate('({ b: kelbe.store.count("bills"), v: kelbe.store.count("vendors"), h: kelbe.store.count("priceHistory") })');
     if (c.b || c.v || c.h) throw new Error(`on the phone: ${J(c)}`);
   });
+  }
+
+  // ---------- the business side: a workbook with projects, the overview, billing the customer, a copy on a drive ----------
+  if (PART !== 'invoices') {
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await step('a plan with jobs and invoices', async () => {
+    await superDb.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [tg]);
+    if (PART === 'projects') await signInOwner(own, people.owner); else { await own.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await own.send('Emulation.setEmulatedMedia', { features: [] }); await own.goto('/?again=1#/parts'); }
+    await own.waitFor('kelbe.sync?.status().state === "synced"', 'signed in', 30000);
+    await own.evaluate(`kelbe.store.saveSettings({ company: { ...kelbe.store.settings().company, name: 'Sample Electric', logo: ${J(PNG)} } }); true`);
+  });
+
+  await step('someone’s own workbook: projects become jobs, a backup tab doesn’t count twice', async () => {
+    const heads = ['PartNumber', 'Description', 'Quantity', 'UnitPrice', 'PricingUnit', 'LineTotal', 'InvoiceDate', 'PO', 'InvoiceNumber', 'Vendor', 'Project'];
+    const stuff = [['LB-10', '1 IN PVC LB CONDULET', 6.4, 'E'], ['NMD14-2', 'NMD90 14/2 WHITE', 1050, 'KM'], ['BR-20', 'BREAKER 20A 1P', 14.2, 'E'], ['STRAP-1', 'STRAP PVC 1 IN', 62, 'C'], ['PNL-40', 'PANEL 40 CCT 200A MAIN', 398, 'E']];
+    const per = { E: 1, C: 100, KM: 1000 }, projects = ['Barn reno', 'Service upgrade', 'Shop', 'Cement shed', 'House 2026', 'General repair', 'Tools', 'Yard lights', 'Well pump', 'Garage', ''], out = [];
+    for (let i = 0; i < 132; i++) { const [p, d, price, u] = stuff[i % 5], q = [3, 75, 2, 100, 1][i % 5], up = Math.round(price * (1 + Math.floor(i / 30) * 0.04) * 100) / 100; out.push([p, d, q, up, u, Math.round((q * up * 100) / per[u]) / 100, `${2025 + Math.floor(i / 66)}-${String((Math.floor(i / 5.5) % 12) + 1).padStart(2, '0')}-${String((i % 27) + 1).padStart(2, '0')}`, 'SHOP', `WP ${1000 + Math.floor(i / 3)}`, i % 4 ? 'Prairie Supply' : 'Lakehead Electrical', projects[Math.min((i * 7 + Math.floor(i / 11)) % 11, (i * 5) % 11)]]); }
+    const tab = (name, rows) => ({ name, rows: rows.map((r) => ({ cells: r.map((v) => (v === '' ? null : { v })) })) });
+    const book = put('My parts.xlsx', buildXlsx({ sheets: [tab('PurchaseHistory_Backup', [heads, ...out.slice(0, 120)]), tab('Purchase History', [heads, ...out])] }));
+    await go(own, '#/parts/import');
+    await choose(own, 'Choose file', [book]);
+    await has(own, /Projects in the file/, 'the projects');
+    await has(own, /The same purchases as/, 'the backup tab is off');
+    await own.shot('60-workbook'); await own.evaluate('document.querySelector("[data-add-jobs]")?.scrollIntoView({ block: "center" }); true'); await own.shot('61-workbook-projects');
+    await tap(own, 'Bring in 132 purchases');
+    await own.waitFor('location.hash === "#/parts/overview"', 'the overview');
+    await synced(own);
+    const made = await row("SELECT data->>'title' AS t FROM jobs WHERE tenant_id = $1 AND data->>'notes' LIKE 'From My parts%'", [tg]);
+    const sup = await row("SELECT count(*)::int AS n FROM vendors WHERE tenant_id = $1 AND data->>'name' IN ('Prairie Supply', 'Lakehead Electrical')", [tg]);
+    const [{ total }] = await row("SELECT sum((r->>'amountCents')::int)::int AS total FROM price_history, jsonb_array_elements(data->'rows') r WHERE tenant_id = $1 AND data->>'file' = 'My parts.xlsx'", [tg]);
+    const want = Math.round(out.reduce((s, r) => s + r[5] * 100, 0));
+    if (sup[0].n !== 2 || total !== want || !made.some((x) => x.t === 'Barn reno')) throw new Error(J({ made, sup, total, want }));
+    return `${made.length} projects became jobs`;
+  });
+
+  await step('the overview: totals, months, projects, suppliers, in the light and the dark, on a phone', async () => {
+    await own.evaluate('localStorage.setItem("ft.parts.period", "all"); true'); await go(own, '#/parts'); await go(own, '#/parts/overview');
+    const drawn = '[...document.querySelectorAll(".pt-over [data-chart]")].length === 3 && [...document.querySelectorAll(".pt-over [data-chart]")].every((c) => c.querySelector("svg path"))';
+    await own.evaluate('(() => { const s = document.querySelector("select[aria-label=Period]"); s.value = "all"; s.dispatchEvent(new Event("change")); return true; })()');
+    await own.waitFor(drawn, 'three charts'); await sleep(500);
+    await noOverflow(own, 'the overview'); await own.shot('62-overview');
+    await own.evaluate('document.querySelector(".pt-over-grid").scrollIntoView(); true'); await sleep(200); await own.shot('63-overview-lower');
+    const t = await main(own); for (const w of ['Barn reno', 'Prairie Supply', 'On no project', 'Most spent on']) if (!new RegExp(w, 'i').test(t)) throw new Error(`missing ${w}`);
+    await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }); await sleep(300); await own.waitFor(drawn, 'three charts in the dark'); await sleep(500); await own.shot('64-overview-dark');
+    await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500); await own.waitFor(drawn, 'three charts on a phone'); await sleep(400); await noOverflow(own, 'the overview on a phone'); await own.shot('65-overview-phone');
+    await own.evaluate('document.querySelector(".pt-over-grid").scrollIntoView(); true'); await sleep(200); await own.shot('66-overview-phone-lower');
+    await own.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  });
+
+  await step('bill the customer for a project at cost plus 25%, once', async () => {
+    const id = await own.evaluate('kelbe.store.list("jobs").find((j) => j.title === "Barn reno").id');
+    await own.evaluate('kelbe.store.add("clients", { name: "Pat Sample", type: "residential", address: "1 Test Rd", email: "", phone: "", notes: "", tags: [] }); true');
+    await go(own, `#/parts/jobs/${id}`); await has(own, /Parts used/i, 'the project'); await own.shot('67-project');
+    await tap(own, 'Bill the customer'); await has(own, /Customer pays/i, 'the billing page');
+    await own.fill('main input[name=markup]', '25');
+    const paid = await own.evaluate('kelbe.store.list("priceHistory").flatMap((h) => h.rows).filter((r) => r.jobId === ' + J(id) + ').reduce((s, r) => s + r.amountCents, 0)');
+    await tap(own, 'Pick the customer'); await sheetHas(own, /Pat Sample/, 'the customers'); await tap(own, 'Pat Sample', TOP); await sleep(300); await noOverflow(own, 'the billing page'); await own.shot('68-charge');
+    await tap(own, 'Make the invoice'); await own.waitFor('/^#\\/invoices\\/./.test(location.hash)', 'the draft', 15000); await has(own, /Parts & prices at cost plus 25%/, 'what it bills'); await own.shot('69-invoice');
+    const inv = await own.evaluate('kelbe.store.get("invoices", decodeURIComponent(location.hash.split("/")[2]))');
+    const sum = inv.lines.reduce((s, l) => s + Math.round(l.qty * l.unitCents), 0);
+    if (Math.abs(sum - paid * 1.25) > paid * 0.0063 + 2) throw new Error(`billed ${sum} for ${paid}`);
+    await synced(own);
+    const [saved] = await row("SELECT data FROM invoices WHERE tenant_id = $1 AND id = $2", [tg, inv.id]);
+    if (saved?.data.tm?.historyLineIds?.length !== inv.tm.historyLineIds.length) throw new Error('the server has no marks');
+    await tap(own, 'Parts bought'); await sheetHas(own, /At the last price you paid/, 'the parts'); await own.fill('input[type=search]', 'pvc lb', 'document.querySelectorAll(".sheet")[document.querySelectorAll(".sheet").length - 1]'); await sleep(300); await own.shot('70-parts-bought');
+    await own.evaluate('[...document.querySelectorAll("[data-bought]")].at(-1).click(); true'); await own.click('Done', TOP); await sleep(700);
+    if (await own.evaluate(`kelbe.store.get("invoices", ${J(inv.id)}).lines.length`) !== inv.lines.length + 1) throw new Error('the part was not added');
+    await tap(own, 'Preview').catch(() => tap(own, 'Print')); await own.waitFor('!!document.querySelector(".doc-sheet .doc-logo")', 'the logo on the invoice'); await own.shot('71-printed');
+    await own.evaluate('document.querySelector(".sheet .doc-preview") && [...document.querySelectorAll(".sheet button")].find((b) => b.textContent.trim() === "Close")?.click(); true');
+    await go(own, `#/parts/charge/${id}`); await has(own, /Everything here is billed/, 'not twice');
+    return `$${(paid / 100).toFixed(2)} became $${(sum / 100).toFixed(2)}`;
+  });
+
+  await step('a file with several invoices, and one in US dollars', async () => {
+    await go(own, '#/parts');
+    const before = await own.evaluate('document.querySelectorAll("[data-invoice]").length');
+    await choose(own, 'Choose files', [put('December.pdf', monthPdf()), put('Desert Controls.pdf', usPdf())]);
+    await own.waitFor(`document.querySelectorAll("[data-invoice]").length > ${before} + 2 && !/Reading/.test(document.querySelector("[data-inbox]").innerText)`, 'more invoices than files', 30000);
+    await sleep(400); await own.shot('72-several');
+    const usRow = await own.evaluate('[...document.querySelectorAll("[data-invoice]")].find((r) => /US ?\\$/.test(r.innerText))?.dataset.invoice || null');
+    if (!usRow) throw new Error('no US invoice on the list');
+    await go(own, `#/parts/invoices/${usRow}`); await own.waitFor('!!document.querySelector(".pt-paper canvas")', 'the page'); await has(own, /US dollars/i, 'the currency'); await own.shot('73-us');
+  });
+
+  await step('file all, then a copy on the company’s own drive', async () => {
+    await go(own, '#/parts'); if (PART === 'projects') await choose(own, 'Choose files', [A, B]); await has(own, /Ready to file/i, 'ready ones', 20000); await sleep(300); await tap(own, 'File'); await sleep(500);
+    await own.evaluate('[...document.querySelectorAll(".dialog button, .sheet button")].filter((b) => /^File/.test(b.textContent.trim())).at(-1)?.click(); true');
+    for (let i = 0; i < 60 && !(await bills()).length; i++) await sleep(250);
+    if (!(await bills()).length) throw new Error('nothing filed'); await synced(own);
+    // The browser's own private folder stands in for the drive: the same kind of handle.
+    await own.evaluate('window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("My SSD", { create: true }); true');
+    await go(own, '#/parts/setup'); await has(own, /A copy on your own drive/i, 'the setting');
+    await tap(own, 'Pick a folder or a portable drive'); await has(own, /Up to date/, 'copied', 30000);
+    await own.evaluate('[...document.querySelectorAll("[data-copy]")][0].scrollIntoView({ block: "center" }); true'); await own.shot('74-copy');
+    const files = await own.evaluate(`(async () => { const out = []; const walk = async (d, at) => { for await (const e of d.values()) { if (e.kind === 'directory') await walk(e, at + e.name + '/'); else out.push(at + e.name + ' ' + (await e.getFile()).size); } }; await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('My SSD'), ''); return out.sort(); })()`);
+    if (!files.some((f) => /^Parts and prices\.xlsx \d{4,}/.test(f)) || !files.some((f) => /^Invoices\/\d{4}\/[^/]+\/\d{4}-\d\d-\d\d .+\.pdf \d{3,}/.test(f))) throw new Error(J(files));
+    return `${files.length} files, such as ${files[0]}`;
+  });
+  await step('the iPhone app shows the plan and sells nothing (App Store guideline 3.1)', async () => {
+    await go(own, '#/parts');
+    await own.evaluate('window.__fetch = window.fetch; window.fetch = (u, o = {}) => window.__fetch(u, { ...o, credentials: "include" }); window.Capacitor = { isNativePlatform: () => true, Plugins: {} }; true');
+    await go(own, '#/billing'); await has(own, /What your plan includes/i, 'the plan'); await own.shot('75-plan-in-the-app');
+    const text = await own.evaluate('document.querySelector(".billing-page").innerText');
+    if (/\$|upgrade|choose|stripe|let's talk/i.test(text)) throw new Error(text.slice(0, 400));
+    await own.evaluate('window.fetch = window.__fetch; delete window.Capacitor; true');
+    await go(own, '#/parts'); await go(own, '#/billing'); await has(own, /Prices in CAD/i, 'the web still sells plans'); await own.shot('76-plans-on-the-web');
+  });
+  }
 } catch {
   exitCode = 1;
 } finally {

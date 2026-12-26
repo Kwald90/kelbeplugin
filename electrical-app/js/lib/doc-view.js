@@ -77,7 +77,7 @@ function taxOffLabel(l) {
  * interest lines are read-only here (they come from their own screens); they can still be removed
  * from a draft. Out-of-pocket lines keep their kind and tax.
  */
-export function lineEditor({ doc, store, onChange, readOnly = false }) {
+export function lineEditor({ doc, store, onChange, readOnly = false, more = [] }) {
   doc.lines = doc.lines || [];
   const money = moneyFormatter(store.settings());
   const wrap = h('div', { class: 'lines' });
@@ -158,6 +158,8 @@ export function lineEditor({ doc, store, onChange, readOnly = false }) {
       doc.lines.push({ itemId: it.id, description: it.name, qty: 1, unitCents: it.priceCents, labourHours: it.labourHours || 0, kind: 'material' });
       changed(true);
     }) }),
+    // Other places lines come from: [{ label, icon, onClick(add) }], add(line) puts one in.
+    ...more.map((m) => button(m.label, { icon: m.icon, size: 'sm', onClick: () => m.onClick((l) => { doc.lines.push(l); changed(true); }) })),
     button('Custom line', { icon: 'plus', size: 'sm', onClick: () => {
       doc.lines.push({ itemId: null, description: '', qty: 1, unitCents: 0, labourHours: 0, kind: 'other' });
       changed(true);
@@ -632,6 +634,8 @@ export function documentNode({ kind, doc, store, paidCents = null, extra }) {
   return h('article', { class: 'doc-sheet' },
     h('header', { class: 'doc-top' },
       h('div', null,
+        // Only a picture kept in the settings: never one fetched from somewhere else.
+        /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(co.logo || '') ? h('img', { class: 'doc-logo', src: co.logo, alt: '' }) : null,
         h('div', { class: 'doc-brand' }, co.name || 'Company'),
         h('div', { class: 'doc-small' }, [co.address, co.phone, co.email].filter(Boolean).join(' · ')),
         co.licenceNo ? h('div', { class: 'doc-small' }, `Licence ${co.licenceNo}`) : null,

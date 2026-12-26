@@ -82,7 +82,6 @@ membership/service plans (recurring Stripe).
 - **K** Domain: confirm the spelling registered (fishtapehq.com vs fishtapewq.com) and point DNS (`app.`, `hq.`, `status.`).
 - **K** Real tier prices (placeholders in `electrical-app/js/plans.js`), the failed-payment grace period (7 days now), the trial length (14 days now, `TRIAL_DAYS`) and the deleted-company grace (30 days now).
 - **K** Self-serve sign-up: is the $1 deposit refunded when someone cancels during the trial (today it stays as a credit on their Stripe customer)? Keep an abandoned sign-up's email for follow-up, or wipe it at expiry (today: wiped)? GST/HST on the deposit? Run `node scripts/stripe-setup.js` to create `fishtape_signup_deposit_cad`, and add the `checkout.session.expired`/`async_payment_*` events to the platform webhook.
-- **K** App Store guideline 3.1: selling Fishtape plans through Stripe inside the iOS app risks rejection. Recommended: in the app, Billing shows the plan and says "manage your plan at fishtapehq.com" with no buy buttons; purchases happen on the web. Options in `docs/mobile/README.md`.
 - **K** When a subscription is cancelled or unpaid past grace: free Starter (current behaviour) or suspend the company?
 - **K** Charge GST/HST on Fishtape subscriptions through Stripe Tax, or another way? Needs a GST/HST registration for Fishtape itself.
 - **K** TG Electrical's province, GST/HST number and ECRA/ESA numbers.
@@ -131,7 +130,6 @@ membership/service plans (recurring Stripe).
 - **dev** CEC Table 14 (other occupancies) not built: no reliable source found.
 - **dev** Client portal (homeowners/GCs view, sign and pay) once integrations are live.
 - **dev** QuickBooks Online two-way sync: built from [the contract](integrations/quickbooks.md) and running against the fake QuickBooks server until Intuit keys exist (see "QuickBooks Online" below). The CSV export at `#/import/export` stays for Starter (formats in `docs/code/imports.md`).
-- **dev** Print the company logo (`settings.company.logo`, set in Settings and onboarding) on estimates and invoices (`js/lib/doc-view.js`).
 - **dev** Imports: undo only on the device that ran it (batches in local meta); a server-side import job for files over 20,000 rows; VERIFY QuickBooks export headers and CA tax code names with a real QuickBooks file.
 - **dev** Notifications: jobs assigned, time to approve and expiring items are worked out on each device; move them server-side (notify() on job/time writes) so the daily email includes them.
 - **dev** Production nginx: serve `site/` (pricing, Enterprise form) on the marketing domain once it's confirmed, and the status page on `status.` (today it returns the status JSON).
