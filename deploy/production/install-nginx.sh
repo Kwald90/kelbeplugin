@@ -53,13 +53,12 @@ render_container_site() { # src -> stdout
       gsub(/[ \t]*http2 on;\n/, "", s)
       gsub(/[ \t]*include \/etc\/nginx\/snippets\/fishtape-tls\.conf;\n/, "", s)
       gsub(/X-Forwarded-Proto \$scheme;/, "X-Forwarded-Proto https;", s)
-      # nginx only sees http on 8443, so its own redirects (rewrite, trailing slash) would point at
-      # http://host:8443/..., which nobody can reach. Relative Location headers keep the visitor
-      # on the https name they used.
-      s = gensub(/\n([ \t]*)server_name ([^;\n]*);\n/, "\n\\1server_name \\2;\n\\1absolute_redirect off;\n", "g", s)
       return s
     }
-  ' "$1"
+  ' "$1" | sed -E 's/^([ \t]*)server_name [^;]*;$/&\n\1absolute_redirect off;/'
+  # nginx only sees http on 8443, so its own redirects (rewrite, trailing slash) would point at
+  # http://host:8443/..., which nobody can reach. Relative Location headers keep the visitor on the
+  # https name they used. (sed, not gawk's gensub: mawk on Debian and Ubuntu has none.)
 }
 # The rendered site, then the box's own extra.d/*.conf in name order.
 render_container_all() { # src conf_dir -> stdout

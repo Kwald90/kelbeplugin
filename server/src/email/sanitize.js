@@ -1,4 +1,4 @@
-// HTML sanitizer for mail. Received HTML is never trusted: it is parsed with parse5 (8.0.1,
+// HTML sanitizer for mail. Received HTML is never trusted: it is parsed with parse5 (8.1.1,
 // pinned; the WHATWG-conformant parser jsdom uses, so it builds the same tree a browser would)
 // and written out again from an allow-list. Anything not on the list is dropped; text and
 // attribute values are always re-escaped, so nothing the sender wrote is copied through raw.

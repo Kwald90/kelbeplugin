@@ -79,7 +79,7 @@ better sanitizer protects old mail too. Sent system email rows are still purged 
   unsigned, forged, altered, too old or too new requests get 403. Each event applies once.
 - **MIME**: postal-mime 2.7.6 (pinned; no dependencies, by the Nodemailer author, nesting and
   header-size limits). File names are cleaned; at most 100 attachments; files get random names.
-- **HTML**: parsed with parse5 8.0.1 (pinned, the WHATWG parser) and rebuilt from an allow-list:
+- **HTML**: parsed with parse5 8.1.1 (pinned, the WHATWG parser) and rebuilt from an allow-list:
   no scripts, frames, forms, SVG/MathML, event handlers or `javascript:` URLs; links get
   `target=_blank rel="noopener noreferrer nofollow"`; CSS only from an allow-list of properties
   with no `url()`, `expression`, `@import` or `position:fixed`. Tested against an XSS corpus

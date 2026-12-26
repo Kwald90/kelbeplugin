@@ -162,8 +162,8 @@ describe('set-env.sh', { skip }, () => {
 });
 
 const containerSkip = (process.platform === 'win32' && !process.env.MSYSTEM)
-  || spawnSync('bash', ['-c', 'command -v gawk cmp comm mktemp'], { encoding: 'utf8' }).status !== 0
-  ? 'needs bash with gawk, cmp and comm (Linux, or Git Bash on Windows)' : false;
+  || spawnSync('bash', ['-c', 'command -v awk && command -v cmp && command -v comm && command -v mktemp'], { encoding: 'utf8' }).status !== 0
+  ? 'needs bash with awk, cmp and comm (Linux, or Git Bash on Windows)' : false;
 
 describe('install-nginx.sh in container mode keeps the other apps of a shared nginx', { skip: containerSkip }, () => {
   let sb, script, conf, env;
