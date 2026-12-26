@@ -25,6 +25,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   and moved together after filing too. Setup has a switch for how new invoices open, which the office may change. A PO that
   names no job now follows the last invoice with the same PO. The AI switches in Setup no longer look usable to people whose
   change the server refuses. No migration. v0.33.1.
+  Live in production 2026-12-26 (`f67cb1bf6`), exposure gate passed on every host; TestFlight 1.0 (20261226.1825).
 - **HQ shows who uses the app and where they get stuck** ([activity](modules/activity.md)). The audit log only had sign-ins and
   saves. The app now also notes the screens people open, the buttons they press, error messages, dead ends, searches that
   find nothing and going in circles, and HQ has a Customer activity page: everybody, then one person step by step, with
