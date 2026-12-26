@@ -90,6 +90,8 @@ export function readConfig(env = process.env) {
       microsoft: env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET
         ? { clientId: env.MICROSOFT_CLIENT_ID, clientSecret: env.MICROSOFT_CLIENT_SECRET, issuer: `https://login.microsoftonline.com/${env.MICROSOFT_TENANT || 'common'}/v2.0` } : null,
     },
+    // OpenAI's domain check for publishing the ChatGPT connector (docs/ai/connectors.md). Not a secret.
+    openaiAppsChallenge: /^[\x21-\x7e]{1,500}$/.test(env.OPENAI_APPS_CHALLENGE || '') ? env.OPENAI_APPS_CHALLENGE : '',
     session: {
       webTtlS: int(env.SESSION_TTL_S, 30 * 24 * 3600),
       webIdleS: int(env.SESSION_IDLE_S, 7 * 24 * 3600),

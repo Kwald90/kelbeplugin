@@ -1,4 +1,7 @@
-# Connecting AI agents to Fishtape (MCP)
+# Connecting AI agents to Fishtape with an API key (MCP)
+
+**Using Claude or ChatGPT yourself? You don't need a key.** Add the address and sign in with your Fishtape login:
+[connectors.md](connectors.md). This page is for scripts, servers and apps that can't sign in.
 
 Fishtape runs a [Model Context Protocol](https://modelcontextprotocol.io) server so outside
 agents (Claude Desktop, Claude Code, other MCP clients) can work with **one company's** data.
@@ -6,10 +9,11 @@ agents (Claude Desktop, Claude Code, other MCP clients) can work with **one comp
 - **URL:** `https://<your Fishtape address>/api/mcp`
   (staging: `https://tgelectrical.truecollarbuilt.com/api/mcp`)
 - **Transport:** Streamable HTTP, stateless. `POST` only, JSON responses; `GET` and `DELETE`
-  answer 405 (no server-initiated stream, no sessions). Protocol versions 2025-11-25,
-  2025-06-18, 2025-03-26 and 2024-11-05.
+  answer 405 (no server-initiated stream, no sessions). Protocol versions 2026-07-28 (no
+  handshake, version and method in every request), 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 - **Auth:** `Authorization: Bearer ft_live_…` (`ft_test_…` outside production): a company API
-  key. Session tokens are refused. The key's company must be on the Business plan (feature `mcp`).
+  key, or a connected app's token. Session tokens are refused. MCP itself is on every plan for now; making keys, and
+  writing with one, needs Business (features `developer` and `api`).
 - **Limits:** 120 requests per minute per key (`AI_MCP_PER_MINUTE`), on top of the API-key limit.
 
 ## 1. Create an API key
@@ -86,9 +90,13 @@ the same way: pass the key without "Bearer".
 | `draft_estimate` | `estimates:write` + `items:read` | proposes lines priced from the price book with the province's tax; a person accepts it under Assistant → Drafts |
 | `cec_*` (8 calculators) | any valid key | CEC 2024 ampacity, conductor size, voltage drop, conduit fill, box fill, dwelling load, motor, province info. Advisory: verify with the authority having jurisdiction |
 
+Every tool has a title and all four hints (read only, destructive, idempotent, open world), which clients use to decide
+when to ask first. A connected app also gets `get_profile` (the person and company it is signed in as).
+
 Agents **cannot**: delete anything (there is no delete tool), write `payments`, `settings` or the
 audit log, move estimates, invoices or outbox messages out of `draft`, or change one that a person
-already sent. Those stay with people in the app.
+already sent. Those stay with people in the app. Connected apps have more limits
+([what an app may do](connectors.md#what-an-app-may-do)).
 
 Money is integer cents (CAD), lengths metres, dates `YYYY-MM-DD`. Tool results come back as JSON
 text and as `structuredContent`; refusals come back as `isError: true` with a reason.
@@ -96,11 +104,11 @@ text and as `structuredContent`; refusals come back as `isError: true` with a re
 ## Audit and safety
 
 Every `tools/call` is written to the company's audit log as `mcp.tool_call` with actor type
-`api_key` (key id and name), the tool, and whether it was allowed; record writes add the usual
+`api_key` (key id and name), or `agent` for a connected app, the tool, and whether it was allowed; record writes add the usual
 `record.create` / `record.update` events with the same actor. The endpoint checks `Origin`
 (browsers may only call it from Fishtape's own origins) and the `MCP-Protocol-Version` header.
-Requests without credentials are refused by the API's CSRF guard (403); bad, expired or revoked
-keys get 401 `invalid_api_key`.
+Missing, bad, expired and revoked credentials all get 401 with a `WWW-Authenticate` header that points
+at the sign-in, which is what makes Claude and ChatGPT open it.
 
 ## Troubleshooting
 
@@ -108,7 +116,8 @@ keys get 401 `invalid_api_key`.
 | --- | --- |
 | 401 `invalid_api_key` | wrong environment prefix (`ft_test_` vs `ft_live_`), revoked or expired key |
 | 401 `unauthenticated` | a session token or no key was sent |
-| 403 `feature_not_in_plan` | the company is not on Business |
+| 403 `feature_not_in_plan` | writing with a key while the company is not on Business |
+| 403 with `insufficient_scope` | a connected app with read only access tried to write: disconnect it and add it again |
 | 429 `rate_limited` | over 120 requests a minute for this key |
 | a tool is missing from the list | the key lacks the scope |
 | `isError` "Agents can only keep invoices in draft" | by design: a person sends it from the app |

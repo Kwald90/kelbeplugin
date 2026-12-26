@@ -10,7 +10,7 @@ for us" email link, and locked cards name the plan that includes them. The modul
 own Stripe and email comes from its own address.
 
 ## Screens
-- `#/integrations` : the QuickBooks row (links to `#/quickbooks`), one card per provider with its status, and the "Ask us to set it up" row
+- `#/integrations` : the QuickBooks row (links to `#/quickbooks`), one card per provider with its status, and the "Ask us to set it up" row. The "Assistants" group links to [Connected apps](connectors.md) (`#/mcp`)
 - Provider sheet (opened from a card) : key fields, settings, webhook URL to paste into the provider, Test, Disconnect and the setup guide (`guides/<provider>.md`)
 - Exported to other screens: `invoiceOnlineTools()` (Pay online and Email on an invoice), `payLinkBlock()` (pay link on the printed invoice), `emailDocAction()` (Email in the invoice or estimate preview)
 

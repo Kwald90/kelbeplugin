@@ -90,7 +90,7 @@ membership/service plans (recurring Stripe).
 - **K** Buy CSA C22.1:24 to clear the `VERIFY` items (`docs/code/verify.md`, `docs/field/*.md`).
 - **K** "Ask us to set this up": real address (placeholder `setup@fishtapehq.com`) and price.
 - **K** "FB Muse": Facebook Lead Ads (built) or Meta's Muse AI model?
-- **K** AI defaults: a US$50/month cap per company, the model (Opus 5.5 now, about US$0.10–0.15 per drafted estimate, unmeasured; `AI_MODEL` can switch to a cheaper one), whether MCP agents may create and update records or only read and draft, and keeping chats (with photos) 180 days.
+- **K** AI defaults: a US$50/month cap per company, the model (Opus 5.5 now, about US$0.10–0.15 per drafted estimate, unmeasured; `AI_MODEL` can switch to a cheaper one), whether MCP agents with an API key may create and update records or only read and draft (connected apps: the person picks), the price of connected apps (every plan for now, `mcp` in `plans.js`), and keeping chats (with photos) 180 days.
 - **K** GitHub: make `claude/electrical-concept-app-h4qz12` the default branch, turn on branch protection ("CI passed"), private vulnerability reporting, and the `staging`/`production` environments with secrets (`docs/runbooks/deploy-staging.md`). Dependency graph and Dependabot vulnerability alerts enabled with Kelvin's approval on 2026-10-21; see [CI remediation](ux/CI-REMEDIATION.md).
 - **K** Offsite backup target in Canada, an uptime monitor, a backup heartbeat URL.
 - **K** Move the backup private key (`C:\Users\Kelvin\.fishtape-keys\fishtape-staging-backup.key`) into the password manager and onto a USB stick.

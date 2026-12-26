@@ -81,7 +81,8 @@ const input = (props) => h('input', { class: 'input', ...props });
  * Render a pre-sign-in screen.
  * @param {HTMLElement} root
  * @param {string} view 'sign-in' | 'forgot' | 'reset' | 'mfa' | 'crew' | 'no-company'
- * @param {object} ctx { restart(hash), startDemo(), opts }
+ * @param {object} ctx { restart(hash), startDemo(), opts, connect } `connect` { title, beforeLeave() }: signing
+ *   in to connect an outside app (js/connect.js), so no demo and no crew PIN
  */
 export function renderGate(root, view, ctx) {
   const go = (v, opts = {}) => renderGate(root, v, { ...ctx, opts });
@@ -130,10 +131,12 @@ function signInView(go, ctx, o) {
   const providers = h('div', { class: 'stack gate-providers' });
   session.providers().then((p) => {
     const kids = [];
-    if (p?.google) kids.push(oidcButton('google', 'Continue with Google', ICON.google));
-    if (p?.microsoft) kids.push(oidcButton('microsoft', 'Continue with Microsoft', ICON.microsoft));
+    if (p?.google) kids.push(oidcButton('google', 'Continue with Google', ICON.google, ctx.connect));
+    if (p?.microsoft) kids.push(oidcButton('microsoft', 'Continue with Microsoft', ICON.microsoft, ctx.connect));
     if (kids.length) providers.append(h('div', { class: 'gate-sep' }, h('span', null, 'or')), ...kids);
   }).catch(() => {});
+
+  if (ctx.connect) return gateCard(`Sign in to connect ${ctx.connect.title}`, `Use your ${BRAND.name} login. ${ctx.connect.title} never sees your password.`, msg, form, providers);
 
   const device = session.device();
   const demoBtn = ui.button('Try the demo on this device', { variant: 'ghost', icon: 'play', onClick: () => ctx.startDemo() });
@@ -152,10 +155,11 @@ function signInView(go, ctx, o) {
       h('p', { class: 'muted' }, 'Demo mode: sample data that stays on this device and never syncs. No account needed.')));
 }
 
-function oidcButton(provider, label, svg) {
+function oidcButton(provider, label, svg, connect) {
   // A plain navigation: the API redirects to the provider and back to #/ (or #/sign-in?mfa=, ?error=).
-  const b = ui.button(label, { variant: 'secondary lg', icon: svg, href: `/api/v1/auth/oidc/${provider}/start` });
+  const b = ui.button(label, { variant: 'secondary lg', icon: svg, href: `/api/v1/auth/oidc/${provider}/start${connect ? '?connect=1' : ''}` });
   b.classList.add('wide');
+  if (connect) b.addEventListener('click', () => connect.beforeLeave());
   return b;
 }
 
@@ -712,7 +716,8 @@ export default {
       put(securityHost, ui.listGroup({ header: 'Sign-in and security', footer: offline ? 'Account changes need a connection.' : 'Two-step sign-in is required for owners and admins.' },
         ui.listRow({ icon: 'key', tone: 'gray', title: me.user?.hasPassword === false ? 'Set a password' : 'Change password', onClick: offline ? null : passwordSheet }),
         ui.listRow({ icon: 'shield-check', tone: on ? 'green' : 'orange', title: 'Two-step sign-in', value: on ? 'On' : 'Off', onClick: offline ? null : mfaSheet, dataset: { mfa: on ? 'on' : 'off' } }),
-        acct.membershipId ? ui.listRow({ icon: 'lock', tone: 'blue', title: 'Your crew PIN', subtitle: 'For signing in on a shared iPad', onClick: offline ? null : () => setPin(acct.membershipId) }) : null));
+        acct.membershipId ? ui.listRow({ icon: 'lock', tone: 'blue', title: 'Your crew PIN', subtitle: 'For signing in on a shared iPad', onClick: offline ? null : () => setPin(acct.membershipId) }) : null,
+        ui.listRow({ icon: 'link', tone: 'purple', title: 'Connected apps', subtitle: 'Claude, ChatGPT and other assistants', href: '#/mcp' })));
     };
     drawSecurity();
 

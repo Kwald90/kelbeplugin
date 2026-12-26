@@ -203,6 +203,16 @@ site staff or a homeowner, not the tenant's employee) and the crew member who ca
 Counsel to confirm the notice wording and that recording a third party's location with their
 signature is reasonable for this purpose in each province where Fishtape operates (VERIFY).
 
+## Connected apps (Claude, ChatGPT and other MCP apps)
+
+A person can connect an outside AI app to their own Fishtape login ([ai/connectors.md](../ai/connectors.md)). The app
+then receives the records it asks for, limited to that person's role and the access they picked, and the company behind
+it handles them under its own terms with that person or their employer, possibly outside Canada. Fishtape sends nothing
+on its own, only answers the app's requests. Each call is in the company's audit log (tool, not content). Fishtape keeps the app's name and address, the access,
+and connect and last-used times; tokens as hashes only. Disconnecting stops access at once; it does not
+delete what the app already received. **The public privacy page does not say this yet**: it must before the
+directories are applied to.
+
 ## QuickBooks Online
 
 A tenant can connect its own QuickBooks Online company (contract:

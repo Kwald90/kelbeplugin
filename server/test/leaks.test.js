@@ -176,6 +176,8 @@ describe('public endpoints and URLs', { skip }, () => {
       'code', 'key', 'docId', 'docType', 'equipmentId', 'locationId', 'through', 'province', 'on', 'effectiveFrom',
       // ERP features: a site-asset type code (panel/generator/…) and the asset id a commissioning test links to
       'type', 'assetId',
+      // sign-in with Google or Microsoft while connecting an outside app: a flag, like link
+      'connect',
       // punch list: a severity code (low/med/high) and the assigned employee's id — both ids/codes, no PII
       'severity', 'assigneeId',
       // fire-alarm verification: the overall result code (pass/fail/incomplete), no PII

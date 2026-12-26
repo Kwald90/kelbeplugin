@@ -47,10 +47,14 @@ test('Fully Loaded adds the business app and lead-capture; Full Power adds scale
 
 test('AI is gone from the pricing surface (no labels), but its server gate stays', async () => {
   const { FEATURE_LABELS } = await import('../js/modules/billing.js');
-  for (const f of ['ai.assistant', 'ai.cec', 'ai.background', 'mcp', 'assistant']) {
+  for (const f of ['ai.assistant', 'ai.cec', 'ai.background', 'assistant']) {
     assert.equal(FEATURE_LABELS[f], undefined, `${f} should not be labelled`);
     assert.ok(FEATURE_PLAN[f], `${f} should still be gated`);
   }
+  // Connecting Claude or ChatGPT is on every plan (docs/ai/connectors.md); company API keys are not.
+  assert.equal(FEATURE_LABELS.mcp, undefined);
+  assert.equal(hasFeature('starter', 'mcp'), true);
+  assert.equal(hasFeature('starter', 'api'), false);
 });
 
 test('Release 1 (contract 2.11): the books and reporting live in the full app (Fully Loaded)', () => {

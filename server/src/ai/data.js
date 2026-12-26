@@ -61,7 +61,11 @@ const visibleWhere = (p, coll, params) => {
   const f = rowFilter(p, coll);
   if (!f) return '';
   params.push(f.value);
-  return ` AND ${f.column} = $${params.length}`;
+  const own = ` AND ${f.column} = $${params.length}`;
+  if (!f.exclude) return own;
+  // A worker's unpublished tasks stay hidden here too (services/records.js excludeSql).
+  params.push(f.exclude.values);
+  return `${own} AND (${f.exclude.column} IS NULL OR ${f.exclude.column} <> ALL($${params.length}::text[]))`;
 };
 
 // Clock-in coordinates never go to the AI provider (docs/compliance/privacy.md); distances and flags do.

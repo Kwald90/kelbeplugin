@@ -315,7 +315,7 @@ export default async function authRoutes(app, { config, db, email: mailer, oidcP
 
   app.get('/api/v1/auth/oidc/:provider/start', {
     config: { auth: 'public', rateLimit: authLimit(config) },
-    schema: { tags: ['auth'], summary: 'Redirect to Google or Microsoft sign-in (add ?link=1 while signed in to link the account)', params: providerParam, querystring: { type: 'object', properties: { link: { type: 'string' } } } },
+    schema: { tags: ['auth'], summary: 'Redirect to Google or Microsoft sign-in (add ?link=1 while signed in to link the account)', params: providerParam, querystring: { type: 'object', properties: { link: { type: 'string' }, connect: { type: 'string', maxLength: 1 } } } },
   }, async (req, reply) => {
     const provider = oidcProviders[req.params.provider];
     if (!provider) throw notFound('This sign-in provider is not set up.');
@@ -326,7 +326,7 @@ export default async function authRoutes(app, { config, db, email: mailer, oidcP
       linkUserId = s.user_id;
     }
     const verifier = pkce.verifier();
-    const st = { p: req.params.provider, s: pkce.state(), n: pkce.nonce(), v: verifier, l: linkUserId, exp: Date.now() + 600_000 };
+    const st = { p: req.params.provider, s: pkce.state(), n: pkce.nonce(), v: verifier, l: linkUserId, c: req.query.connect === '1', exp: Date.now() + 600_000 };
     reply.setCookie(OIDC_COOKIE, app.sealer.seal('oidc-state', JSON.stringify(st)), { httpOnly: true, secure: config.secureCookies, sameSite: 'lax', path: '/api/v1/auth/oidc', maxAge: 600 });
     const url = await provider.authorizationUrl({ redirectUri: redirectUri(req.params.provider), state: st.s, nonce: st.n, codeChallenge: await pkce.challenge(verifier) });
     return reply.redirect(url, 302);
@@ -336,13 +336,16 @@ export default async function authRoutes(app, { config, db, email: mailer, oidcP
     config: { auth: 'public', rateLimit: authLimit(config) },
     schema: { tags: ['auth'], summary: 'OIDC redirect target; signs in and returns to the app', params: providerParam },
   }, async (req, reply) => {
-    const fail = (code) => reply.redirect(appUrl(`sign-in?error=${code}`), 302);
+    // Someone connecting an app goes back to that page instead (routes/oauth.js, js/connect.js).
+    let connect = false;
+    const fail = (code) => reply.redirect(connect ? `${config.publicOrigin}/api/oauth/resume?error=${code}` : appUrl(`sign-in?error=${code}`), 302);
     const name = req.params.provider;
     const provider = oidcProviders[name];
     if (!provider) return fail('provider_disabled');
     const raw = req.cookies?.[OIDC_COOKIE];
     reply.clearCookie(OIDC_COOKIE, { path: '/api/v1/auth/oidc' });
     const st = raw ? JSON.parse(app.sealer.open('oidc-state', raw) || 'null') : null;
+    connect = Boolean(st?.c) && !st.l;
     if (!st || st.p !== name || st.exp < Date.now()) return fail('expired');
     let claims;
     try {
@@ -390,6 +393,7 @@ export default async function authRoutes(app, { config, db, email: mailer, oidcP
     const tenantId = await pickTenant(db, userId, null);
     await userAudit(req, tenantId, 'auth.login', actorFor(userId), { summary: `Signed in with ${name}`, meta: { method: `oidc:${name}` } });
     const body = await startSession(req, reply, { userId, tenantId, mode: 'cookie', authMethod: `oidc:${name}` });
+    if (connect) return reply.redirect(`${config.publicOrigin}/api/oauth/resume`, 302);
     return reply.redirect(appUrl(body.mfa ? `sign-in?mfa=${body.mfa}` : ''), 302);
   });
 }

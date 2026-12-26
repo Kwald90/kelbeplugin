@@ -34,6 +34,8 @@ const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
 /** Per-collection follow-ups after a write, in the same transaction (notification hooks). */
 async function afterWrite(tx, coll, id, before, after, who) {
   if (coll === 'workTasks') await afterTaskWrite(tx, { id, before, after, who });
+  // Customer emails follow what a person did, never what a connected app wrote (docs/ai/connectors.md).
+  else if (String(who?.actor?.id ?? '').startsWith('connector:')) { /* nothing is sent */ }
   else if (coll === 'timeEntries') await afterTimeEntryWrite(tx, { id, before, after, who });
   else if (coll === 'jobs') await afterJobWrite(tx, { id, before, after, who });
   // The general ledger posts invoices, payments and bills (services/ledger.js; never fails the write).
@@ -73,7 +75,7 @@ function clientTime(value, now) {
  * (auth/access.js seesMoney). Everyone else is decided by role.
  */
 export async function loadMoneyAccess(tx, p) {
-  if (!p || typeof p.seesMoney === 'boolean' || p.kind !== 'session' || p.role !== 'foreman' || p.perms?.has?.('estimates')) return;
+  if (!p || typeof p.seesMoney === 'boolean' || !['session', 'connector'].includes(p.kind) || p.role !== 'foreman' || p.perms?.has?.('estimates')) return;
   const { rows } = await tx.query(
     "SELECT data->'foremanSeesCosts' AS f FROM settings WHERE tenant_id = $1 AND id = 'settings' AND deleted_at IS NULL", [tx.tenantId]);
   p.seesMoney = rows[0]?.f === true;

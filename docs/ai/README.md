@@ -1,14 +1,15 @@
 # Fishtape AI
 
-Workstream J. Four pieces, all running on each company's **own Anthropic API key** (tenant
-secret `anthropic.api_key`, set in Integrations):
+Workstream J. The first three pieces run on each company's **own Anthropic API key** (tenant
+secret `anthropic.api_key`, set in Integrations). The MCP server uses no AI key: the outside app brings its own AI.
 
 | piece | where | plan feature |
 | --- | --- | --- |
 | Assistant: estimates, invoices, look-ups, photos | `#/assistant`, "Ask Fishtape" on estimates, invoices and jobs | `ai.assistant` (Business) |
 | CEC helper: code questions answered with the calculators | `#/assistant/cec` | `ai.cec` (Business) |
 | Background agents: daily checks that draft follow-ups | worker, `#/assistant/suggestions` | `ai.background` (Business) |
-| MCP server for outside agents | `POST /api/mcp`, guide in [mcp.md](mcp.md) | `mcp` (Business) |
+| Claude, ChatGPT and other apps, signed in as a person | `#/mcp`, `POST /api/mcp`, [connectors.md](connectors.md) | `mcp` (every plan for now) |
+| The same MCP server with a company API key | `POST /api/mcp`, [mcp.md](mcp.md) | `mcp`; keys need `developer` and `api` (Business) |
 
 The rule throughout: **the AI drafts, people approve.** Nothing is sent, invoiced, paid or
 deleted by AI without a person clicking in the app.
@@ -29,7 +30,8 @@ server/src/ai/
   mcp.js           MCP protocol and tools
   validate.js      JSON Schema validation of every tool input
 server/src/routes/v1/ai.js    /api/v1/ai/* (signed-in people)
-server/src/routes/mcp.js      /api/mcp (API keys)
+server/src/routes/mcp.js      /api/mcp (connected apps and API keys)
+server/src/connectors/        signing in Claude, ChatGPT and other apps (connectors.md)
 server/migrations/0050_ai.sql tables (all RLS ENABLE + FORCE)
 electrical-app/js/modules/assistant.js, js/lib/assistant-api.js, css/assistant.css
 ```
@@ -184,7 +186,7 @@ ours; the company's Anthropic invoice is the truth.
   (`js/lib/cec/`), never CSA text, and every calculator result carries the note to verify with the
   authority having jurisdiction. Values marked VERIFY in the CEC code stay marked.
 - **Audit.** Draft created (`agent`), accepted/discarded (`user`), suggestion approved/dismissed
-  (`user`), outbox drafts (`agent`), every MCP tool call (`api_key`), settings changes.
+  (`user`), outbox drafts (`agent`), every MCP tool call (`api_key`, or `agent` for a connected app), settings changes.
 
 ## Configuration
 
@@ -199,7 +201,7 @@ ours; the company's Anthropic invoice is the truth.
 | `AI_FALLBACKS` | on | `off` drops the refusal fallback |
 | `AI_THINKING_DISPLAY` | `updates` | `omitted` or `summarized` |
 | `AI_DEFAULT_MONTHLY_CAP_CENTS` | 5000 | US cents |
-| `AI_MCP_PER_MINUTE` | 120 | MCP requests per key per minute |
+| `AI_MCP_PER_MINUTE` | 120 | MCP requests per key or connection per minute |
 | `AI_BACKGROUND_MAX_FINDINGS` / `AI_BACKGROUND_MAX_AI_DRAFTS` | 25 / 5 | per run |
 | `AI_CONVERSATION_RETENTION_DAYS` | 180 | |
 | `AI_TIMEOUT_MS` / `AI_MAX_RETRIES` | 120000 / 2 | SDK |

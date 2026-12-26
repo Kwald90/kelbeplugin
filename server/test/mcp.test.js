@@ -1,4 +1,4 @@
-// The MCP server at /api/mcp: API-key auth and scopes, plan gate, agent write policy,
+// The MCP server at /api/mcp: API-key auth and scopes, plans, agent write policy,
 // audit of every tool call, rate limit, tenant isolation, and interop with the official
 // MCP TypeScript SDK client over a real HTTP socket.
 import { test, before, after, describe } from 'node:test';
@@ -78,12 +78,12 @@ describe('handshake and auth', { skip }, () => {
     assert.equal(badVersion.status, 400);
   });
 
-  test('the mcp feature is Business: other plans are refused', async () => {
+  test('every plan has mcp; an API key still needs the api feature to write', async () => {
     await t.superPool.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [A.tenantId]);
     try {
-      const r = await rpc(A.read, 'tools/list');
-      assert.equal(r.status, 403);
-      assert.equal(r.body.error.code, 'feature_not_in_plan');
+      assert.equal((await rpc(A.read, 'tools/list')).status, 200);
+      const w = await callTool(A.write, 'create_record', { collection: 'clients', record: { name: 'No API plan' } });
+      assert.match(w.body.result.content[0].text, /feature_not_in_plan/);
     } finally {
       await t.superPool.query("UPDATE tenants SET plan = 'trial' WHERE id = $1", [A.tenantId]);
     }

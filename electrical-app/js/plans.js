@@ -73,7 +73,7 @@ export const FEATURE_PLAN = {
   assistant: 'business',
   // AI is off the pricing surface (no labels in billing.js, so it shows nowhere), but the keys
   // stay so the server's AI/MCP routes keep their gate instead of becoming open to every plan.
-  'ai.assistant': 'business', 'ai.cec': 'business', 'ai.background': 'business', mcp: 'business',
+  'ai.assistant': 'business', 'ai.cec': 'business', 'ai.background': 'business', mcp: 'starter', // every plan: Connected apps and /api/mcp (docs/ai/connectors.md)
 };
 
 export const planRank = (id) => PLAN_IDS.indexOf(id);
