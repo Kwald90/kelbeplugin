@@ -8,6 +8,9 @@ markup) and counts in its job costing, and the Automatic day stop at the supplie
 job instead of the next job driven to. QuickBooks is optional; with it connected the bill syncs like
 any other.
 
+Invoices can also be dropped in as files, scanned, or picked up from a folder, and every part's price is
+kept: [Supplier invoices, parts and prices](supplier-invoices.md).
+
 ## For the company
 
 - **Purchasing** shows a row **Supplier invoices by email**; **Settings → Connections** has the same.
@@ -47,7 +50,8 @@ on one line and the value on the next), item lines (line no, ordered, shipped, u
 description, unit price with `/EA`, `/C` per 100 or `/M` per 1000, extended amount), subtotal, GST,
 HST, PST, QST and the total, and whether it was paid at the counter. The best reading wins and the
 others fill its gaps (a PO often only in the body or subject). The header of a forwarded message
-is skipped. No AI model is called.
+is skipped. No AI model is called, unless the company connected its own AI account and turned on
+**Read scans by itself** ([Supplier invoices](supplier-invoices.md)): then a picture with no text is read on that account.
 
 ## The supplier stop (Automatic day)
 
@@ -101,8 +105,9 @@ lot. The bill screen has a checkbox to stop billing them on.
   pages and 20 s at most, in the worker.
 - **Caps.** 200 supplier emails per company per day (`SUPPLIER_MAIL_PER_DAY`); SendGrid spam score
   5 or more is kept as junk and not read.
-- **Nothing is sent and nothing is spent.** An inbound email never sends email or SMS, never calls an
-  AI model and never moves money. It only creates records in its own company.
+- **Nothing is sent, and nothing of Fishtape's is spent.** An inbound email never sends email or SMS and
+  never moves money. It calls an AI model only on the company's own key, only when an owner turned that
+  on, and under the company's monthly cap. It only creates records in its own company.
 
 ## Setting it up (once, for the platform)
 

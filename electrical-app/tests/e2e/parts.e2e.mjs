@@ -122,10 +122,11 @@ const worker = (async () => {
 const CSP = /Content-Security-Policy "([^"]+)"/.exec(readFileSync(join(WT, 'deploy/production/nginx/security-headers.conf'), 'utf8'))[1].replace(/;\s*upgrade-insecure-requests/, '');
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown; charset=utf-8' };
+let slowFiling = 0; // ms to hold back the answer to "file this invoice"
 const web = createServer((rq, rs) => {
   const url = new URL(rq.url, ORIGIN);
   if (url.pathname.startsWith('/api/')) {
-    const up = httpRequest({ host: '127.0.0.1', port: apiPort, method: rq.method, path: rq.url, headers: { ...rq.headers, 'x-forwarded-for': '127.0.0.1' } }, (r) => { rs.writeHead(r.statusCode, r.headers); r.pipe(rs); });
+    const up = httpRequest({ host: '127.0.0.1', port: apiPort, method: rq.method, path: rq.url, headers: { ...rq.headers, 'x-forwarded-for': '127.0.0.1' } }, (r) => { setTimeout(() => { rs.writeHead(r.statusCode, r.headers); r.pipe(rs); }, /\/supplier-invoices\/[^/]+\/file$/.test(url.pathname) ? slowFiling : 0); });
     up.on('error', () => { if (!rs.headersSent) { rs.writeHead(502, { 'content-type': 'text/html' }); rs.end('<h1>502 Bad Gateway</h1>'); } });
     rq.pipe(up);
     return;
@@ -372,8 +373,15 @@ try {
     await own.waitFor('/QO120/.test(document.querySelector(\'[data-line-item="0"]\').innerText) && /QO120/.test(document.querySelector(\'[data-line-item="1"]\').innerText)', 'both halves linked');
     await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
     await own.shot('06-review-done');
-    await tap(own, 'File invoice');
+    // A slow answer, a second tap, and off to another screen meanwhile: filed once, and nobody is pulled back.
+    slowFiling = 1200;
+    await tap(own, 'File invoice'); await tap(own, 'File invoice');
     for (let i = 0; i < 60 && !(await bills()).length; i++) await sleep(150);
+    await go(own, '#/parts/prices');
+    await own.waitFor('[...document.querySelectorAll("*")].some((e) => e.childElementCount === 0 && /^Filed/.test(e.textContent))', 'the word that it is filed');
+    await sleep(400); slowFiling = 0;
+    if (await own.evaluate('location.hash') !== '#/parts/prices') throw new Error('filing pulled the person off the screen they had opened');
+    if ((await bills()).length !== 1) throw new Error('two taps filed it twice');
     const [b] = await bills();
     const l = b.data.lines.map((x) => [x.partNo, x.qty, x.amountCents, x.jobId || null]);
     if (J(l) !== J([['QO120', 8, 10480, null], ['QO120', 4, 5240, 'job-b'], ['NMD14/2150', 300, 36375, 'job-b'], ['EMT050', 150, 10260, null]]) || b.data.jobId !== 'job-a' || b.data.totalCents !== 65473) throw new Error(J({ l, job: b.data.jobId, t: b.data.totalCents }));

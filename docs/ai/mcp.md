@@ -88,6 +88,8 @@ the same way: pass the key without "Bearer".
 | `create_record` | `<collection>:write` | validated against the collection's JSON Schema |
 | `update_record` | `<collection>:write` | shallow merge; pass `ifVersion` to avoid overwriting someone's change |
 | `draft_estimate` | `estimates:write` + `items:read` | proposes lines priced from the price book with the province's tax; a person accepts it under Assistant → Drafts |
+| `part_prices` | `bills:read` + `items:read` + `vendors:read` | what a part cost: last, previous, lowest, each supplier's latest price, latest purchases ([Parts & prices](../modules/parts.md)) |
+| `job_parts` | the same + `jobs:read` | what a job bought: total with tax, each part with quantity, price and cost |
 | `cec_*` (8 calculators) | any valid key | CEC 2024 ampacity, conductor size, voltage drop, conduit fill, box fill, dwelling load, motor, province info. Advisory: verify with the authority having jurisdiction |
 
 Every tool has a title and all four hints (read only, destructive, idempotent, open world), which clients use to decide

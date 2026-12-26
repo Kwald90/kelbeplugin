@@ -1,6 +1,6 @@
 # Integrations (`integrations`)
 
-Each company connects its own Stripe, Resend or SendGrid, Twilio, Facebook Lead Ads and Anthropic accounts.
+Each company connects its own Stripe, Resend or SendGrid, Twilio, Facebook Lead Ads, Anthropic, OpenAI and Google Gemini accounts.
 
 ## Purpose
 Owners and admins type each provider's keys once; the server stores them encrypted and only ever
@@ -31,7 +31,7 @@ own Stripe and email comes from its own address.
 
 ## Code
 - `electrical-app/js/modules/integrations.js` : the screen and the exported invoice actions
-- `electrical-app/guides/*.md` : setup guides (stripe, resend, sendgrid, twilio, facebook, anthropic, quickbooks)
+- `electrical-app/guides/*.md` : setup guides (stripe, resend, sendgrid, twilio, facebook, anthropic, openai, gemini, quickbooks)
 - `server/src/integrations/providers.js` : each provider's keys, settings and plan feature
 - `server/src/integrations/{stripe,resend,sendgrid,twilio,facebook,anthropic}.js` : provider calls, tests and signature checks
 - `server/src/integrations/jobs.js` : worker handlers `integrations_dispatch`, `integrations_send`, `integrations_housekeeping`, `stripe_fee_fetch`, `stripe_payout_fetch`
@@ -46,13 +46,13 @@ own Stripe and email comes from its own address.
 
 ## Data
 - No synced collection of its own. Reads `settings.company` and invoices and estimates for the send actions.
-- Server tables (migration `server/migrations/0040_integrations.sql`): `integration_settings`,
+- Server tables (migration `server/migrations/0040_integrations.sql`): `integration_settings` (OpenAI and Gemini added in `0192`),
   `integration_events` (webhook ids seen once), `sms_opt_outs`, `pay_links`. Keys live in
   `tenant_secrets` (`0001_platform.sql`), envelope-encrypted (`server/src/services/secrets.js`).
 
 ## Permissions
 - Module `perm`: `settings`. Switch `integrations` in `electrical-app/js/lib/modules.js` (`core: true`).
-- Plan: `integrations: 'pro'`; per provider `payments.online` and `integrations.email` (pro), `integrations.sms` and `integrations.facebook` (business), Anthropic uses `ai.assistant` (business) (`electrical-app/js/plans.js`).
+- Plan: `integrations: 'pro'`; per provider `payments.online` and `integrations.email` (pro), `integrations.sms` and `integrations.facebook` (business), Anthropic, OpenAI and Gemini use `integrations.ai` (every plan, because they read scanned [supplier invoices](parts.md)); the assistant itself stays on `ai.assistant` (business) (`electrical-app/js/plans.js`).
 - Server: the screen routes use `auth: 'admin'` (owner or admin); test calls `assertFeature`. Pay-link and email routes take a session (no API keys) plus `requireFeature`. Webhooks are public but signature-checked.
 - Sending runs the exemption check: a Manitoba invoice without RST and without the customer's exemption is refused with 422 `exemption_required` (`integrations.js:83`).
 

@@ -153,3 +153,6 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 .pt-print-table .num { text-align: right; white-space: nowrap; }
 .pt-print-table .is-total td { font-weight: 700; border-top: 1pt solid #000; }
 .pt-print-table tr { break-inside: avoid; }
+
+/* A long part name in the bar must not squeeze the way back out of it. */
+@media (max-width: 760px) { :is(.pt-item, .pt-job, .pt-bill, .pt-review) > .navbar .navbar-title { max-width: 32vw; } }

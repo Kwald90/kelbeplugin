@@ -80,6 +80,7 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | [books](books.md) | `#/books` | Books closing date and checklist, payroll runs, rules table, cost codes |
 | [ledger](ledger.md) | `#/ledger` | Accounting: general ledger, chart of accounts, automatic postings, journal, opening balances, pay bills (cheque runs, AP aging), bank reconciliation, GST/HST/PST returns, year-end close, trial balance, P&L, balance sheet, KPIs |
 | [purchasing](purchasing.md) | `#/purchasing` | Supplier bills and receipts, suppliers, purchase orders, receiving, supplier invoices by email |
+| [parts](parts.md) | `#/parts` | Parts & prices: any supplier's invoice split into parts, price history by part and supplier, what each job bought |
 | [inventory](inventory.md) | `#/inventory` | Price book, stock by location, moves, counts, valuation, QR labels, auto-reorder |
 | [pricelists](pricelists.md) | `#/pricelists` | Import a distributor price file and update price-book costs |
 | [quickbooks](quickbooks.md) | `#/quickbooks` | QuickBooks Online two-way sync: connection, wizard, mappings, conflicts, log |
@@ -89,7 +90,7 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | file | main route | what it is |
 | --- | --- | --- |
 | [settings](settings.md) | `#/settings` | Company settings: tax, rates, numbering, module switches, pipeline, messages, backup |
-| [integrations](integrations.md) | `#/integrations` | The company's own Stripe, Resend/SendGrid, Twilio, Facebook and Anthropic keys; signed webhooks |
+| [integrations](integrations.md) | `#/integrations` | The company's own Stripe, Resend/SendGrid, Twilio, Facebook, Anthropic, OpenAI and Gemini keys; signed webhooks |
 | [connectors](connectors.md) | `#/mcp` | Connected apps: Claude, ChatGPT and other MCP apps a person signs in to; consent page, list, disconnect |
 | [assistant](assistant.md) | `#/assistant` | AI chat and CEC helper, drafts a person approves, MCP guide, monthly AI cap |
 | [billing](billing.md) | `#/billing` | The company's Fishtape plan, trial and seats through Stripe |

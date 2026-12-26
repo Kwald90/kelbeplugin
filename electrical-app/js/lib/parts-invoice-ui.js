@@ -266,7 +266,7 @@ export function renderInvoice(root, ctx, id) {
   const page = ui.page({ title: 'Supplier invoice', back: { href: '#/parts', label: 'Parts & prices' }, className: 'pt-review' }, host);
   root.append(page);
   const offs = [];
-  let gone = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, view = 'details', aiBusy = false;
+  let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, view = 'details', aiBusy = false;
   const selected = new Set();
   let parts = null, src = null;
   const refreshParts = () => { src = sources(store); parts = partsOf(ctx); };
@@ -331,7 +331,7 @@ export function renderInvoice(root, ctx, id) {
       const table = empty && inv.tables.length > 0, picture = empty && !table; // a sheet or table with headings nobody knows, or no text at all
       card = ui.statusCard({
         tone: 'warning', icon: picture ? 'image' : 'alert', eyebrow: 'Needs a look', title: table ? 'Say which column is which' : picture ? 'This one has to be read by AI or typed in' : openText(c.open[0], draft, c),
-        meta: table ? 'Its headings are new here. You only do this once.' : picture ? 'It’s a picture, so there is no text in the file.' : c.open.slice(1).map((k) => openText(k, draft, c)).join('. ') || (c.open[0] === 'totals' && c.openCents ? `${money(Math.abs(c.openCents))} ${c.openCents > 0 ? 'is on the total but not on the lines' : 'more on the lines than on the total'}.` : null),
+        meta: table ? 'Its headings are new here. You only do this once.' : picture ? 'It’s a picture, so there is no text in the file.' : c.open.slice(1).map((k) => `${openText(k, draft, c)}.`).join(' ') || (c.open[0] === 'totals' && c.openCents ? `${money(Math.abs(c.openCents))} ${c.openCents > 0 ? 'is on the total but not on the lines' : 'more on the lines than on the total'}.` : null),
         action: table ? ui.button('Match the columns', { variant: 'primary', onClick: fixColumns }) : inv.readBy !== 'ai' && (picture || c.open.includes('lines') || c.open.includes('check') || c.open.includes('totals')) && inv.attachments.length ? ui.button('Read with AI', { variant: 'primary', icon: 'zap', onClick: readAi }) : null,
         secondary: !table && inv.tables.length && (c.open.includes('lines') || c.open.includes('check') || c.open.includes('totals')) ? ui.button('Fix the columns', { onClick: fixColumns }) : null });
     }
@@ -437,11 +437,17 @@ export function renderInvoice(root, ctx, id) {
     ui.clear(barHost).append(bar);
   }
   async function file() {
+    if (filing) return;
     const c = check(draft);
     if (!draft.vendorId && !draft.supplier) { ui.toast('Pick the supplier first', 'error'); pickSupplier(); return; }
     if (!draft.lines.length && draft.totalCents == null) { ui.toast('Add a line or the total first', 'error'); return; }
     const force = c.open.length > 0 || inv.status === 'duplicate';
     if (force && !(await ui.confirmDialog([inv.status === 'duplicate' ? 'An invoice with this number is already filed' : null, ...c.open.map((k) => openText(k, draft, c))].filter(Boolean).join('. ') + '.', { title: 'File it as it is?', okLabel: 'File it', danger: false }))) return;
+    if (filing) return;
+    filing = true;
+    try { await fileNow(force); } finally { filing = false; }
+  }
+  async function fileNow(force) {
     if (saving) await saving;
     dirty = dirty || (inv.status === 'duplicate' && !inv.corrected);
     await save();
@@ -451,11 +457,12 @@ export function renderInvoice(root, ctx, id) {
       await pull(ctx);
       const rest = await api.get(`${SM}?view=inbox`).then((x) => x.items.filter((i) => !i.reading && i.id !== id), () => []);
       ui.toast(rest.length ? `Filed. ${rest.length} more to check.` : 'Filed', 'success', 3500);
+      if (gone) return; // they went somewhere else meanwhile: leave them there
       nav(rest.length ? `#/parts/invoices/${rest[0].id}` : store.get('bills', r.billId) ? billHref(r.billId) : '#/parts');
     } catch (e) { ui.toast(e.message, 'error', 6000); }
   }
   async function dismiss() {
-    try { clearTimeout(timer); dirty = false; await api.post(`${SM}/${id}/dismiss`); ui.toast('Taken off the list'); nav('#/parts'); } catch (e) { ui.toast(e.message, 'error'); }
+    try { clearTimeout(timer); dirty = false; await api.post(`${SM}/${id}/dismiss`); ui.toast('Taken off the list'); if (!gone) nav('#/parts'); } catch (e) { ui.toast(e.message, 'error'); }
   }
   async function more() {
     const act = await searchSheet(ui, { title: 'This invoice', search: () => [
@@ -508,8 +515,9 @@ export function renderBill(root, ctx, id) {
   const first = store.get('bills', id);
   if (!first) { root.append(ui.page({ title: 'Invoice not found', back: { href: '#/parts', label: 'Parts & prices' } }, ui.empty({ icon: 'file-text', title: 'This invoice is not on this device', text: 'It may have been deleted, or it is still syncing.', action: ui.button('Parts & prices', { href: '#/parts' }) }))); return undefined; }
   const v0 = store.get('vendors', first.vendorId);
-  root.append(ui.page({ title: [v0 ? vendorName(v0) : 'Invoice', first.number].filter(Boolean).join(' '), subtitle: shortDate(ui, first.date), back: { href: '#/parts', label: 'Parts & prices' }, className: 'is-reading' }, host));
+  root.append(ui.page({ title: [v0 ? vendorName(v0) : 'Invoice', first.number].filter(Boolean).join(' '), subtitle: shortDate(ui, first.date), back: { href: '#/parts', label: 'Parts & prices' }, className: 'pt-bill is-reading' }, host));
   const mailId = first.source?.supplierEmailId || null;
+  let gone = false;
   const canPurchase = canOpenPurchasing(ctx);
 
   const draw = () => {
@@ -558,9 +566,9 @@ export function renderBill(root, ctx, id) {
   }
   async function putBack() {
     await pull(ctx);
-    try { await api.post(`${SI}/${mailId}/restore`); nav(`#/parts/invoices/${mailId}`); } catch (e) { ui.toast(e.message, 'error', 5000); }
+    try { await api.post(`${SI}/${mailId}/restore`); if (!gone) nav(`#/parts/invoices/${mailId}`); } catch (e) { ui.toast(e.message, 'error', 5000); }
   }
   draw();
   const offs = ['bills', 'items', 'jobs'].map((c) => store.on(c, draw));
-  return () => offs.forEach((f) => f());
+  return () => { gone = true; offs.forEach((f) => f()); };
 }

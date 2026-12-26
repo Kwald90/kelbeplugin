@@ -7,6 +7,7 @@ A distributor such as EECOL or Westburne sends account holders a price file with
 costs. The office pastes or uploads it, matches its columns, previews the cost changes, and applies
 them to the price book. It can also set sell prices from a list column and create items for part
 numbers not yet in the price book. It is the path that works without a distributor API.
+Prices actually paid, from invoices, are in [Parts & prices](parts.md).
 
 ## Screens
 - `#/pricelists` : one page in three steps.

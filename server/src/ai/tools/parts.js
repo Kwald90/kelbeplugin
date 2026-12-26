@@ -1,6 +1,7 @@
-// What was bought and what it cost, for the assistant and for connected apps (Claude, ChatGPT): the same
+// What was bought and what it cost, for connected apps (Claude, ChatGPT) and API keys: the same
 // numbers as the Parts & prices screens (electrical-app/js/lib/parts.js), worked out from filed supplier
-// invoices and imported purchase lists. Read-only, and only for someone who may read bills.
+// invoices and imported purchase lists. Read-only, and only for someone who may read bills. The in-app
+// assistant does not have these: whether it may read purchasing records is still open (docs/BACKLOG.md).
 import { canRead, redactForReader } from '../../auth/access.js';
 import { collectionDef } from '../../collections.js';
 import { ApiError, forbidden } from '../../errors.js';

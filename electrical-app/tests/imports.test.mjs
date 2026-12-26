@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { parseCSV, createCsvParser, withHeaders, toCSV, csvCell, readXlsx, excelSerialToISO, decodeText, rowsFromBuffer } from '../js/lib/csv.js';
+import { parseCSV, createCsvParser, withHeaders, toCSV, csvCell, readXlsx, readWorkbook, excelSerialToISO, decodeText, rowsFromBuffer } from '../js/lib/csv.js';
 import * as I from '../js/lib/importers.js';
 import * as Q from '../js/lib/qbo-export.js';
 import { deriveNotifications, mergeNotifications, unreadCount, addNotificationSource, pruneReadKeys } from '../js/lib/notify.js';
@@ -92,6 +92,20 @@ test('XLSX: first sheet to rows (shared and inline strings, numbers, dates, gaps
   assert.deepEqual(rows, [['Product/Service Name', 'Sales Price / Rate', '', 'As of'], ['Wire & cable', '12.5', 'note', '2026-10-19']]);
   assert.deepEqual(await rowsFromBuffer(x), rows);
   assert.equal(excelSerialToISO(46314), '2026-10-19');
+});
+
+test('XLSX: every tab in the order shown, by its name; empty tabs left out; readXlsx still gives the first', async () => {
+  const sheet = (v) => `<worksheet><sheetData>${v ? `<row r="1"><c r="A1" t="inlineStr"><is><t>${v}</t></is></c></row>` : ''}</sheetData></worksheet>`;
+  const x = zip({
+    'xl/workbook.xml': '<workbook><sheets><sheet name="March &amp; April" sheetId="2" r:id="rId2"/><sheet name="Blank" sheetId="3" r:id="rId3"/><sheet name="May" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': sheet('may'), 'xl/worksheets/sheet2.xml': sheet('march'), 'xl/worksheets/sheet3.xml': sheet(''),
+  });
+  assert.deepEqual(await readWorkbook(x), [{ name: 'March & April', rows: [['march']] }, { name: 'May', rows: [['may']] }]);
+  assert.deepEqual(await readWorkbook(x, { maxSheets: 1 }), [{ name: 'March & April', rows: [['march']] }]);
+  assert.deepEqual(await readXlsx(x), [['may']]);
+  assert.deepEqual(await readWorkbook(zip({ 'xl/worksheets/sheet1.xml': sheet('only') })), [{ name: 'Sheet 1', rows: [['only']] }]);
+  await assert.rejects(() => readWorkbook(zip({ 'xl/workbook.xml': '<workbook/>' })), /No worksheet/);
 });
 
 // ---- normalisation -----------------------------------------------------------------------

@@ -2,7 +2,6 @@
 // see validate.js) and a run(ctx, input) that works inside the caller's company with the
 // caller's permissions. Lookups are read-only; the draft tools only write ai_drafts rows.
 import { CEC_TOOLS } from './cec.js';
-import { PARTS_TOOLS } from './parts.js';
 import { LINE_SCHEMA, proposeEstimate, proposeInvoiceFromJob } from '../drafts.js';
 import { ASSISTANT_COLLECTIONS, compact, readRecord, searchRecords, summarize } from '../data.js';
 import { canRead } from '../../auth/access.js';
@@ -103,7 +102,7 @@ const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** Tool set per conversation mode, sorted by name so the cached prefix never changes order. */
 export function toolsFor(mode) {
-  const list = mode === 'cec' ? [...CEC_TOOLS] : [...RECORD_TOOLS, ...PARTS_TOOLS, ...CEC_TOOLS];
+  const list = mode === 'cec' ? [...CEC_TOOLS] : [...RECORD_TOOLS, ...CEC_TOOLS];
   return list.sort(byName);
 }
 
@@ -118,8 +117,6 @@ export function toolLabel(name, input = {}) {
     case 'search_price_book': return 'Searching the price book';
     case 'find_records': return `Looking up ${input.collection || 'records'}`;
     case 'get_record': return `Opening a ${String(input.collection || 'record').replace(/s$/, '')}`;
-    case 'part_prices': return 'Looking up what parts cost';
-    case 'job_parts': return 'Adding up what the job bought';
     case 'draft_estimate_lines': return input.estimateId ? 'Drafting lines for the estimate' : 'Drafting an estimate';
     case 'draft_invoice_from_job': return 'Drafting an invoice';
     case 'cec_lookup': return input.rule ? `Looking up CEC rule ${input.rule}` : 'Looking up the code book';

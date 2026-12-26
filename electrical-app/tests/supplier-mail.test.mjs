@@ -339,3 +339,24 @@ describe('the phone and a stop billed to a PO\'s job', () => {
     assert.deepEqual(after.map((t) => [t.supplierId || t.kind, t.jobId]), [['travel', 'J1'], ['EECOL', 'J-PO'], ['travel', 'J1'], ['work', 'J1']]);
   });
 });
+
+// ---- charges, and suppliers Fishtape does not know --------------------------------------------------
+
+test('freight and other charges beside the totals are read; zero and ordinary lines are not', () => {
+  assert.deepEqual(S.chargeLine('Freight  $25.00'), { label: 'Freight', cents: 2500 });
+  assert.deepEqual(S.chargeLine('Shipping & Handling:\t1,018.40'), { label: 'Shipping & Handling', cents: 101840 });
+  assert.deepEqual(S.chargeLine('FUEL SURCHARGE 6.75'), { label: 'FUEL SURCHARGE', cents: 675 });
+  assert.deepEqual(S.chargeLine('Eco-fee 0.40'), { label: 'Eco-fee', cents: 40 });
+  for (const no of ['Freight 0.00', 'Freight', 'Total 25.00', 'GST 5% 1.25', 'Delivered by J. Smith 25.00', '']) assert.equal(S.chargeLine(no), null, no);
+});
+
+test('a supplier Fishtape does not know is found by its own name printed on the page', () => {
+  const v = [{ id: 'v-cob', name: 'Cobbes Electric Ltd.' }, { id: 'v-elec', name: 'Prairie' }, { id: 'v-pls', name: 'Prairie Lighting Supply' }, { id: 'v-off', name: 'Oldtown Wire', active: false }, { id: 'v-ab', name: 'ABC' }];
+  assert.equal(S.vendorInText('COBBES ELECTRIC\n12 Main St\nInvoice 881', v), 'v-cob', 'Ltd and capitals do not matter');
+  assert.equal(S.vendorInText('Prairie Lighting Supply\nInvoice 5', v), 'v-pls', 'the longest name wins');
+  const low = ['Prairie Lighting Supply', ...Array(16).fill('part 10.00'), 'Thank you, Cobbes Electric'].join('\n');
+  assert.equal(S.vendorInText(low, v), 'v-pls', 'the letterhead beats the bottom of the page');
+  assert.equal(S.vendorInText('Oldtown Wire\nABC\nInvoice 1', v), null, 'not one switched off, not a three-letter name');
+  assert.equal(S.vendorInText('Cobbeson Electrical', v), null, 'whole words only');
+  assert.equal(S.vendorInText('', v), null);
+});

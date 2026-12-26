@@ -36,6 +36,7 @@ Bills, vendors and POs sync through `/v1/sync` (see [sync](sync.md)). Special en
 - `GET /api/v1/supplier-mail/:id/files/:n` : an attachment or the original .eml, download only (supplier-mail.js:96)
 - `POST /api/v1/supplier-mail/:id/file` : file it as a bill on a job (supplier-mail.js:111)
 - `POST /api/v1/supplier-mail/:id/dismiss` : take it off the list (supplier-mail.js:121)
+- Invoices added as files, scans or from a folder share this list and `fileSupplierEmail()`; their routes are in [parts](parts.md)
 - Inbound email arrives through the signed Inbound Parse webhook in routes/mail-webhooks.js, then
   `ingestSupplierMail()` (server/src/services/supplier-mail.js:123) and the worker job
   `importSupplierEmail()` (supplier-mail.js:340).
@@ -66,7 +67,8 @@ Bills, vendors and POs sync through `/v1/sync` (see [sync](sync.md)). Special en
 - `perm: 'invoices'` (owner, admin, office). `canPurchase()` (purchasing.js:70) also checks the
   switch and plan through `purchasingAllowed()` (lib/purchasing.js:67).
 - Switch `purchasing` in `electrical-app/js/lib/modules.js` (not `core`, so off for new companies).
-- Plan: `purchasing: 'pro'` in `electrical-app/js/plans.js`.
+- Plan: `purchasing: 'pro'` in `electrical-app/js/plans.js`. `vendors` and `bills` can also be written with
+  [Parts & prices](parts.md), which is on every plan; `purchaseOrders` can not.
 - Server: `vendors`, `bills`, `purchaseOrders` read and write need `invoices` (server/src/collections.js:146).
   Receiving needs `inventory` or `jobs`. Supplier mail needs a session with `invoices`; API keys refused.
 
@@ -79,7 +81,7 @@ Bills, vendors and POs sync through `/v1/sync` (see [sync](sync.md)). Special en
 - [QuickBooks contract](../integrations/quickbooks.md) sections 3.5, 4.10 and 8.9
 - [Supplier invoices by email](../office/supplier-email.md), [Job costing](../office/job-costing.md),
   [Period lock](../office/period-lock.md), [Month-end](../office/month-end.md)
-- Modules: [materials](materials.md), [inventory](inventory.md), [quickbooks](quickbooks.md),
+- Modules: [parts](parts.md), [materials](materials.md), [inventory](inventory.md), [quickbooks](quickbooks.md),
   [reports](reports.md), [books](books.md)
 
 ## Known gaps / next upgrades

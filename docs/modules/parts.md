@@ -1,0 +1,96 @@
+# Parts & prices (`parts`)
+
+Drop in any supplier's invoice. Fishtape splits it into parts, keeps every price paid, and shows what each job bought.
+
+## Purpose
+An electrical shop gets invoices from many wholesalers, each laid out its own way. This module reads
+them without a template per supplier, a person checks the reading, and the invoice is filed as an
+ordinary bill, line by line on one job or several. From the filed bills it works out the parts list,
+the last and earlier price of each part, who charged less, and the cost breakdown of each job. It
+needs no QuickBooks and no AI. How it reads, and how to use it:
+[Supplier invoices](../office/supplier-invoices.md).
+
+A filed invoice never changes the price book by itself. The part page offers **Update cost**.
+
+## Screens
+- `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; the latest filed
+- `#/parts/invoices/:id` : one invoice before filing. The original beside what was read: supplier, number,
+  date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total
+- `#/parts/bills/:id` : the same invoice after filing. Jobs and part links can still be changed; Void
+- `#/parts/prices` : every part with its last price and change; search, supplier, sort, CSV
+- `#/parts/item/:key` : one part: last, previous, lowest, 12-month spend, chart by supplier, every purchase,
+  the numbers suppliers know it by, merge with another item
+- `#/parts/changes` : what went up or down, and parts another supplier charged less for
+- `#/parts/jobs`, `#/parts/jobs/:id`, `#/parts/jobs/none` : what each job (or stock) bought; print and CSV
+- `#/parts/setup` : email address, watched folder, Windows helper keys, AI account, remembered layouts, imports, removed
+- `#/parts/import` : past purchases from a spreadsheet, with undo in Setup
+- Links in: Purchasing home, a supplier's page ("Parts bought here"), a job's Materials
+
+## Server routes/API
+`server/src/routes/v1/supplier-invoices.js`. Signed-in sessions with the invoices permission, no API keys, except the folder route.
+- `POST /api/v1/supplier-invoices` : add a file (raw body, `x-file-name`, `x-source: scan`); 200 with `duplicate` when it is already there
+- `PUT` and `DELETE /api/v1/supplier-invoices/:id/reading` : save corrections; drop them and read again
+- `POST /api/v1/supplier-invoices/:id/layout` : which column is which, for this and later invoices with the same headings
+- `POST /api/v1/supplier-invoices/:id/read-ai` : read with the company's own AI account (20 a minute, under its monthly cap)
+- `POST /api/v1/supplier-invoices/:id/file` : file as a bill; `force` when something is still open
+- `POST /api/v1/supplier-invoices/:id/restore` : put back one taken off the list, or one whose bill is void
+- `GET /api/v1/supplier-invoices/setup`, `DELETE .../layouts` : what Setup shows; forget a layout
+- `POST` and `DELETE /api/v1/supplier-invoices/folder-keys[/:id]` : Windows helper keys, owner or admin, audited
+- `POST /api/v1/supplier-invoices/folder` : the Windows helper. `Authorization: Bearer ftf_...`, checked before the
+  body is read; 60 a minute. The key can only add files; it reads nothing back
+- The list and the originals come from `/api/v1/supplier-mail` ([purchasing](purchasing.md))
+- MCP: `part_prices` and `job_parts` ([ai/mcp.md](../ai/mcp.md))
+
+## Code
+- `electrical-app/js/modules/parts.js` : routes and tabs
+- `electrical-app/js/lib/parts.js` : pure logic: part identity, unit prices, purchases, changes, savings, job totals, splitting
+- `electrical-app/js/lib/invoice-table.js` : reads any item table from its headings; `solveLine()` checks quantity x price = amount
+- `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open
+- `electrical-app/js/lib/parts-history.js` : past purchases from a spreadsheet
+- `electrical-app/js/lib/parts-{inbox,invoice,item,jobs,setup}-ui.js`, `parts-ui.js` : the screens and shared pickers; `css/parts.css`
+- `electrical-app/js/lib/parts-folder.js` : the watched folder in the browser, and the Windows helper script
+- `electrical-app/js/lib/apex.js`, `electrical-app/vendor/apexcharts-4.7.0/` : ApexCharts 4.7.0 (MIT), loaded when a chart is
+  drawn. Later major versions are not MIT; read its README before upgrading
+- `server/src/services/supplier-invoices.js` : receiving files, saving readings, layouts, folder keys
+- `server/src/services/invoice-ai.js` : reading a picture with Claude, ChatGPT or Gemini on the company's key
+- `server/src/services/supplier-mail.js` : reading and filing, shared with emailed invoices
+- `server/src/email/{pdf-text,sheet-text,sheet-worker,file-kind}.js` : PDF rows with positions, spreadsheets in a
+  worker thread, telling a file by its first bytes
+- `server/src/ai/tools/parts.js` : the two MCP tools
+
+## Data
+- No second copy of the prices: they are worked out from `bills` (and `priceHistory`) on the device. Correct a bill and
+  every price and job total follows
+- A part is a price-book item, or a supplier's part number until someone adds it. `items.supplierParts` holds the numbers
+  suppliers know an item by; `items.mergedInto` follows a merge
+- `bills.lines[]`: `itemId`, `partNo`, `uom`, `price`, `per`, `jobId`. A line without `jobId` is on the bill's job
+- `priceHistory` (synced): imported purchases, 200 rows a record. They never touch the books
+- `supplier_emails` holds every invoice waiting or done, whatever way it came (`source`: email, upload, scan, folder)
+- `supplier_layouts` : remembered columns. `supplier_folder_keys` : helper keys, stored as SHA-256
+- Migrations `0192_supplier_uploads.sql`, `0193_price_history.sql`. Originals are in `MAIL_DIR`
+- Settings: `settings.parts.aiProvider`, `settings.parts.aiAuto`
+- Environment: `SUPPLIER_UPLOADS_PER_DAY` (500 a company), `AI_INVOICE_MODEL`, `AI_INVOICE_EFFORT`, `OPENAI_INVOICE_MODEL`
+
+## Permissions
+- `perm: 'invoices'` (owner, admin, office). Electricians never receive a cost: bills and price history don't sync to them
+- Switch `parts` in `electrical-app/js/lib/modules.js`; preset "Parts and job costs only"
+- Plan: `parts: 'starter'` (every plan) until Kelvin sets a price. With it on, suppliers, bills and price-book items can be
+  written on every plan; purchase orders and stock stay on theirs. Jobs keep their own plan, so putting parts on a job
+  needs a plan with jobs
+
+## Tests
+- Unit: `electrical-app/tests/parts.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
+- Server: `server/test/invoice-reader.test.js`, `supplier-invoices.test.js`, `supplier-mail.test.js`, `mcp.test.js`
+- E2E: `electrical-app/tests/e2e/parts.e2e.mjs`
+
+## Related docs
+- [Supplier invoices](../office/supplier-invoices.md), [Supplier invoices by email](../office/supplier-email.md), [Job costing](../office/job-costing.md)
+- Modules: [purchasing](purchasing.md), [inventory](inventory.md), [pricelists](pricelists.md), [jobs](jobs.md), [integrations](integrations.md)
+
+## Known gaps / next upgrades
+- Tested on made-up invoices only. Real ones from EECOL, Anixter, Westburne and Cobbe's are needed to prove the layouts
+- AI reading is tested against stand-in servers, not yet with a real Claude, ChatGPT or Gemini key
+- Old `.xls` files are refused with a message to save as `.xlsx`; Word files are not read
+- A PDF over 8 MB or past its 8th page is not read by itself; type the rest or split the file
+- Browser folder watching needs Chrome or Edge on a computer with Fishtape open. The helper is for Windows only
+- The in-app assistant can't read parts and prices; that waits on the open question about purchasing records (BACKLOG)

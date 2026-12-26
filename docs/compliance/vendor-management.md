@@ -141,7 +141,7 @@ TM-R1-04).
 
 ## Tenant-supplied keys: shared responsibility
 
-Each tenant signs up with Stripe, Twilio, Resend, Meta or Anthropic itself and enters its own keys in
+Each tenant signs up with Stripe, Twilio, Resend, Meta, Anthropic, OpenAI or Google (Gemini) itself and enters its own keys in
 Fishtape. The tenant is that provider's customer; Fishtape is the tool that holds the key and makes
 the calls on the tenant's behalf.
 

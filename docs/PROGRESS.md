@@ -19,6 +19,15 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-25
 
+- **Parts & prices: any supplier's invoice into parts, prices and job costs** ([parts](modules/parts.md), how to use it in
+  [office/supplier-invoices.md](office/supplier-invoices.md)). Drop in PDFs, Excel, CSV or photos, scan with the phone, or
+  watch a folder. Invoices are read from their own headings with no template per supplier; unknown headings are asked
+  about once and remembered. A person checks and files, whole or line by line on several jobs. Every part's price over
+  time by supplier (ApexCharts 4.7.0, self-hosted), what went up, who charged less, and each job's cost breakdown. Past
+  purchases import from a spreadsheet. Scans can be read on the company's own Claude, ChatGPT or Gemini key, under its
+  monthly cap. Connected apps get `part_prices` and `job_parts`. Migrations 0192 and 0193. On every plan until Kelvin sets a
+  price, which also opens suppliers, bills and price-book items on the lowest plan. Branch `ft/parts-prices`, not deployed.
+  Open: real invoices from the suppliers, a first reading with real AI keys, the price.
 - **Connect Claude and ChatGPT with your Fishtape login** ([connectors](modules/connectors.md), how it works and the
   publishing checklist in [ai/connectors.md](ai/connectors.md)). Anyone can add `https://app.fishtapehq.com/api/mcp` in
   Claude, ChatGPT or another MCP app, sign in as usual and pick read only or read and write. New consent page and a
@@ -27,7 +36,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   a connection can't delete, record payments, change settings or cause a message to a customer. MCP 2026-07-28 next to
   the older versions; every tool has its hints. API keys work as before. `mcp` is on every plan until Kelvin sets a
   price; `api` keys stay on Business. Migration 0194. nginx: `/.well-known/oauth-*` goes to the API, and `/api/mcp`
-  and `/api/oauth/token` have their own rate zone; the exposure check covers them. Branch `ft/connectors`, not merged or deployed.
+  and `/api/oauth/token` have their own rate zone; the exposure check covers them. Merged into branch `ft/parts-prices`; not deployed.
   Open: a first connection from the real Claude and ChatGPT, the public privacy and help pages, the directory listings.
 
 ## 2026-12-04

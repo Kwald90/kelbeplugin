@@ -62,7 +62,9 @@ describe('plan entitlements on the API', { skip }, () => {
     assert.equal(list.status, 200);
     assert.ok(list.body.data.some((c) => c.id === 'c-1'), 'existing data is still readable');
     assert.equal((await call(app, { url: '/api/v1/clients/c-1', token: A.token })).status, 200);
-    assert.equal((await call(app, { method: 'POST', url: '/api/v1/items', token: A.token, body: { name: 'Box' } })).body.error.code, 'feature_not_in_plan');
+    // Parts & prices is on every plan, so its price-book items are too; the rest of stock is not.
+    assert.equal((await call(app, { method: 'POST', url: '/api/v1/items', token: A.token, body: { name: 'Box' } })).status, 201);
+    assert.equal((await call(app, { method: 'POST', url: '/api/v1/locations', token: A.token, body: { name: 'Van 1' } })).body.error.code, 'feature_not_in_plan');
     // Settings keep working on every plan.
     assert.equal((await call(app, { method: 'POST', url: '/api/v1/settings', token: A.token, body: { id: 'settings', currency: 'CAD' } })).status, 201);
   });
