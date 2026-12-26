@@ -25,6 +25,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   either sheet is sorted). It also shows the total before tax, says how many lines had nothing shipped, and folds the sheets
   that aren't purchases into one row. Invoices whose labels are in English and French together ("INVOICE NO / NO DE FACTURE")
   now give their number, date and PO, and a price per KM counts metres. v0.32.3.
+  Live in production 2026-12-26 (`1ccc7eb73`), exposure gate passed on every host; TestFlight 1.0 (20261226.656), which is
+  not yet the build attached to the App Store version.
   Open: original EECOL and Anixter files; the layouts were tested with made-up ones.
 - **App Store listing filled in, not submitted** ([mobile](modules/mobile.md)). Version 1.0 with build 20261226.558: text,
   category, age rating, price (free), Canada only, privacy answers (saved, not published), review notes, and screenshots
