@@ -28,10 +28,14 @@ Open one from the list. The original is on the left and what Fishtape read is on
 
 1. **Look at what is marked.** Fishtape checks that quantity times price makes each line, and that the
    lines make the total. A line that doesn't is marked.
-2. **Pick the job.** A PO that names a job picks it for you. That job covers every line that has none of its own.
-3. **Put single lines on other jobs.** Tap the job on a line, or **Split** a line when part of it went elsewhere.
+2. **Pick the job.** At the top, choose **One job** or **Choose per item**. A PO that names a job (its number, name,
+   address or customer) picks it for you. So does a PO you have filed before: the next invoice with it goes to the same job.
+3. **Items for different jobs?** Choose **Choose per item** and pick a job on each item, or tick several and put them on
+   a job together. **Split** puts part of one item on another job. You see what each job gets as you go.
 4. **Add parts to your price book** if you want them there. You don't have to: prices are tracked either way.
 5. **File invoice.** It becomes a bill, and the next one opens.
+
+To have new invoices open with a job on every item, turn on **Setup**, **Choose a job for each item**.
 
 **File all** files every invoice that adds up in one go. An invoice that came as a file is never
 filed without a person, however well it reads.
@@ -102,7 +106,7 @@ Fishtape; the program itself does not run from the drive.
 
 ## Fixing a mistake
 
-- Wrong job or part on a filed invoice: open it and change it there. Prices and job costs follow.
+- Wrong job or part on a filed invoice: open it and change it there, one item or several at once. Prices and job costs follow.
 - Filed by mistake: **Void**, then **Put it back on the list**.
 - Not an invoice: **More**, **Not a supplier invoice**. Setup lists what was removed, and you can bring it back.
 

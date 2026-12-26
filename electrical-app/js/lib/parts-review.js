@@ -6,7 +6,8 @@
 //   editLine(line, patch)          one line after an edit; the line total follows quantity and price
 //   readingBody(draft)             the draft -> the body of PUT /supplier-invoices/:id/reading
 //   openText(code, draft)          what a person has to do about each open question
-//   suggestJobFor / applyJob       one job for the whole invoice, or for some of its lines
+//   applyJob / settleJobs / byJob  one job for the whole invoice, or for some of its lines
+//   jobsForPo / withPoMemory       the job an earlier invoice with the same PO went to
 //
 // Pure: no DOM, no network.
 import { checkTotals } from './supplier-mail.js';
@@ -152,4 +153,34 @@ export function byJob(lines, invoiceJobId = null) {
     r.cents += l.amountCents || 0; r.lines++; m.set(j, r);
   }
   return [...m.values()].sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents));
+}
+
+const poKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** POs that say how something was bought, not what for: the last one with it says nothing about this one. */
+const ANY_PO = new Set(['stock', 'shop', 'shopstock', 'verbal', 'none', 'nopo', 'tbd', 'cash', 'counter', 'pickup', 'willcall', 'phone', 'online', 'email', 'order', 'office', 'truck', 'material', 'materials', 'parts', 'tools']);
+
+/**
+ * Where earlier invoices with this PO went: [{ jobId, score, reason }]. One job every time is a clear
+ * answer (0.9); several is a list to pick from. Void bills, and ones filed on no job at all, don't count.
+ */
+export function jobsForPo(po, bills = []) {
+  const k = poKey(po);
+  if (k.length < 4 || ANY_PO.has(k)) return [];
+  const seen = new Map(); // jobId -> the newest bill that went there
+  for (const b of bills) {
+    if (!b || b.status === 'void' || poKey(b.source?.po) !== k) continue;
+    const jobs = new Set((b.lines?.length ? b.lines : [{}]).map((l) => l.jobId || b.jobId || null));
+    if (jobs.size === 1 && jobs.has(null)) continue;
+    for (const j of jobs) if (!seen.has(j) || (b.date || '') > (seen.get(j).date || '')) seen.set(j, b);
+  }
+  return [...seen].filter(([j]) => j).map(([jobId, b]) => ({ jobId, score: seen.size === 1 ? 0.9 : 0.5, reason: b.number ? `Same PO as invoice ${b.number}` : 'Same PO as an earlier invoice' }));
+}
+
+/** The server's job suggestions with what earlier invoices say. A PO that names a job clearly stands as it is. */
+export function withPoMemory(suggestions, po, bills, isOpen = () => true) {
+  const list = suggestions || [];
+  if (list[0]?.score >= 0.85) return list;
+  const past = jobsForPo(po, bills).map((p) => (isOpen(p.jobId) ? p : { ...p, score: Math.min(p.score, 0.5) }));
+  const ids = new Set(past.map((p) => p.jobId));
+  return [...past, ...list.filter((x) => !ids.has(x.jobId))].sort((a, b) => b.score - a.score);
 }

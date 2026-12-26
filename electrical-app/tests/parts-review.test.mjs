@@ -1,7 +1,7 @@
 // Checking a supplier invoice before it is filed: the editable draft and its arithmetic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, STOCK } from '../js/lib/parts-review.js';
+import { applyJob, byJob, check, draftFrom, editLine, jobsForPo, newLine, openText, readingBody, settleJobs, STOCK, withPoMemory } from '../js/lib/parts-review.js';
 
 const detail = () => ({
   supplier: 'Westburne', vendorId: null, invoiceNumber: 'W-1', date: '2026-12-01', subtotalCents: 26700 + 2100, totalCents: 30240,
@@ -74,4 +74,32 @@ test('the chosen job goes with the reading only once a person chose it', () => {
   const d = draftFrom(detail());
   assert.ok(!('jobId' in readingBody(d)));
   assert.equal(readingBody(d, 'j1').jobId, 'j1'); assert.equal(readingBody(d, null).jobId, null);
+});
+
+const filed = (number, po, jobId, extra = {}) => ({ id: number, number, date: '2026-12-01', status: 'open', jobId, source: { po }, lines: [{ jobId: null }], ...extra });
+
+test('a PO that went to a job before points there again', () => {
+  const po = 'Sam-7/25/2026 12:29:13';
+  assert.deepEqual(jobsForPo('SAM 7/25/2026 12:29:13', [filed('A1', po, 'j1'), filed('A2', po, null)]), [{ jobId: 'j1', score: 0.9, reason: 'Same PO as invoice A1' }], 'one filed on no job says nothing');
+  assert.deepEqual(jobsForPo(po, [filed('A1', po, 'j1', { status: 'void' })]), [], 'a void one doesn’t count');
+  assert.deepEqual(jobsForPo(po, [filed('A1', 'Sam-7/25/2026 12:29:14', 'j1')]), [], 'another PO');
+  assert.deepEqual(jobsForPo('Stock', [filed('A1', 'STOCK', 'j1')]), [], 'a word that says nothing');
+  assert.deepEqual(jobsForPo(null, [filed('A1', null, 'j1')]), []);
+});
+
+test('a PO that went to several jobs is a question, not an answer', () => {
+  const two = [filed('A1', 'PO 5512', 'j1'), filed('A2', 'PO 5512', 'j2')];
+  assert.deepEqual(jobsForPo('po5512', two).map((x) => [x.jobId, x.score]), [['j1', 0.5], ['j2', 0.5]]);
+  const split = [filed('A1', 'PO 5512', null, { lines: [{ jobId: 'j1' }, { jobId: 'j2' }] })];
+  assert.deepEqual(jobsForPo('po5512', split).map((x) => x.score), [0.5, 0.5]);
+  const part = [filed('A1', 'PO 5512', null, { lines: [{ jobId: 'j1' }, { jobId: null }] })];
+  assert.deepEqual(jobsForPo('po5512', part).map((x) => [x.jobId, x.score]), [['j1', 0.5]], 'part of it was for stock');
+});
+
+test('what the PO says itself comes first, and a finished job is only offered', () => {
+  const bills = [filed('A1', 'PO 5512', 'j1')], clear = [{ jobId: 'j9', score: 0.95, reason: 'Job number J-9' }];
+  assert.equal(withPoMemory(clear, 'PO 5512', bills), clear);
+  assert.deepEqual(withPoMemory([{ jobId: 'j2', score: 0.6 }, { jobId: 'j1', score: 0.45 }], 'PO 5512', bills).map((x) => [x.jobId, x.score]), [['j1', 0.9], ['j2', 0.6]]);
+  assert.equal(withPoMemory([], 'PO 5512', bills, () => false)[0].score, 0.5);
+  assert.deepEqual(withPoMemory(undefined, null, bills), []);
 });

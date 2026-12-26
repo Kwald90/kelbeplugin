@@ -11,7 +11,7 @@ import { COLUMN_ROLES, headKey, headerCandidates, signatureOf, unpackRows } from
 import { KIND_TEXT, PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, toCadRate } from './parts-review.js';
 import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, unitCost } from './parts.js';
 import { sureJob } from './parts-inbox-ui.js';
-import { NO_JOB, SI, SM, addItemSheet, billHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, vendorNames } from './parts-ui.js';
+import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
 
 /** An amount in US dollars, as this app writes money. */
@@ -90,7 +90,8 @@ function originalView(ctx, inv) {
 
 /**
  * The lines with their job and price-book chips. `o`: { lines, vendorId, invoiceJobId, parts, billId, date,
- * readOnly, us (amounts are in US dollars), rate (what they are worth in Canadian), selected (Set of keys), onSelect, onJob(line), onItem(line), onOpen(line) }.
+ * readOnly, us (amounts are in US dollars), rate (what they are worth in Canadian), perItem (a full-size job button on every line),
+ * selected (Set of keys), onSelect, onJob(line), onSplit(line), onItem(line), onOpen(line) }.
  */
 function linesList(ctx, o) {
   const { ui, store } = ctx;
@@ -116,8 +117,10 @@ function linesList(ctx, o) {
           h('span', { class: 'pt-line-amt num' }, money(l.amountCents)),
           h('span', { class: 'pt-line-sub' }, [l.partNo, `${qtyText(l.qty)}${l.uom ? ` ${l.uom}` : ''}${l.price != null ? ` at $${Number(l.price).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}${l.per > 1 ? ` ${PER_LABEL[l.per]}` : ''}` : ''}`].filter(Boolean).join(' · '))),
         bad ? h('p', { class: 'pt-line-warn' }, ui.icon('alert', 14), l.flags?.includes('math') ? 'Quantity times price isn’t the line total. Check it against the page.' : 'Part of this line couldn’t be read. Check it against the page.') : null,
+        o.perItem ? h('button', { type: 'button', class: ['pt-line-job', job || whole ? 'is-set' : null], disabled: o.readOnly, onClick: () => o.onJob(l), 'aria-label': `Job for ${name}: ${jobLabel(job || whole) || NO_JOB}`, dataset: { lineJob: String(i) } }, ui.icon('briefcase', 16), h('span', null, jobLabel(job || whole) || (o.readOnly ? NO_JOB : 'Pick a job')), o.readOnly ? null : ui.icon('chevron-right', 16)) : null,
         h('div', { class: 'pt-chips' },
-          h('button', { type: 'button', class: ['pt-chip', l.jobId || o.invoiceJobId ? 'is-set' : null], disabled: o.readOnly, onClick: () => o.onJob(l), 'aria-label': `Job for ${name}: ${jobLabel(job || whole) || NO_JOB}`, dataset: { lineJob: String(i) } }, ui.icon('briefcase', 14), h('span', null, job ? job.number || job.title : whole ? `${whole.number || whole.title}` : 'No job')),
+          o.perItem ? (o.onSplit && !o.readOnly && Math.abs(Number(l.qty) || 0) > 1 ? h('button', { type: 'button', class: 'pt-chip', onClick: () => o.onSplit(l), 'aria-label': `Split ${name} across jobs`, dataset: { lineSplit: String(i) } }, ui.icon('copy', 14), h('span', null, 'Split')) : null)
+            : h('button', { type: 'button', class: ['pt-chip', l.jobId || o.invoiceJobId ? 'is-set' : null], disabled: o.readOnly, onClick: () => o.onJob(l), 'aria-label': `Job for ${name}: ${jobLabel(job || whole) || NO_JOB}`, dataset: { lineJob: String(i) } }, ui.icon('briefcase', 14), h('span', null, job ? job.number || job.title : whole ? `${whole.number || whole.title}` : 'No job')),
           material ? h('button', { type: 'button', class: ['pt-chip', item ? 'is-set' : null], disabled: o.readOnly, onClick: () => o.onItem(l, r, item), dataset: { lineItem: String(i) } }, ui.icon('box', 14), h('span', null, item ? item.sku || item.name : 'Not in price book')) : h('span', { class: 'pt-chip is-plain' }, l.costType === 'other' ? 'Charge' : l.costType),
           pc && pc.changePct != null ? (Math.abs(pc.changePct) >= 0.5 ? h('a', { class: ['pt-chip is-price', pc.changePct > 0 ? 'is-up' : 'is-down'], href: partHref(r.key) }, `${pc.changePct > 0 ? 'Up' : 'Down'} ${pctText(pc.changePct)} since ${shortDate(ui, pc.previous.date)}`) : h('a', { class: 'pt-chip is-plain', href: partHref(r.key) }, 'Same price as last time')) : material && c && !byKey.get(r.key)?.purchases.some((p) => p.billId !== o.billId) ? h('span', { class: 'pt-chip is-plain' }, 'First time bought') : null,
           pc?.cheaper ? h('a', { class: 'pt-chip is-price is-down', href: partHref(r.key) }, `${names.get(pc.cheaper.vendorId) || pc.cheaper.supplier}: ${pctText(pc.cheaper.savePct)} less`) : null)));
@@ -271,13 +274,13 @@ export function renderInvoice(root, ctx, id) {
   const page = ui.page({ title: 'Supplier invoice', back: { href: '#/parts', label: 'Parts & prices' }, className: 'pt-review' }, host);
   root.append(page);
   const offs = [];
-  let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, view = 'details', aiBusy = false;
+  let gone = false, filing = false, inv = null, draft = null, paper = null, dirty = false, saving = null, timer = null, poll = null, saveTries = 0, jobId, jobPicked = false, perItem, view = 'details', aiBusy = false;
   const selected = new Set();
   let bank = null; // the Bank of Canada's rate for this invoice's day: { day, rate, date } or { day, error }
   let parts = null, src = null;
   const refreshParts = () => { src = sources(store); parts = partsOf(ctx); };
 
-  const heads = h('div'), facts = h('div'), linesHost = h('div'), totals = h('div'), barHost = h('div', { class: 'pt-bar' }), saveNote = h('span', { class: 'pt-saved', role: 'status' });
+  const heads = h('div'), jobHost = h('div'), facts = h('div'), details = h('div', { class: 'pt-details' }), linesHost = h('div'), totals = h('div'), barHost = h('div', { class: 'pt-bar' }), saveNote = h('span', { class: 'pt-saved', role: 'status' });
 
   async function save() {
     clearTimeout(timer); timer = null;
@@ -292,7 +295,7 @@ export function renderInvoice(root, ctx, id) {
         const waiting = () => store.queue.some((e) => named.has(e.id) && e.state !== 'rejected');
         for (let n = 0; n < 3 && waiting(); n++) await pull(ctx);
         const d = await api.put(`${SI}/${id}/reading`, body);
-        inv = { ...inv, status: d.status, note: d.note, open: d.open, billId: d.billId, corrected: true, readBy: d.readBy, suggestions: d.suggestions };
+        inv = { ...inv, status: d.status, note: d.note, open: d.open, billId: d.billId, corrected: true, readBy: d.readBy, suggestions: suggestionsFor(ctx, d) };
         if (!draft.vendorId && d.vendorId) { draft.vendorId = d.vendorId; if (!gone) { drawFacts(); drawLines(); } }
         saveNote.textContent = 'Saved';
         saveTries = 0;
@@ -309,7 +312,9 @@ export function renderInvoice(root, ctx, id) {
   }
   const changed = () => { dirty = true; saveNote.textContent = 'Editing'; clearTimeout(timer); timer = setTimeout(save, 900); drawTotals(); drawHead(); drawBar(); };
 
-  function take(d) { inv = d; draft = draftFrom(d); selected.clear(); dirty = false; if (jobId === undefined) { jobPicked = Boolean(d.pickedJob); jobId = d.pickedJob === 'none' ? null : d.pickedJob || sureJob(d.suggestions); } refreshParts(); }
+  function take(d) { inv = { ...d, suggestions: suggestionsFor(ctx, d) }; draft = draftFrom(d); selected.clear(); dirty = false; if (jobId === undefined) { jobPicked = Boolean(d.pickedJob); jobId = d.pickedJob === 'none' ? null : d.pickedJob || sureJob(inv.suggestions); }
+    if (perItem === undefined || draft.lines.some((l) => l.jobId)) perItem = draft.lines.some((l) => l.jobId) || Boolean(store.settings().parts?.jobPerItem);
+    refreshParts(); }
 
   async function readAi() {
     let s;
@@ -354,9 +359,7 @@ export function renderInvoice(root, ctx, id) {
       return el;
     };
     const v = store.get('vendors', draft.vendorId);
-    const job = store.get('jobs', jobId);
-    const own = new Set(draft.lines.map((l) => l.jobId).filter(Boolean));
-    const sug = inv.suggestions.map((s) => ({ ...s, job: store.get('jobs', s.jobId) })).filter((s) => s.job && s.jobId !== jobId).slice(0, 3);
+    drawJob();
     ui.clear(facts).append(...[
       ui.listGroup({ header: 'Invoice', className: 'pt-facts' },
         ui.listRow({ title: 'Supplier', value: v ? vendorName(v) : draft.supplier ? `${draft.supplier} (new)` : 'Pick one', onClick: pickSupplier, dataset: { fact: 'supplier' } }),
@@ -366,11 +369,38 @@ export function renderInvoice(root, ctx, id) {
         ui.listRow({ title: 'Due', accessory: input('dueDate', { type: 'date', 'aria-label': 'Due date' }), chevron: false }),
         ui.listRow({ title: 'PO on it', accessory: input('po', { type: 'text', maxlength: '80', 'aria-label': 'PO', placeholder: 'None' }), chevron: false })),
       draft.currency === 'USD' ? rateGroup() : null,
-      ui.listGroup({ header: 'Job', footer: own.size ? 'Lines with a job of their own keep it.' : 'For every line that doesn’t have its own job. Change single lines below.' },
-        ui.listRow({ icon: 'briefcase', tone: job ? 'orange' : 'gray', title: job ? jobLabel(job) : NO_JOB, subtitle: job ? inv.suggestions.find((s) => s.jobId === jobId)?.reason : draft.po && !sug.length ? `Nothing matched PO ${draft.po}` : null, onClick: async () => { const j = await pickJob(ctx, { current: jobId || '', subtitle: draft.po ? `PO ${draft.po}` : null }); if (j !== null) setJob(j || null); }, dataset: { fact: 'job' } }),
-        sug.map((s) => ui.listRow({ title: jobLabel(s.job), subtitle: s.reason, accessory: ui.button('Use', { size: 'sm', onClick: () => setJob(s.jobId) }), chevron: false }))),
     ].filter(Boolean));
   }
+  /** One job for the invoice, or a job for each item. First on the page: it is the one thing only a person knows. */
+  function drawJob() {
+    const job = store.get('jobs', jobId);
+    const sug = inv.suggestions.map((s) => ({ ...s, job: store.get('jobs', s.jobId) })).filter((s) => s.job && s.jobId !== jobId).slice(0, 3);
+    const why = job ? inv.suggestions.find((s) => s.jobId === jobId)?.reason : draft.po && !sug.length ? `Nothing matched PO ${draft.po}` : null;
+    const pick = async () => { const j = await pickJob(ctx, { title: perItem ? 'Job for the rest' : 'Which job?', current: jobId || '', subtitle: draft.po ? `PO ${draft.po}` : null }); if (j !== null) setJob(j || null); };
+    const used = byJob(draft.lines, jobId);
+    const seg = ui.segmented([{ id: 'one', label: 'One job' }, { id: 'each', label: 'Choose per item' }], perItem ? 'each' : 'one', (v) => setPerItem(v === 'each', seg), { label: 'Jobs on this invoice', className: 'pt-jobs-seg' });
+    ui.clear(jobHost).append(h('section', { class: 'pt-jobs', 'aria-label': 'Jobs on this invoice' }, h('div', { class: 'ios-group-header' }, h('h2', null, 'Job')), seg,
+      perItem
+        ? ui.listGroup({ footer: 'Pick a job on each item below, or tick several and put them on a job together. Tax is shared by amount.' },
+          used.length > 1 ? used.map((x) => ui.listRow({ title: jobLabel(store.get('jobs', x.jobId)) || NO_JOB, subtitle: `${x.lines} item${x.lines === 1 ? '' : 's'}`, value: money(x.cents), chevron: false, dataset: { jobShare: x.jobId || 'none' } })) : null,
+          ui.listRow({ icon: 'briefcase', tone: job ? 'orange' : 'gray', title: 'Items without a job of their own', subtitle: [jobLabel(job) || NO_JOB, job ? why : null].filter(Boolean).join(' · '), onClick: pick, dataset: { fact: 'job' } }))
+        : ui.listGroup({ footer: 'For every item on this invoice.' }, ui.listRow({ icon: 'briefcase', tone: job ? 'orange' : 'gray', title: job ? jobLabel(job) : NO_JOB, subtitle: why, onClick: pick, dataset: { fact: 'job' } }),
+          sug.map((s) => ui.listRow({ title: jobLabel(s.job), subtitle: s.reason, accessory: ui.button('Use', { size: 'sm', onClick: () => setJob(s.jobId) }), chevron: false })))));
+  }
+  async function setPerItem(on, seg) {
+    if (on === perItem) return;
+    if (!on && draft.lines.some((l) => l.jobId)) {
+      const j = await pickJob(ctx, { title: 'Which job gets every item?', subtitle: 'The jobs picked on single items are taken off', current: byJob(draft.lines, jobId)[0]?.jobId || '' });
+      if (j === null) { seg.set('each'); return; }
+      perItem = false; jobId = j || null; jobPicked = true;
+      place(); setLines(applyJob(draft.lines, null));
+      return;
+    }
+    perItem = on; selected.clear(); place(); drawJob(); drawLines(); drawBar();
+    jobHost.querySelector('.segment[aria-checked="true"]')?.focus({ preventScroll: true });
+  }
+  /** Per item, the items come right after the jobs. */
+  const place = () => details.replaceChildren(...(perItem ? [jobHost, linesHost, facts, totals] : [jobHost, facts, linesHost, totals]));
   // ---- US dollars ----
   /** The rate, and the Bank of Canada's for that day as something to tap. The bill is kept in Canadian dollars. */
   function rateGroup() {
@@ -408,23 +438,25 @@ export function renderInvoice(root, ctx, id) {
   const setLines = (lines) => {
     const s = settleJobs(lines, jobId);
     if (s.jobId !== (jobId || null)) { jobId = s.jobId; jobPicked = true; }
-    draft.lines = s.lines; drawFacts(); drawLines(); changed();
+    draft.lines = s.lines;
+    if (!perItem && s.lines.some((l) => l.jobId)) { perItem = true; place(); }
+    drawFacts(); drawLines(); changed();
   };
+  const splitTo = (l, ls) => setLine(l.key, ls.map((x, n) => ({ ...x, key: `${l.key}-${n}-${Date.now()}` })));
   const setLine = (key, next) => setLines(draft.lines.flatMap((l) => (l.key === key ? next : [l])));
   function drawLines() {
-    const jobsUsed = byJob(draft.lines, jobId);
     const all = draft.lines.length && draft.lines.every((l) => selected.has(l.key));
     ui.clear(linesHost).append(h('section', { class: 'ios-group', 'aria-label': 'Lines' },
-      h('div', { class: 'ios-group-header' }, h('h2', null, `Lines (${draft.lines.length})`), draft.lines.length > 1 ? ui.button(all ? 'Select none' : 'Select all', { size: 'sm', variant: 'ghost', onClick: () => { if (all) selected.clear(); else draft.lines.forEach((l) => selected.add(l.key)); drawLines(); drawBar(); } }) : null),
-      draft.lines.length ? linesList(ctx, { lines: draft.lines, vendorId: draft.vendorId, invoiceJobId: jobId, parts, src, date: draft.date, us: draft.currency === 'USD', rate: toCadRate(draft), selected,
+      h('div', { class: 'ios-group-header' }, h('h2', null, `Items (${draft.lines.length})`), draft.lines.length > 1 ? ui.button(all ? 'Select none' : 'Select all', { size: 'sm', variant: 'ghost', onClick: () => { if (all) selected.clear(); else draft.lines.forEach((l) => selected.add(l.key)); drawLines(); drawBar(); } }) : null),
+      draft.lines.length ? linesList(ctx, { lines: draft.lines, vendorId: draft.vendorId, invoiceJobId: jobId, parts, src, date: draft.date, us: draft.currency === 'USD', rate: toCadRate(draft), perItem, selected,
+        onSplit: (l) => splitSheet(ctx, l, jobId, (ls) => splitTo(l, ls)),
         onSelect: (l, on) => { if (on) selected.add(l.key); else selected.delete(l.key); drawLines(); drawBar(); },
         onJob: async (l) => { const j = await pickLineJob(ctx, { title: 'Job for this line', subtitle: lineName(l), invoiceJobId: jobId, current: l.jobId }); if (j !== null) setLine(l.key, [{ ...l, jobId: j || null }]); },
         onItem: (l, r, item) => itemFlow(ctx, l, draft.vendorId, draft.supplier, r, item, (itemId) => { refreshParts(); setLine(l.key, [{ ...l, itemId }]); }),
-        onOpen: (l) => lineSheet(ctx, l, { invoiceJobId: jobId, onSave: (n) => setLine(l.key, [n]), onRemove: () => setLine(l.key, []), onSplit: (ls) => setLine(l.key, ls.map((x, n) => ({ ...x, key: `${l.key}-${n}-${Date.now()}` }))) }) })
+        onOpen: (l) => lineSheet(ctx, l, { invoiceJobId: jobId, onSave: (n) => setLine(l.key, [n]), onRemove: () => setLine(l.key, []), onSplit: (ls) => splitTo(l, ls) }) })
         : h('p', { class: 'pt-none' }, 'No lines yet.'),
       h('button', { type: 'button', class: 'pt-add', onClick: () => lineSheet(ctx, newLine(), { isNew: true, onSave: (n) => { draft.lines.push(n); drawLines(); changed(); } }) }, ui.icon('plus', 18), 'Add a line'),
-      inv.backorders.length ? h('p', { class: 'ios-group-footer' }, `Back-ordered, not on this bill: ${inv.backorders.slice(0, 6).map((b) => b.partNo || b.description).join(', ')}${inv.backorders.length > 6 ? ` and ${inv.backorders.length - 6} more` : ''}.`) : null,
-      jobsUsed.length > 1 ? h('p', { class: 'ios-group-footer' }, `Before tax: ${jobsUsed.map((x) => `${store.get('jobs', x.jobId)?.number || NO_JOB} ${money(x.cents)}`).join(', ')}.`) : null));
+      inv.backorders.length ? h('p', { class: 'ios-group-footer' }, `Back-ordered, not on this bill: ${inv.backorders.slice(0, 6).map((b) => b.partNo || b.description).join(', ')}${inv.backorders.length > 6 ? ` and ${inv.backorders.length - 6} more` : ''}.`) : null));
   }
 
   // ---- the totals ----
@@ -461,7 +493,7 @@ export function renderInvoice(root, ctx, id) {
   function drawBar() {
     const c = check(draft);
     let bar;
-    if (selected.size) bar = ui.actionBar({ label: `Put ${selected.size} line${selected.size === 1 ? '' : 's'} on a job`, icon: 'briefcase', onClick: async () => { const j = await pickLineJob(ctx, { title: `Job for ${selected.size} line${selected.size === 1 ? '' : 's'}`, invoiceJobId: jobId }); if (j === null) return; const next = applyJob(draft.lines, j || null, selected); selected.clear(); setLines(next); } }, { label: 'Clear', onClick: () => { selected.clear(); drawLines(); drawBar(); } });
+    if (selected.size) bar = ui.actionBar({ label: `Put ${selected.size} item${selected.size === 1 ? '' : 's'} on a job`, icon: 'briefcase', onClick: async () => { const j = await pickLineJob(ctx, { title: `Job for ${selected.size} item${selected.size === 1 ? '' : 's'}`, invoiceJobId: jobId }); if (j === null) return; const next = applyJob(draft.lines, j || null, selected); selected.clear(); setLines(next); } }, { label: 'Clear', onClick: () => { selected.clear(); drawLines(); drawBar(); } });
     else bar = ui.actionBar({ label: c.open.length || inv.status === 'duplicate' ? 'File anyway' : 'File invoice', icon: 'check', onClick: file, variant: c.open.length ? 'secondary' : undefined });
     ui.clear(barHost).append(bar);
   }
@@ -512,7 +544,8 @@ export function renderInvoice(root, ctx, id) {
   function drawAll() {
     paper?.off();
     paper = originalView(ctx, inv);
-    const grid = h('div', { class: ['pt-two', `is-${view}`] }, paper.el, h('div', { class: 'pt-details' }, facts, linesHost, totals));
+    const grid = h('div', { class: ['pt-two', `is-${view}`] }, paper.el, details);
+    place();
     const seg = ui.segmented([{ id: 'details', label: 'What was read' }, { id: 'paper', label: 'The page' }], view, (v) => { view = v; grid.className = `pt-two is-${v}`; if (v === 'paper' && !loaded) { loaded = true; paper.load(); } }, { label: 'Show', className: 'pt-seg' });
     let loaded = false;
     const title = page.querySelector('.page-head h1');
@@ -553,6 +586,7 @@ export function renderBill(root, ctx, id) {
   const mailId = first.source?.supplierEmailId || null;
   let gone = false;
   const canPurchase = canOpenPurchasing(ctx);
+  const selected = new Set();
 
   const draw = () => {
     const b = store.get('bills', id);
@@ -566,6 +600,8 @@ export function renderBill(root, ctx, id) {
       const s = settleJobs(next, b.jobId);
       store.update('bills', id, { ...(s.jobId !== (b.jobId || null) ? { jobId: s.jobId } : {}), lines: s.lines.map(({ key, ...l }) => { void key; return { ...l, billable: Boolean(l.jobId || s.jobId) }; }) }, { summary: `${b.number || 'Invoice'}: ${what}` });
     };
+    if (ro || [...selected].some((k) => Number(k) >= lines.length)) selected.clear();
+    const used = byJob(lines, b.jobId);
     const setJob = (l, j) => saveLines(lines.map((x) => (x.key === l.key ? { ...x, jobId: j || null } : x)), 'job of a line');
     ui.clear(host).append(...[
       b.status === 'void' ? ui.statusCard({ tone: 'neutral', icon: 'x', eyebrow: 'Void', title: 'This invoice doesn’t count', meta: 'Its prices and job costs are left out.', action: mailId ? ui.button('Put it back on the list', { onClick: putBack }) : null }) : null,
@@ -573,17 +609,20 @@ export function renderBill(root, ctx, id) {
       ui.listGroup({ header: 'Invoice' },
         ui.listRow({ title: 'Total', value: money(b.totalCents ?? sum + tax), subtitle: b.source?.currency === 'USD' ? `${usd(money, b.source.originalCents)} on the invoice, at ${b.source.rate}` : null }), ui.listRow({ title: 'Before tax', value: money(sum) }), (b.taxes || []).map((t) => ui.listRow({ title: t.label || t.id, value: money(t.cents) })),
         ui.listRow({ title: 'Status', value: { open: 'To pay', paid: 'Paid', draft: 'Draft', void: 'Void' }[b.status] || b.status }),
-        ui.listRow({ title: 'Job for the rest', value: jobLabel(store.get('jobs', b.jobId)) || NO_JOB, onClick: ro ? null : async () => { const j = await pickJob(ctx, { current: b.jobId || '' }); if (j !== null) store.update('bills', id, { jobId: j || null, lines: (b.lines || []).map((l) => ({ ...l, billable: Boolean(l.jobId || j) })) }, { summary: `${b.number || 'Invoice'}: job` }); } })),
-      h('section', { class: 'ios-group', 'aria-label': 'Lines' }, h('div', { class: 'ios-group-header' }, h('h2', null, `Lines (${lines.length})`)),
-        linesList(ctx, { lines, vendorId: b.vendorId, invoiceJobId: b.jobId, parts, src, billId: b.id, date: b.date, readOnly: ro,
-          onOpen: ro ? null : (l) => splitSheet(ctx, l, b.jobId, (ls) => saveLines(lines.flatMap((x) => (x.key === l.key ? ls : [x])), 'split across jobs')),
+        ui.listRow({ title: used.length > 1 ? 'Job for the rest' : 'Job', value: jobLabel(store.get('jobs', b.jobId)) || NO_JOB, onClick: ro ? null : async () => { const j = await pickJob(ctx, { current: b.jobId || '' }); if (j !== null) store.update('bills', id, { jobId: j || null, lines: (b.lines || []).map((l) => ({ ...l, billable: Boolean(l.jobId || j) })) }, { summary: `${b.number || 'Invoice'}: job` }); } })),
+      used.length > 1 ? ui.listGroup({ header: 'By job, before tax' }, used.map((x) => ui.listRow({ icon: 'briefcase', tone: x.jobId ? 'orange' : 'gray', title: jobLabel(store.get('jobs', x.jobId)) || NO_JOB, subtitle: `${x.lines} item${x.lines === 1 ? '' : 's'}`, value: money(x.cents), href: jobHref(x.jobId), dataset: { jobShare: x.jobId || 'none' } }))) : null,
+      h('section', { class: 'ios-group', 'aria-label': 'Lines' }, h('div', { class: 'ios-group-header' }, h('h2', null, `Items (${lines.length})`), !ro && lines.length > 1 ? ui.button(selected.size === lines.length ? 'Select none' : 'Select all', { size: 'sm', variant: 'ghost', onClick: () => { if (selected.size === lines.length) selected.clear(); else lines.forEach((l) => selected.add(l.key)); draw(); } }) : null),
+        linesList(ctx, { lines, vendorId: b.vendorId, invoiceJobId: b.jobId, parts, src, billId: b.id, date: b.date, readOnly: ro, perItem: true, ...(ro || lines.length < 2 ? {} : { selected, onSelect: (l, on) => { if (on) selected.add(l.key); else selected.delete(l.key); draw(); } }),
+          onSplit: (l) => splitSheet(ctx, l, b.jobId, (ls) => { selected.clear(); saveLines(lines.flatMap((x) => (x.key === l.key ? ls : [x])), 'split across jobs'); }),
+          onOpen: ro ? null : (l) => splitSheet(ctx, l, b.jobId, (ls) => { selected.clear(); saveLines(lines.flatMap((x) => (x.key === l.key ? ls : [x])), 'split across jobs'); }),
           onJob: async (l) => { const j = await pickLineJob(ctx, { title: 'Job for this line', subtitle: lineName(l), invoiceJobId: b.jobId, current: l.jobId }); if (j !== null) setJob(l, j); },
           onItem: (l, r, item) => itemFlow(ctx, l, b.vendorId, null, r, item, (itemId) => { if (!ro) { const now = store.get('bills', id); store.update('bills', id, { lines: now.lines.map((x, n) => (String(n) === l.key ? { ...x, itemId } : x)) }, { summary: `${b.number || 'Invoice'}: price-book link` }); } }) }),
-        ro ? null : h('p', { class: 'ios-group-footer' }, 'Tap a line to split it across jobs, or its chips to change the job or the price-book item.')),
+        ro ? null : h('p', { class: 'ios-group-footer' }, 'Pick a job on each item, or tick several and put them on a job together. Split puts part of an item on another job.')),
       ui.listGroup({},
         mailId ? ui.listRow({ icon: 'file-text', tone: 'blue', title: 'See the original', onClick: openOriginal }) : null,
         canPurchase ? ui.listRow({ icon: 'dollar', tone: 'green', title: 'Open the bill in Purchasing', subtitle: 'Due date, payment and tax details', href: `#/purchasing/bills/${id}` }) : null,
         !ro ? ui.listRow({ title: 'Filed by mistake? Void it', danger: true, onClick: voidIt }) : null),
+      selected.size ? h('div', { class: 'pt-bar' }, ui.actionBar({ label: `Put ${selected.size} item${selected.size === 1 ? '' : 's'} on a job`, icon: 'briefcase', onClick: async () => { const j = await pickLineJob(ctx, { title: `Job for ${selected.size} item${selected.size === 1 ? '' : 's'}`, invoiceJobId: b.jobId }); if (j === null) return; const next = applyJob(lines, j || null, new Set(selected)); selected.clear(); saveLines(next, 'jobs of some items'); draw(); } }, { label: 'Clear', onClick: () => { selected.clear(); draw(); } })) : null,
     ].filter(Boolean));
   };
   async function openOriginal() {

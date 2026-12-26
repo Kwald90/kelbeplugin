@@ -126,6 +126,17 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 .pt-chip.is-down { background: var(--success-soft); color: var(--success); }
 .pt-chip:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 1px; }
 @media (pointer: coarse) { .pt-chip { min-height: 40px; } .pt-chips { gap: var(--s2); } }
+.pt-jobs { margin-bottom: var(--s5); }
+.pt-jobs .segmented { max-width: none; min-height: var(--tap); margin-bottom: var(--s3); }
+.pt-jobs .ios-group { margin-bottom: 0; }
+/* choosing per item: the job is a full-size button on every item */
+.pt-line-job { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--tap); margin: 0 0 var(--s2); padding: 0 var(--s3); border: 1px dashed var(--border-input); border-radius: var(--r-md); background: none; color: var(--accent); font: inherit; font-size: var(--fs-subhead); font-weight: 600; text-align: left; }
+.pt-line-job > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-line-job svg { flex: none; }
+.pt-line-job.is-set { border: 1px solid transparent; background: var(--fill); color: var(--text); font-weight: 500; }
+.pt-line-job:not(:disabled) { cursor: pointer; }
+.pt-line-job:disabled { color: var(--text-muted); }
+.pt-line-job:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 1px; }
 .pt-share { display: flex; align-items: center; gap: var(--s2); min-height: var(--row); padding: var(--s1) var(--s4); }
 .pt-share .pt-chip { flex: 1; min-height: 40px; justify-content: flex-start; }
 

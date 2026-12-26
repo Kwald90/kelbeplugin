@@ -411,7 +411,9 @@ export function checkWriteRules(p, coll, existing, next) {
     if (!existing || !next) return 'Only the settings permission can create or delete settings.';
     const allowed = p.perms.has('invoices') ? ['nextNumbers', ...OFFICE_SETTINGS] : ['nextNumbers'];
     const changed = changedKeys(existing, next);
-    if (changed.some((k) => !allowed.includes(k))) return 'Changing settings needs the settings permission.';
+    // Parts & prices: the office chooses one job an invoice or one an item, not which AI reads scans.
+    const partsOk = p.perms.has('invoices') && changedKeys(existing.parts || {}, next.parts || {}).every((k) => k === 'jobPerItem');
+    if (changed.some((k) => !allowed.includes(k) && !(k === 'parts' && partsOk))) return 'Changing settings needs the settings permission.';
   }
   return null;
 }

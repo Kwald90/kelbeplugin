@@ -536,6 +536,56 @@ try {
     return 'the Windows script sent one invoice, once';
   });
 
+  await step('a job for each item: the setting, ticking several, one job again, and a PO seen before', async () => {
+    const PO = 'Sam-12/11/2026 08:15:02', drill = ['BIT-6', 'DRILL BIT 6 IN', 2, '9.00', 'E', 18], box = ['BOX-1', 'DEVICE BOX', 10, '2.10', 'E', 21], strap = ['STR-50', 'STRAP 1/2 IN', 100, '20.00', 'C', 20];
+    const jobOf = async (number) => (await bills()).find((b) => b.data.number === number)?.data;
+    await go(own, '#/parts/setup');
+    await own.evaluate('document.querySelector("[data-setting=jobPerItem] input").click(); true'); await synced(own);
+    if ((await serverSettings())?.parts?.jobPerItem !== true) throw new Error('the setting did not reach the server');
+    await own.evaluate('document.querySelector("[data-setting=jobPerItem]").scrollIntoView({ block: "center" }); true'); await sleep(200); await own.shot('23-setting');
+    await go(own, '#/parts');
+    await choose(own, 'Choose files', [put('Westburne 7711001.pdf', westburne('7711001', '2026-12-11', PO, [drill, box, strap]))]);
+    await openWaiting(own, '7711001');
+    await own.waitFor('document.querySelectorAll(".pt-line-job").length === 3', 'a job button on every item'); await sleep(400);
+    const top = await own.evaluate('Math.round(document.querySelector(".pt-line-job").getBoundingClientRect().top)');
+    await own.shot('24-per-item');
+    if (top > 900) throw new Error(`the first job button is below the screen: ${top}`);
+    await own.evaluate('document.querySelectorAll(".pt-tick input")[0].click(); document.querySelectorAll(".pt-tick input")[2].click(); true');
+    await tap(own, 'Put 2 items on a job'); await pickRow(own, 'job-a');
+    await own.waitFor('document.querySelectorAll(".pt-line-job.is-set").length === 2', 'two on the job');
+    await own.evaluate('document.querySelector(\'[data-line-job="1"]\').click(); true'); await pickRow(own, 'job-b');
+    await own.waitFor('document.querySelectorAll("[data-job-share]").length === 2 && /38\\.00/.test(document.querySelector(\'[data-job-share="job-a"]\').innerText) && /21\\.00/.test(document.querySelector(\'[data-job-share="job-b"]\').innerText)', 'what each job gets');
+    await own.shot('25-per-item-done');
+    // Back to one job asks which; closing the question changes nothing.
+    await tap(own, 'One job', '.pt-jobs-seg'); await sheetHas(own, /Which job gets every item/); await own.click('Close', TOP); await sleep(300);
+    if (await own.evaluate('document.querySelectorAll(".pt-line-job.is-set").length') !== 3) throw new Error('closing the question lost the jobs');
+    await tap(own, 'One job', '.pt-jobs-seg'); await sheetHas(own, /Which job gets every item/); await pickRow(own, 'job-b');
+    await own.waitFor('!document.querySelector(".pt-line-job") && /J-9002/.test(document.querySelector(\'[data-fact="job"]\').innerText)', 'one job for all');
+    await own.shot('26-one-job');
+    await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
+    await tap(own, 'File invoice');
+    for (let i = 0; i < 80 && !(await jobOf('7711001')); i++) await sleep(150);
+    const one = await jobOf('7711001');
+    if (one.jobId !== 'job-b' || one.lines.some((l) => l.jobId)) throw new Error(J(one));
+    // Another invoice with the same PO, which names no job: it follows the first.
+    await sleep(600); await synced(own); await go(own, '#/parts');
+    await choose(own, 'Choose files', [put('Westburne 7711002.pdf', westburne('7711002', '2026-12-12', PO, [drill, box]))]);
+    await openWaiting(own, '7711002');
+    await own.waitFor('/J-9002/.test(document.querySelector(\'[data-fact="job"]\').innerText)', 'the job of the last invoice with that PO');
+    await tap(own, 'One job', '.pt-jobs-seg'); await has(own, /Same PO as invoice 7711001/, 'why'); await own.shot('27-same-po');
+    await tap(own, 'File invoice');
+    for (let i = 0; i < 80 && !(await jobOf('7711002')); i++) await sleep(150);
+    // After filing: tick both, move them, then one back.
+    const id = (await bills()).find((b) => b.data.number === '7711002').id;
+    await sleep(600); await synced(own); await go(own, `#/parts/bills/${id}`); await own.waitFor('document.querySelectorAll(".pt-line-job").length === 2', 'the filed one');
+    await tap(own, 'Select all'); await tap(own, 'Put 2 items on a job'); await pickRow(own, 'job-a'); await sleep(300);
+    await own.evaluate('document.querySelector(\'[data-line-job="0"]\').click(); true'); await pickRow(own, 'job-b');
+    await own.waitFor('document.querySelectorAll("[data-job-share]").length === 2', 'both jobs on the filed one'); await synced(own); await own.shot('28-filed');
+    const two = await jobOf('7711002');
+    if (J(two.lines.map((l) => l.jobId)) !== J(['job-b', 'job-a']) || two.lines.some((l) => !l.billable)) throw new Error(J(two.lines));
+    return 'placed item by item, before and after filing';
+  });
+
   await step('dark, and on a phone: nothing off the side', async () => {
     await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await go(own, `#/parts/item/${encodeURIComponent(itemKey)}`);

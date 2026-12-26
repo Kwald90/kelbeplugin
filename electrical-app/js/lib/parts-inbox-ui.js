@@ -5,7 +5,7 @@ import { api, apiFetch } from '../session.js';
 import { createPdf } from './pdf.js';
 import { moneyFormatter } from './money.js';
 import { jobLabel } from './job-focus.js';
-import { SI, SM, online, pickJob, pull, shortDate } from './parts-ui.js';
+import { SI, SM, online, pickJob, pull, shortDate, suggestionsFor } from './parts-ui.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 export const ACCEPT = '.pdf,.xlsx,.xlsm,.csv,.tsv,.txt,.jpg,.jpeg,.png,.heic,application/pdf,image/*,text/csv';
@@ -238,7 +238,7 @@ export function inbox(ctx, { onCount } = {}) {
   async function load() {
     if (loading) return loading;
     loading = (async () => {
-      try { items = (await api.get(`${SM}?view=inbox`)).items || []; error = null; } catch (e) { error = e.message || 'Can’t reach the server.'; }
+      try { items = ((await api.get(`${SM}?view=inbox`)).items || []).map((i) => ({ ...i, suggestions: suggestionsFor(ctx, i) })); error = null; } catch (e) { error = e.message || 'Can’t reach the server.'; }
       loading = null;
       if (gone) return;
       onCount?.(items?.length || 0); draw();

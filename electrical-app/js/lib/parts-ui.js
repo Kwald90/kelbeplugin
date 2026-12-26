@@ -5,7 +5,7 @@ import { isOpenJob, jobLabel, rankJobs } from './job-focus.js';
 import { pickJobSheet } from './day-timeline.js';
 import { FEATURE_PLAN } from '../plans.js';
 import { vendorName } from './purchasing.js';
-import { STOCK } from './parts-review.js';
+import { STOCK, withPoMemory } from './parts-review.js';
 import { buildParts, convertPrice, fmtUnitPrice, normPart, suggestItems, supplierFamily, unitCost, unitLabel, withSupplierPart } from './parts.js';
 
 export const SI = '/api/v1/supplier-invoices';
@@ -133,6 +133,13 @@ export function pickJob(ctx, { title = 'Which job?', subtitle, current = null, n
 export function pickLineJob(ctx, { invoiceJobId = null, current = null, title, subtitle } = {}) {
   const whole = invoiceJobId ? ctx.store.get('jobs', invoiceJobId) : null;
   return pickJob(ctx, { title, subtitle, current: current || '', ...(whole ? { noneLabel: 'Same as the invoice', noneSub: jobLabel(whole), also: { id: STOCK, title: NO_JOB } } : {}) });
+}
+
+/** An invoice's job suggestions, with the job earlier invoices with the same PO went to. */
+export function suggestionsFor(ctx, inv) {
+  const { store } = ctx;
+  const known = (id) => store.get('jobs', id);
+  return withPoMemory(inv.suggestions, inv.po, store.list('bills', (b) => b.source?.po, { omit: ['receipt'] }).filter((b) => b.id !== inv.billId), (id) => { const j = known(id); return Boolean(j && isOpenJob(j)); }).filter((x) => known(x.jobId));
 }
 
 // ---- the price book --------------------------------------------------------------------------------

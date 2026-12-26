@@ -148,11 +148,15 @@ export function renderSetup(root, ctx) {
   const aiGroup = () => {
     const connected = AI.filter((p) => s.ai.connected.includes(p.id)), admin = isAdmin(ctx);
     return ui.listGroup({ header: 'Reading scans and photos', footer: 'PDFs from a supplier’s computer and spreadsheets are read without AI. Scans and photos need your own AI account, billed to you by them.' },
-      connected.map((p) => ui.listRow({ icon: 'zap', tone: 'amber', title: p.name, badge: s.ai.provider === p.id ? ui.badge('In use', 'success') : null, accessory: s.ai.provider !== p.id && canEdit(ctx) ? ui.button('Use this', { size: 'sm', onClick: async () => { await savePartsSettings(ctx, { aiProvider: p.id }); load(); } }) : null, chevron: false })),
-      connected.length ? switchRow(ui, { title: 'Read scans by itself', subtitle: 'Off: you tap Read with AI on each one', checked: s.ai.auto, onChange: async (on) => { await savePartsSettings(ctx, { aiAuto: on }); load(); } }) : null,
+      connected.map((p) => ui.listRow({ icon: 'zap', tone: 'amber', title: p.name, badge: s.ai.provider === p.id ? ui.badge('In use', 'success') : null, accessory: s.ai.provider !== p.id && ctx.auth.can('settings') ? ui.button('Use this', { size: 'sm', onClick: async () => { await savePartsSettings(ctx, { aiProvider: p.id }); load(); } }) : null, chevron: false })),
+      connected.length ? switchRow(ui, { title: 'Read scans by itself', subtitle: 'Off: you tap Read with AI on each one', checked: s.ai.auto, disabled: !ctx.auth.can('settings'), onChange: async (on) => { await savePartsSettings(ctx, { aiAuto: on }); load(); } }) : null,
       admin ? ui.listRow({ icon: connected.length ? 'plus' : 'zap', tone: connected.length ? 'gray' : 'amber', title: connected.length ? 'Connect another' : 'Connect Claude, ChatGPT or Gemini', onClick: () => aiAccountsSheet(ctx, { onConnected: load }), dataset: { ai: 'connect' } }) : connected.length ? null : ui.listRow({ title: 'Not connected', subtitle: 'An owner or admin can connect one' }),
       admin && connected.length ? ui.listRow({ title: 'Keys, limit and disconnect', subtitle: 'In Integrations', href: '#/integrations' }) : null);
   };
+
+  /** One job an invoice, or one an item: how a new invoice opens. The office may change this one (server/src/auth/access.js). */
+  const jobsGroup = () => ui.listGroup({ header: 'Jobs on invoices', footer: 'Either way you can switch on the invoice itself, and change jobs after filing.' },
+    switchRow(ui, { title: 'Choose a job for each item', subtitle: 'New invoices open with a job button on every item. Off: one job for the whole invoice', checked: Boolean(store.settings().parts?.jobPerItem), disabled: !canEdit(ctx), onChange: (on) => savePartsSettings(ctx, { jobPerItem: on }), dataset: { setting: 'jobPerItem' } }));
 
   const layoutsGroup = () => {
     if (!s.layouts.length) return null;
@@ -179,7 +183,7 @@ export function renderSetup(root, ctx) {
     else kids.push(
       ui.listGroup({ header: 'By email', footer: 'Ask each supplier to email your invoices here, or forward them yourself.' }, ui.listRow({ icon: 'mail', tone: 'teal', title: 'Your invoice address', onClick: () => openAddressSheet(ctx), dataset: { supplierMail: 'address' } })),
       folderGroup(), copyGroup(), aiGroup());
-    kids.push(importsGroup());
+    kids.push(jobsGroup(), importsGroup());
     if (s) kids.push(layoutsGroup(), removedGroup());
     ui.clear(host).append(...kids.filter(Boolean));
   };

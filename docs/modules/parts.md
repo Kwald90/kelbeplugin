@@ -18,8 +18,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `#/parts/charge/:jobId` : bill the customer for a job's parts at cost plus a markup, whole or one line, never twice
 - `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; the latest filed
 - `#/parts/invoices/:id` : one invoice before filing. The original beside what was read: supplier, number,
-  date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total
-- `#/parts/bills/:id` : the same invoice after filing. Jobs and part links can still be changed; Void
+  date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total. **One job** or
+  **Choose per item** on top: per item, every line has a full-size job button, and each job's share shows as it grows
+- `#/parts/bills/:id` : the same invoice after filing. Jobs (one item, or several ticked) and part links can still be changed; Void
 - `#/parts/prices` : every part with its last price and change; search, supplier, sort, CSV
 - `#/parts/item/:key` : one part: last, previous, lowest, 12-month spend, chart by supplier, every purchase,
   the numbers suppliers know it by, merge with another item
@@ -54,7 +55,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/lib/parts-charge.js`, `parts-charge-ui.js` : cost plus markup into a customer invoice (`tm.billLineIds`,
   `tm.historyLineIds` mark what was billed); **Parts bought** in the invoice editor
 - `electrical-app/js/lib/parts-copy.js` : the copy on the company's own drive (File System Access API)
-- `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open
+- `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open; `jobsForPo()` finds the
+  job earlier invoices with the same PO went to (worked out on the device from `bills.source.po`, so it is never stale). An
+  emailed invoice is still filed by itself only when the PO names the job
 - `electrical-app/js/lib/parts-history.js` : past purchases from a spreadsheet; `linkProjects()` takes each line's project
   from another sheet by line ID (a heading ending in ID or Key, one value per line), never by position;
   `sameLists()` turns a repeated sheet off and `onlyHere()` finds the invoices only that sheet has
@@ -84,7 +87,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `supplier_emails` holds every invoice waiting or done, whatever way it came (`source`: email, upload, scan, folder)
 - `supplier_layouts` : remembered columns. `supplier_folder_keys` : helper keys, stored as SHA-256
 - Migrations `0192_supplier_uploads.sql`, `0193_price_history.sql`, `0195_invoice_parts.sql`. Originals are in `MAIL_DIR`
-- Settings: `settings.parts.aiProvider`, `settings.parts.aiAuto`
+- Settings: `settings.parts.jobPerItem` (new invoices open per item; the office may change it), `settings.parts.aiProvider`,
+  `settings.parts.aiAuto` (settings permission only)
 - Environment: `SUPPLIER_UPLOADS_PER_DAY` (500 a company), `AI_INVOICE_MODEL`, `AI_INVOICE_EFFORT`, `OPENAI_INVOICE_MODEL`
 
 ## Permissions

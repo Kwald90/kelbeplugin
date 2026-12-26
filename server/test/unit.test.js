@@ -499,6 +499,13 @@ describe('Release 1 access rules (docs/releases/r1-get-paid.md 2.5-2.10, 4.1, 4.
     assert.equal(checkWriteRules(p('office'), 'settings', s, { ...s, costing: { annualHours: 1800 } }), null);
     assert.ok(checkWriteRules(p('office'), 'settings', s, { ...s, taxPct: 7 }));
     assert.ok(checkWriteRules(p('foreman'), 'settings', s, { ...s, costing: { annualHours: 1 } }));
+    // One job an invoice or one an item is the office's choice; whose AI reads scans is not.
+    assert.equal(checkWriteRules(p('office'), 'settings', s, { ...s, parts: { jobPerItem: true } }), null);
+    const ai = { ...s, parts: { aiProvider: 'anthropic', aiAuto: false } };
+    assert.equal(checkWriteRules(p('office'), 'settings', ai, { ...ai, parts: { ...ai.parts, jobPerItem: true } }), null);
+    assert.ok(checkWriteRules(p('office'), 'settings', ai, { ...ai, parts: { ...ai.parts, aiAuto: true, jobPerItem: true } }));
+    assert.ok(checkWriteRules(p('office'), 'settings', ai, { ...ai, parts: { jobPerItem: true } }), 'taking the AI account off');
+    assert.ok(checkWriteRules(p('foreman'), 'settings', s, { ...s, parts: { jobPerItem: true } }));
   });
 });
 
