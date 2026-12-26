@@ -40,6 +40,7 @@ const MODULE_COLLECTIONS = {
   security: ['checklists'], wireruns: ['wireRuns'], bending: ['bends', 'benderProfiles'],
   workplan: ['workPlans', 'workTasks', 'taskTemplates', 'huddles'], materials: ['materialRequests'],
   purchasing: ['vendors', 'bills', 'purchaseOrders'],
+  parts: ['vendors', 'bills', 'priceHistory'],
   quickbooks: [], // nothing of QuickBooks is kept on the device (8.7): no read-only view without the plan
 };
 // Electricians and apprentices land on My day (their task list) instead of the dashboard.
@@ -371,6 +372,7 @@ const SEARCH_ALIASES = {
   time: 'clock timesheet hours travel on the way',
   inventory: 'stock parts van warehouse',
   purchasing: 'supplier vendor purchase order bill receipt',
+  parts: 'supplier invoice scan price history material cost eecol westburne anixter nedco drop folder',
   panels: 'panel schedule circuit directory',
   drawings: 'plans markup sheets',
   walkthroughs: 'video walkthrough site reel transcript',
@@ -803,6 +805,8 @@ async function startShell() {
   rebuild();
   askUnitsOnce();
   registerSW();
+  // The invoice folder picked on this computer (lib/parts-folder.js), looked in from any screen.
+  if (mode === 'synced' && localStorage.getItem('ft.folder') && auth.can('invoices') && moduleEnabled('parts')) import('./lib/parts-folder.js').then((m) => m.resumeFolder(session.me?.tenant?.id)).catch((e) => console.error(e));
   // Location while clocked in: on only while this person has an open shift (lib/shift-tracker.js).
   import('./lib/shift-tracker.js').then((m) => { tracker = m.startShiftTracker({ store, auth, ui, nav, app: shellApi }); }).catch((e) => console.error(e));
 }

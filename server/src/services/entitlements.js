@@ -86,7 +86,7 @@ export const COLLECTION_FEATURES = {
   estimates: ['estimates'],
   invoices: ['invoices'],
   payments: ['invoices'],
-  items: ['inventory'],
+  items: ['inventory', 'parts'],
   locations: ['inventory'],
   stockMoves: ['inventory'],
   employees: ['employees'],

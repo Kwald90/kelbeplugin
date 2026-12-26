@@ -1,7 +1,7 @@
 // Checking a supplier invoice before it is filed: the editable draft and its arithmetic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody } from '../js/lib/parts-review.js';
+import { applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, STOCK } from '../js/lib/parts-review.js';
 
 const detail = () => ({
   supplier: 'Westburne', vendorId: null, invoiceNumber: 'W-1', date: '2026-12-01', subtotalCents: 26700 + 2100, totalCents: 30240,
@@ -60,4 +60,18 @@ test('jobs per line, and where the money goes', () => {
   const some = applyJob(d.lines, 'j2', new Set([d.lines[1].key]));
   assert.deepEqual(byJob(some, 'j1'), [{ jobId: 'j1', cents: 26700, lines: 1 }, { jobId: 'j2', cents: 2100, lines: 1 }]);
   assert.deepEqual(byJob(d.lines), [{ jobId: null, cents: 28800, lines: 2 }]);
+});
+
+test('one line to stock on an invoice that is on a job', () => {
+  const lines = [{ key: 'a', amountCents: 100, jobId: null }, { key: 'b', amountCents: 200, jobId: 'j2' }, { key: 'c', amountCents: 300, jobId: null }];
+  assert.deepEqual(settleJobs(lines, 'j1'), { lines, jobId: 'j1' }, 'nothing for stock: nothing moves');
+  const s = settleJobs(applyJob(lines, STOCK, new Set(['c'])), 'j1');
+  assert.deepEqual([s.jobId, s.lines.map((l) => l.jobId)], [null, ['j1', 'j2', null]]);
+  assert.deepEqual(byJob(s.lines, s.jobId), [{ jobId: null, cents: 300, lines: 1 }, { jobId: 'j2', cents: 200, lines: 1 }, { jobId: 'j1', cents: 100, lines: 1 }]);
+});
+
+test('the chosen job goes with the reading only once a person chose it', () => {
+  const d = draftFrom(detail());
+  assert.ok(!('jobId' in readingBody(d)));
+  assert.equal(readingBody(d, 'j1').jobId, 'j1'); assert.equal(readingBody(d, null).jobId, null);
 });

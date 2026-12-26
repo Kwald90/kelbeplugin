@@ -120,6 +120,10 @@ describe('supplier invoices from files', { skip }, () => {
     assert.equal(d.lines.length, x.lines.length);
     const reading = { supplier: d.supplier, supplierKey: 'westburne', number: d.invoiceNumber, date: d.date, subtotalCents: d.subtotalCents, totalCents: d.totalCents, taxes: d.taxes,
       lines: d.lines.map((l, i) => ({ qty: l.qty, uom: l.uom, partNo: l.partNo, description: l.description, price: l.price, per: l.per, amountCents: l.amountCents, jobId: i === 0 ? 'job-1' : i === 1 ? 'job-2' : null })) };
+    // The job picked for the whole invoice is kept with it, also in the list, until it is filed.
+    const picked = async (jobId) => { const r = await call(app, { method: 'PUT', url: `${URL0}/${d.id}/reading`, token: A.token, body: { ...reading, jobId } }); return r.status === 200 ? r.body.pickedJob : r.status; };
+    assert.equal(d.pickedJob, null); assert.equal(await picked(null), 'none'); assert.equal(await picked('job-404'), 422); assert.equal(await picked('job-1'), 'job-1');
+    assert.equal((await call(app, { method: 'GET', url: '/api/v1/supplier-mail?view=inbox', token: A.token })).body.items.find((i) => i.id === d.id).pickedJob, 'job-1');
     const saved = await call(app, { method: 'PUT', url: `${URL0}/${d.id}/reading`, token: A.token, body: reading });
     assert.equal(saved.status, 200, JSON.stringify(saved.body)); assert.equal(saved.body.readBy, 'person'); assert.equal(saved.body.corrected, true); assert.equal(saved.body.addsUp, true);
     const f = await post(A.token, `/${d.id}/file`, {});

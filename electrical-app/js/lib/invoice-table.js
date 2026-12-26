@@ -215,7 +215,15 @@ function stack(a, b) {
 
 function columnsOf(row, layouts) {
   // Whole cells first (a sheet, or headings well apart); then the pieces inside them.
-  const whole = row.cells ? row.cells.map((c) => (roleOf(c.s) || !(c.parts?.length > 1) ? [c] : groupHeadings(c.parts))).flat() : groupHeadings(row.parts);
+  const priced = row.cells?.some((c) => roleOf(c.s) === 'price');
+  const pieces = (c) => {
+    if (!(c.parts?.length > 1)) return [c];
+    const role = roleOf(c.s);
+    // "PRICE" and "PER" set close together read as one "price per" heading, and the price would be lost.
+    if (role === 'per' && !priced) { const g = [join(c.parts.slice(0, -1)), c.parts.at(-1)]; if (roleOf(g[0].s) === 'price' && roleOf(g[1].s) === 'per') return g; }
+    return role ? [c] : groupHeadings(c.parts);
+  };
+  const whole = row.cells ? row.cells.flatMap(pieces) : groupHeadings(row.parts);
   const columns = whole.map((c) => ({ text: c.s.slice(0, 80), x: c.x, x2: c.x2, role: null }));
   const signature = signatureOf(columns);
   const saved = layouts?.[signature];
@@ -368,7 +376,7 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
   const header = findHeader(rows, layouts);
   if (!header) return null;
   const headText = new Set(header.columns.map((c) => headKey(c.text)));
-  const out = { header: { index: header.index, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], backorders: [], skipped: 0, more: 0 };
+  const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], backorders: [], skipped: 0, more: 0 };
   let last = null;
   let done = false;
   for (const row of rows.slice(header.index + header.span)) {
@@ -434,5 +442,5 @@ export function readPurchaseList(rows, layouts = null, { maxLines = MAX_ROWS } =
   if (!t) return null;
   const has = (r) => t.header.columns.some((c) => c.role === r);
   if (!has('date') && !has('invoiceNumber')) return null;
-  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, rows: t.lines, skipped: t.skipped };
+  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, headerSpan: t.header.span, rows: t.lines, skipped: t.skipped };
 }

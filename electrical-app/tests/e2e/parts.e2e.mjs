@@ -1,0 +1,579 @@
+// Parts & prices end to end (docs/modules/parts.md): embedded Postgres 17, the API and the invoice reader in
+// process, a static server that proxies /api/ like nginx and sends the production page policy, and headless
+// Chrome over CDP. Every invoice, person and number is made up; no AI company is called (a stand-in answers).
+//   owner on a desktop (1440 x 900): adds PDFs from three suppliers and one spreadsheet, corrects one, puts
+//     lines on two jobs, files, brings in past purchases, looks at prices, a chart and a job's breakdown,
+//     connects an AI account and has a scan read. Then the same screens on a phone and in the dark.
+//   electrician on a phone: no Parts & prices, and no cost on the device.
+//
+//   cd server && npm ci
+//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir]
+import { spawn } from 'node:child_process';
+import { createServer, request as httpRequest } from 'node:http';
+import { createServer as netServer } from 'node:net';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, rmSync, readdirSync, mkdtempSync } from 'node:fs';
+import { join, extname, normalize, resolve as resolvePath } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+
+const WT = fileURLToPath(new URL('../../../', import.meta.url));
+const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
+mkdirSync(SCRATCH, { recursive: true });
+const SERVER = join(WT, 'server');
+const APPDIR = join(WT, 'electrical-app');
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const mod = (p) => import(pathToFileURL(join(SERVER, p)).href);
+const ESM = { 'embedded-postgres': 'dist/index.js', otplib: 'dist/index.js', pg: 'esm/index.mjs' };
+const pkg = (name) => import(pathToFileURL(join(SERVER, 'node_modules', name, ESM[name])).href);
+
+const EmbeddedPostgres = (await pkg('embedded-postgres')).default;
+const pg = (await pkg('pg')).default;
+const { runPsqlScript } = await mod('test/support/psql-lite.js');
+const { migrate } = await mod('src/migrate.js');
+const { createDb, createPool } = await mod('src/db.js');
+const { readConfig } = await mod('src/config.js');
+const { buildApp } = await mod('src/app.js');
+const { seed } = await mod('src/seed.js');
+const { hashSecret } = await mod('src/auth/passwords.js');
+const { createRecords } = await mod('src/services/records.js');
+const { createValidator } = await mod('src/schemas.js');
+const { createMailStore } = await mod('src/email/storage.js');
+const { importSupplierEmail } = await mod('src/services/supplier-mail.js');
+const { setAnthropicClientFactory } = await mod('src/ai/client.js');
+const { INVOICES, scanPdf } = await mod('test/support/supplier-invoices.js');
+const { invoicePdf } = await mod('test/support/pdf.js');
+const { buildXlsx } = await import(pathToFileURL(join(APPDIR, 'js/lib/xlsx.js')).href);
+
+const results = [];
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pw = () => randomBytes(18).toString('base64url');
+const J = JSON.stringify;
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = netServer(); s.unref(); s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
+}
+
+const { generate } = await pkg('otplib');
+
+// ---------- Postgres, API, static + proxy ----------
+const pgDir = join(SCRATCH, `pg-${Date.now()}`);
+const pgPort = await freePort();
+const superPw = pw();
+const pgServer = new EmbeddedPostgres({ databaseDir: join(pgDir, 'data'), port: pgPort, user: 'postgres', password: superPw, authMethod: 'scram-sha-256', persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {}, onError: () => {} });
+await pgServer.initialise();
+await pgServer.start();
+const superUrl = `postgres://postgres:${encodeURIComponent(superPw)}@127.0.0.1:${pgPort}/postgres`;
+const roles = { owner_password: pw(), app_password: pw(), hq_password: pw() };
+await runPsqlScript(readFileSync(join(SERVER, 'db/bootstrap.sql'), 'utf8'), superUrl, roles);
+const dbUrl = (user, p) => `postgres://${user}:${encodeURIComponent(p)}@127.0.0.1:${pgPort}/fishtape`;
+const ownerClient = new pg.Client({ connectionString: dbUrl('fishtape_owner', roles.owner_password) });
+await ownerClient.connect();
+await migrate(ownerClient);
+const superDb = new pg.Client({ connectionString: `postgres://postgres:${encodeURIComponent(superPw)}@127.0.0.1:${pgPort}/fishtape` });
+await superDb.connect();
+const db = createDb({ app: createPool(dbUrl('fishtape_app', roles.app_password), { max: 8 }) });
+await seed({ db, ownerClient, log: () => {} });
+
+// TG Electrical (Manitoba for this run): the owner signs in with a known password (two-step
+// sign-in is set up on first sign-in); an electrician is added.
+const tg = (await superDb.query("SELECT id FROM tenants WHERE name = 'TG Electrical'")).rows[0].id;
+await superDb.query("UPDATE tenants SET province = 'MB' WHERE id = $1", [tg]).catch(() => {});
+await superDb.query("INSERT INTO employees (tenant_id, id, data, created_by, updated_by) VALUES ($1, 'emp-sam', $2, 'system:e2e', 'system:e2e')",
+  [tg, { name: 'Sam Sparks', role: 'electrician', active: true, color: '#7a3fb0', email: '', phone: '', rateCents: 4200 }]);
+const people = {};
+{
+  const password = `pw-${randomBytes(10).toString('hex')}`;
+  await superDb.query('UPDATE users SET password_hash = $2, password_changed_at = now() WHERE email = $1', ['owner@tgelectrical.test', await hashSecret(password)]);
+  people.owner = { email: 'owner@tgelectrical.test', password };
+  const email = 'sam@tgelectrical.test';
+  const pw2 = `pw-${randomBytes(10).toString('hex')}`;
+  const u = await superDb.query('INSERT INTO users (email, display_name, password_hash, password_changed_at) VALUES ($1, $2, $3, now()) RETURNING id', [email, 'Sam Sparks', await hashSecret(pw2)]);
+  await superDb.query('INSERT INTO memberships (tenant_id, user_id, role, employee_id) VALUES ($1, $2, $3, $4)', [tg, u.rows[0].id, 'electrician', 'emp-sam']);
+  people.sam = { email, password: pw2, emp: 'emp-sam' };
+}
+log('seeded TG Electrical with an owner and an electrician');
+
+const mailDir = join(SCRATCH, 'mail');
+mkdirSync(mailDir, { recursive: true });
+const records = createRecords({ validator: createValidator() });
+const store = createMailStore({ mailDir, appEnv: 'local' });
+
+const apiPort = await freePort();
+const webPort = await freePort();
+const ORIGIN = `http://localhost:${webPort}`;
+const config = readConfig({ APP_ENV: 'local', PUBLIC_ORIGIN: ORIGIN, DATABASE_URL: dbUrl('fishtape_app', roles.app_password), RATE_LIMIT: 'off', LOG_LEVEL: 'warn', PORT: String(apiPort) });
+config.mail = { mailDir };
+let api = null;
+async function apiUp() { api = await buildApp({ config, db }); await api.listen({ port: apiPort, host: '127.0.0.1' }); log('API up'); }
+await apiUp();
+// The worker's part: read what came in. Keeps going until the run ends.
+let working = true, reading = true;
+const worker = (async () => {
+  while (working) {
+    if (reading) for (const r of (await superDb.query("SELECT id, tenant_id FROM supplier_emails WHERE status = 'received'")).rows) await importSupplierEmail(db, records, store, { tenantId: r.tenant_id, id: r.id }).catch((e) => log('worker', e.message));
+    await new Promise((r) => setTimeout(r, 150));
+  }
+})();
+// The page policy the app has in production, minus the https upgrade (this runs on http).
+const CSP = /Content-Security-Policy "([^"]+)"/.exec(readFileSync(join(WT, 'deploy/production/nginx/security-headers.conf'), 'utf8'))[1].replace(/;\s*upgrade-insecure-requests/, '');
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown; charset=utf-8' };
+const web = createServer((rq, rs) => {
+  const url = new URL(rq.url, ORIGIN);
+  if (url.pathname.startsWith('/api/')) {
+    const up = httpRequest({ host: '127.0.0.1', port: apiPort, method: rq.method, path: rq.url, headers: { ...rq.headers, 'x-forwarded-for': '127.0.0.1' } }, (r) => { rs.writeHead(r.statusCode, r.headers); r.pipe(rs); });
+    up.on('error', () => { if (!rs.headersSent) { rs.writeHead(502, { 'content-type': 'text/html' }); rs.end('<h1>502 Bad Gateway</h1>'); } });
+    rq.pipe(up);
+    return;
+  }
+  let p = normalize(join(APPDIR, decodeURIComponent(url.pathname)));
+  if (!p.startsWith(resolvePath(APPDIR))) { rs.writeHead(403); rs.end(); return; }
+  if (existsSync(p) && statSync(p).isDirectory()) p = join(p, 'index.html');
+  if (!existsSync(p)) { rs.writeHead(404, { 'content-type': 'text/plain' }); rs.end('not found'); return; }
+  rs.writeHead(200, { 'content-type': TYPES[extname(p)] || 'application/octet-stream', 'cache-control': 'no-cache', 'content-security-policy': CSP });
+  rs.end(readFileSync(p));
+});
+await new Promise((r) => web.listen(webPort, '127.0.0.1', r));
+
+// ---------- Chrome over CDP: one browser, two contexts ----------
+const cdpPort = await freePort();
+const profile = join(SCRATCH, `chrome-${Date.now()}`);
+mkdirSync(profile, { recursive: true });
+const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${cdpPort}`, '--remote-allow-origins=*', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+let version = null;
+for (let i = 0; i < 100 && !version; i++) { await sleep(200); try { version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json(); } catch { /* not up yet */ } }
+if (!version) throw new Error('Chrome did not start');
+const ws = new WebSocket(version.webSocketDebuggerUrl);
+await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+let seq = 0;
+const waiting = new Map();
+const listeners = new Set();
+ws.onmessage = (m) => {
+  const msg = JSON.parse(m.data);
+  if (msg.id && waiting.has(msg.id)) { const { res, rej } = waiting.get(msg.id); waiting.delete(msg.id); msg.error ? rej(new Error(msg.error.message)) : res(msg.result); }
+  else for (const fn of listeners) fn(msg);
+};
+const browserSend = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(J({ id, method, params, ...(sessionId ? { sessionId } : {}) })); });
+
+async function openPage(name, { width, height, mobile, touch = mobile }) {
+  const { browserContextId } = await browserSend('Target.createBrowserContext', { disposeOnDetach: true });
+  const { targetId } = await browserSend('Target.createTarget', { url: 'about:blank', browserContextId });
+  const { sessionId } = await browserSend('Target.attachToTarget', { targetId, flatten: true });
+  const send = (m, p) => browserSend(m, p, sessionId);
+  const consoleLines = [];
+  const chooser = [];
+  listeners.add((msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Runtime.consoleAPICalled') consoleLines.push(`[${msg.params.type}] ${msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ')}`);
+    else if (msg.method === 'Runtime.exceptionThrown') consoleLines.push(`[exception] ${msg.params.exceptionDetails?.exception?.description || msg.params.exceptionDetails?.text}`);
+    else if (msg.method === 'Log.entryAdded') consoleLines.push(`[log:${msg.params.entry.level}] ${msg.params.entry.text} ${msg.params.entry.url || ''}`.trim());
+    else if (msg.method === 'Page.fileChooserOpened') chooser.push(msg.params);
+  });
+  for (const m of ['Runtime.enable', 'Page.enable', 'Log.enable', 'DOM.enable']) await send(m);
+  await send('Page.setInterceptFileChooserDialog', { enabled: true });
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+  if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const downloads = join(SCRATCH, `downloads-${name}`);
+  mkdirSync(downloads, { recursive: true });
+  await browserSend('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, browserContextId });
+  // userGesture: a tap in the real app; needed where the page opens the camera (file input).
+  const evaluate = async (expression, { gesture = false } = {}) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: gesture });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const waitFor = async (expression, what, ms = 10000) => {
+    const end = Date.now() + ms;
+    let last;
+    while (Date.now() < end) {
+      try { const v = await evaluate(expression); if (v) return v; } catch (e) { last = e.message; }
+      await sleep(150);
+    }
+    throw new Error(`${name}: timed out waiting for ${what}${last ? ` (${last.split('\n')[0]})` : ''}`);
+  };
+  return {
+    name, send, evaluate, waitFor, consoleLines, chooser, downloads,
+    async goto(path) { await send('Page.navigate', { url: ORIGIN + path }); await sleep(300); await waitFor(`document.readyState === "complete" && location.href.startsWith(${J(ORIGIN)})`, 'load'); },
+    fill: (sel, val, scope = 'document') => evaluate(`(() => { const roots = [...${scope}.querySelectorAll(${J(sel)})]; const el = roots.at(-1); if (!el) throw new Error('missing ' + ${J(sel)}); el.focus(); if (el.type === 'checkbox') el.checked = ${J(Boolean(val))}; else el.value = ${J(String(val))}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`),
+    click: (text, within = 'body') => evaluate(`(() => { const root = [...document.querySelectorAll(${J(within)})].at(-1); const el = root && [...root.querySelectorAll('button, a, [role=button], [role=tab]')].find((b) => (b.textContent.trim() === ${J(text)} || b.getAttribute('aria-label') === ${J(text)}) && !b.disabled && b.getClientRects().length); if (!el) throw new Error('no button: ' + ${J(text)} + ' in ' + ${J(within)}); el.click(); return true; })()`),
+    text: () => evaluate('document.body.innerText'),
+    async shot(file) { try { await evaluate('document.querySelectorAll(".toast").forEach((t) => t.remove()); Promise.race([Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 700))]).then(() => true)'); const { data } = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(SCRATCH, `${file}.png`), Buffer.from(data, 'base64')); } catch { /* ignore */ } },
+    async mouse(type, x, y) { await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'mouse' }); },
+    async touch(type, x, y) { await send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] }); },
+  };
+}
+
+async function step(name, fn) {
+  const t0 = Date.now();
+  try {
+    const detail = await fn();
+    results.push({ name, ok: true, ms: Date.now() - t0, detail: detail ?? '' });
+    log('PASS', name, detail ?? '');
+  } catch (e) {
+    results.push({ name, ok: false, ms: Date.now() - t0, detail: e.message });
+    log('FAIL', name, e.message);
+    for (const p of pages) await p.shot(`fail-${results.length}-${p.name}`);
+    throw e;
+  }
+}
+
+async function signIn(p, who) {
+  await p.goto('/');
+  await p.waitFor('!!document.querySelector(".gate input[name=email]")', 'sign-in form');
+  await p.evaluate('localStorage.setItem("ft.units", "metric"); true');
+  await p.fill('input[name=email]', who.email);
+  await p.fill('input[name=password]', who.password);
+  await p.click('Sign in', '.gate');
+  await p.waitFor('!!document.querySelector(".rail") && !!window.kelbe?.sync', 'the app shell');
+  await p.waitFor('kelbe.sync.status().state === "synced" && kelbe.sync.status().pulledOnce', 'first sync', 30000);
+}
+const synced = (p) => p.waitFor('kelbe.sync.syncNow().then(() => kelbe.sync.status().waiting === 0 && kelbe.sync.status().state === "synced")', 'synced', 30000);
+// One code per 30 s step (the server refuses a step twice); never more than one step ahead.
+function totp(secret) {
+  let lastStep = 0;
+  return async () => {
+    lastStep = Math.max(lastStep + 1, Math.floor(Date.now() / 30000) - 1);
+    while (lastStep > Math.floor(Date.now() / 30000) + 1) await sleep(1000);
+    return generate({ secret, epoch: lastStep * 30 });
+  };
+}
+
+async function signInOwner(p, who) {
+  await p.goto('/');
+  await p.waitFor('!!document.querySelector(".gate input[name=email]")', 'sign-in form');
+  await p.evaluate('localStorage.setItem("ft.units", "metric"); true');
+  await p.fill('input[name=email]', who.email);
+  await p.fill('input[name=password]', who.password);
+  await p.click('Sign in', '.gate');
+  await p.waitFor('!!document.querySelector(".secret")', 'MFA enrolment key');
+  const secret = (await p.evaluate('document.querySelector(".secret").textContent')).replace(/\s+/g, '');
+  who.totp = totp(secret);
+  await p.fill('.gate input.code-input', await who.totp());
+  await p.click('Turn on two-step sign-in', '.gate');
+  await p.waitFor('document.querySelectorAll(".codes li").length === 10', 'recovery codes');
+  await p.evaluate('document.querySelector(".gate input[type=checkbox]").click(); true');
+  await p.click('Continue', '.gate');
+  await p.waitFor('!!document.querySelector(".rail") && !!window.kelbe?.sync', 'the app shell');
+  await p.waitFor('kelbe.sync.status().state === "synced" && kelbe.sync.status().pulledOnce', 'first sync', 30000);
+}
+
+const pages = [];
+let exitCode = 0;
+const railHas = (p, id) => p.evaluate(`!!document.querySelector('.rail [data-mod="${id}"]')`);
+const toggleSwitch = (p, id) => p.evaluate(`(() => { const i = document.querySelector('[data-switch="${id}"] input.switch'); if (!i) throw new Error('no switch ${id}'); i.click(); return i.checked; })()`);
+const serverSettings = async () => (await superDb.query("SELECT data FROM settings WHERE tenant_id = $1 AND id = 'settings' AND deleted_at IS NULL", [tg])).rows[0]?.data || null;
+const row = async (sql, args = []) => (await superDb.query(sql, args)).rows;
+const FILES = join(SCRATCH, 'files');
+mkdirSync(FILES, { recursive: true });
+const put = (name, bytes) => { const p = join(FILES, name); writeFileSync(p, bytes); return p; };
+const xlsx = (rows) => buildXlsx({ sheets: [{ name: 'Sheet1', rows: rows.map((r) => ({ cells: r.map((v) => (v === '' ? null : { v })) })) }] });
+/** One supplier's invoice with the headings they use. */
+const westburne = (number, date, po, lines) => invoicePdf({
+  top: [[['WESTBURNE', 40, false, 14]], [[`Invoice Number: ${number}`, 360]], [[`Invoice Date: ${date}`, 360], [`Customer PO: ${po}`, 40]]],
+  cols: [{ head: 'PRODUCT', x: 40 }, { head: 'DESCRIPTION', x: 125 }, { head: 'QTY', x: 395, right: true }, { head: 'PRICE', x: 480, right: true }, { head: 'PER', x: 490 }, { head: 'AMOUNT', x: 575, right: true }],
+  rows: lines.map(([p, d, q, price, per, amt]) => [p, d, String(q), price, per, amt.toFixed(2)]),
+  bottom: (() => { const s = lines.reduce((a, l) => a + l[5], 0), g = Math.round(s * 5) / 100; return [[['SUBTOTAL', 480, true], [s.toFixed(2), 575, true]], [['GST 5%', 480, true], [g.toFixed(2), 575, true]], [['TOTAL DUE', 480, true], [(s + g).toFixed(2), 575, true]]]; })(),
+});
+const A = put('Westburne 7704512.pdf', INVOICES.westburneStyle.pdf());
+const B = put('Anixter ANX-551029.pdf', INVOICES.anixterStyle.pdf());
+const C = put('counter 88213.pdf', INVOICES.counterStyle.pdf());
+const D = put('Westburne 7709001.pdf', westburne('7709001', '2026-12-10', 'J-9001', [['QO120', 'BREAKER 1P 20A 120/240V PLUG ON', 10, '14.90', 'E', 149], ['EMT050', 'CONDUIT EMT 1/2 IN X 10 FT', 100, '66.00', 'C', 66]]));
+const ODD = put('odd headings.csv', 'Our code,What it is,How many,Each,Line\nQO120,BREAKER 1P 20A,4,13.00,52.00\nBX-9,BOX 4 SQ DEEP,10,2.50,25.00\n');
+const SCAN = put('photo of invoice.pdf', scanPdf());
+const HISTORY = put('EECOL purchases.xlsx', xlsx([['Purchase history'], ['Invoice Date', 'Invoice #', 'Supplier', 'Part Number', 'Description', 'Qty', 'UOM', 'Unit Price', 'Extended'],
+  ...[['2025-02-03', 'E100', 11.2], ['2025-05-20', 'E140', 11.2], ['2025-09-11', 'E201', 11.95], ['2026-02-17', 'E260', 12.4], ['2026-06-30', 'E333', 12.4]].map(([d, n, p]) => [d, n, 'EECOL Electric', 'QO120', 'BREAKER 1P 20A 120/240V PLUG ON', 10, 'EA', p, p * 10]),
+  ...[['2025-03-14', 'E111', 10.5], ['2026-03-02', 'E270', 11.1]].map(([d, n, p]) => [d, n, 'EECOL Electric', 'NMD14-2', 'NMD90 14/2 WHITE', 5, 'EA', p, p * 5])]));
+
+const main = (p) => p.evaluate('document.querySelector("main").innerText');
+const has = (p, re, what, ms) => p.waitFor(`new RegExp(${J(re.source)}, 'i').test(document.querySelector("main")?.innerText || "")`, what || String(re), ms);
+const sheetHas = (p, re, what) => p.waitFor(`new RegExp(${J(re.source)}, 'i').test([...document.querySelectorAll(".sheet, .dialog")].at(-1)?.innerText || "")`, what || String(re));
+/** Click the first visible button, link or row whose text has `text`. */
+const tap = (p, text, within = 'main') => p.evaluate(`(() => { const root = [...document.querySelectorAll(${J(within)})].at(-1); const el = [...(root?.querySelectorAll('button, a, [role=button], [role=radio]') || [])].find((b) => (b.innerText || b.getAttribute('aria-label') || '').includes(${J(text)}) && !b.disabled && b.getClientRects().length); if (!el) throw new Error('nothing to tap: ' + ${J(text)} + ' in ' + ${J(within)} + ': ' + (root?.innerText || '').slice(0, 300)); el.click(); return true; })()`, { gesture: true });
+const TOP = '.sheet, .dialog';
+async function choose(p, button, files, within = 'main') {
+  p.chooser.length = 0;
+  await tap(p, button, within);
+  for (let i = 0; i < 50 && !p.chooser.length; i++) await sleep(100);
+  if (!p.chooser.length) throw new Error('no file chooser opened');
+  await p.send('DOM.setFileInputFiles', { files, backendNodeId: p.chooser[0].backendNodeId });
+}
+const go = async (p, hash) => { await p.evaluate(`location.hash = ${J(hash)}; true`); await sleep(350); };
+const openWaiting = async (p, name) => { await go(p, '#/parts'); await p.waitFor(`[...document.querySelectorAll('[data-invoice]')].some((r) => r.innerText.includes(${J(name)}))`, `${name} on the list`); await p.evaluate(`[...document.querySelectorAll('[data-invoice]')].find((r) => r.innerText.includes(${J(name)})).click(); true`); await p.waitFor('!!document.querySelector(".pt-review .pt-details, .pt-review .status-card")', 'the invoice'); await sleep(300); };
+const pickRow = (p, id) => p.evaluate(`(() => { const r = [...document.querySelectorAll('[data-pick="${id}"]')].at(-1); if (!r) throw new Error('no choice ${id}'); r.click(); return true; })()`);
+const bills = () => row("SELECT id, data FROM bills WHERE tenant_id = $1 AND deleted_at IS NULL AND data->'source' ? 'supplierEmailId'", [tg]);
+const noOverflow = async (p, what) => { const o = await p.evaluate(`(() => { const w = document.documentElement.clientWidth; const bad = [...document.querySelectorAll('main *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > w + 1 && !e.closest('.pt-sheet-wrap, .pt-paper-body, .tabs, .ios-swipe-actions, .segmented') && getComputedStyle(e).position !== 'fixed'; }); return bad.slice(0, 3).map((e) => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)); })()`); if (o.length) throw new Error(`${what} is wider than the screen: ${o.join('; ')}`); };
+
+try {
+  await superDb.query("UPDATE tenants SET plan = 'starter' WHERE id = $1", [tg]);
+  for (const [id, number, title] of [['job-a', 'J-9001', 'Shop lighting'], ['job-b', 'J-9002', 'Barn service']]) await superDb.query("INSERT INTO jobs (tenant_id, id, data, created_by, updated_by) VALUES ($1, $2, $3, 'system:e2e', 'system:e2e')", [tg, id, { number, title, status: 'in-progress', address: '12 Sample Rd' }]);
+  const own = await openPage('owner', { width: 1440, height: 900, mobile: false });
+  const sam = await openPage('sam-phone', { width: 390, height: 844, mobile: true });
+  pages.push(own, sam);
+
+  await step('owner on the lowest plan has Parts & prices', async () => {
+    await signInOwner(own, people.owner);
+    await synced(own);
+    if (!(await railHas(own, 'parts'))) throw new Error('not in the rail');
+    await go(own, '#/parts');
+    await has(own, /Drop supplier invoices here/, 'the drop zone');
+    await has(own, /Nothing to check/, 'the empty list');
+    await own.shot('01-empty');
+  });
+
+  await step('four files from four suppliers go in at once and are read', async () => {
+    await choose(own, 'Choose files', [A, B, C, ODD]);
+    await own.waitFor('document.querySelectorAll("[data-invoice]").length === 4 && !/Reading/.test(document.querySelector("[data-inbox]").innerText)', 'four read', 30000);
+    const t = await main(own);
+    for (const w of ['7704512', '654.73', 'ANX-551029', '985.94', '88213', '343.62']) if (!t.includes(w)) throw new Error(`missing ${w}: ${t.slice(0, 900)}`);
+    await own.shot('02-inbox');
+  });
+
+  await step('the same file again is refused as already there', async () => {
+    await choose(own, 'Choose files', [A]);
+    await has(own, /Already on the list/, 'already on the list');
+    await tap(own, 'Clear');
+  });
+
+  await step('one invoice: the page beside the lines, a line on another job, one split, one added to the price book', async () => {
+    await openWaiting(own, '7704512');
+    await own.waitFor('!!document.querySelector(".pt-paper canvas")', 'the PDF drawn');
+    await has(own, /Ready to file/, 'ready');
+    await own.shot('03-review');
+    await own.evaluate('document.querySelector(\'[data-fact="job"]\').click(); true');
+    await pickRow(own, 'job-a');
+    await own.waitFor('/J-9001/.test(document.querySelector(\'[data-fact="job"]\').innerText)', 'the job');
+    await own.evaluate('document.querySelector(\'[data-line-job="1"]\').click(); true');
+    await pickRow(own, 'job-b');
+    await own.waitFor('/J-9002/.test(document.querySelector(\'[data-line-job="1"]\').innerText)', 'the line on its own job');
+    // Split the breakers 8 and 4.
+    await own.evaluate('document.querySelector(".pt-line-top").click(); true');
+    await sheetHas(own, /Split across jobs/);
+    await tap(own, 'Split across jobs', TOP);
+    await sheetHas(own, /All 12 placed/);
+    await own.fill('.pt-share:nth-child(1) input, .pt-share input[aria-label="Quantity 1"]', 8);
+    await own.fill('.pt-share input[aria-label="Quantity 2"]', 4);
+    await own.evaluate('[...document.querySelectorAll(".pt-share .pt-chip")].at(-1).click(); true');
+    await pickRow(own, 'job-b');
+    await sheetHas(own, /All 12 placed/);
+    await sheetHas(own, /J-9001/, 'the first share is on the invoice’s job');
+    await own.shot('04-split');
+    await own.click('Split', TOP);
+    await own.waitFor('document.querySelectorAll(".pt-line").length === 4', 'four lines');
+    await own.evaluate('document.querySelector(\'[data-line-item="0"]\').click(); true');
+    await own.waitFor('!!document.querySelector(\'[data-pick="__new"]\')', 'item choices');
+    await pickRow(own, '__new');
+    await sheetHas(own, /Add to price book/);
+    await own.shot('05-add-item');
+    await own.click('Add', TOP);
+    await own.waitFor('/QO120/.test(document.querySelector(\'[data-line-item="0"]\').innerText) && /QO120/.test(document.querySelector(\'[data-line-item="1"]\').innerText)', 'both halves linked');
+    await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
+    await own.shot('06-review-done');
+    await tap(own, 'File invoice');
+    for (let i = 0; i < 60 && !(await bills()).length; i++) await sleep(150);
+    const [b] = await bills();
+    const l = b.data.lines.map((x) => [x.partNo, x.qty, x.amountCents, x.jobId || null]);
+    if (J(l) !== J([['QO120', 8, 10480, null], ['QO120', 4, 5240, 'job-b'], ['NMD14/2150', 300, 36375, 'job-b'], ['EMT050', 150, 10260, null]]) || b.data.jobId !== 'job-a' || b.data.totalCents !== 65473) throw new Error(J({ l, job: b.data.jobId, t: b.data.totalCents }));
+    return 'filed to the cent, on two jobs';
+  });
+
+  await step('headings nobody could read: say which column is which, once', async () => {
+    await openWaiting(own, 'odd headings');
+    await has(own, /Match the columns|Which column|Needs a look/i, 'needs a look');
+    await own.shot('07-needs-look');
+    if (await own.evaluate('!![...document.querySelectorAll("main button")].find((b) => b.innerText.includes("Match the columns"))')) await tap(own, "Match the columns");
+    else { await tap(own, 'More'); await sheetHas(own, /Which column/); await tap(own, 'Which column is which', TOP); }
+    await sheetHas(own, /Which column is which/);
+    for (const [name, role] of [['Our code', 'partNo'], ['What it is', 'description'], ['How many', 'qty'], ['Each', 'price'], ['Line', 'amount']]) await own.fill(`select[aria-label="${name} is"]`, role);
+    await own.shot('08-columns');
+    await tap(own, 'Read it again', TOP);
+    await own.waitFor('document.querySelectorAll(".pt-line").length === 2', 'two lines');
+    await has(own, /BOX 4 SQ DEEP/, 'the description');
+    await go(own, '#/parts/setup');
+    await has(own, /Remembered layouts \(1\)/i, 'remembered');
+  });
+
+  await step('file the ones that add up together', async () => {
+    await choose2();
+    async function choose2() { await go(own, '#/parts'); await choose(own, 'Choose files', [D]); }
+    await own.waitFor('[...document.querySelectorAll("[data-invoice]")].some((r) => /7709001/.test(r.innerText) && /Ready/.test(r.innerText))', 'the new one ready', 20000);
+    await own.shot('09-ready');
+    await tap(own, 'File all');
+    await sheetHas(own, /J-9001/, 'the PO named the job');
+    await own.shot('10-file-all');
+    await tap(own, 'File ', '.sheet-foot');
+    for (let i = 0; i < 80 && (await bills()).length < 3; i++) await sleep(150);
+    const all = await bills();
+    const d = all.find((b) => b.data.number === '7709001');
+    if (!d || d.data.jobId !== 'job-a') throw new Error(`the PO did not put it on its job: ${J(d?.data)}`);
+    return `${all.length} bills`;
+  });
+
+  await step('past purchases from a spreadsheet, and undo', async () => {
+    await go(own, '#/parts/import');
+    await choose(own, 'Choose file', [HISTORY]);
+    await has(own, /EECOL Electric/, 'the supplier');
+    await own.shot('11-import');
+    await tap(own, 'Bring in 7 purchases');
+    await own.waitFor('location.hash === "#/parts/prices"', 'the prices');
+    await synced(own);
+    const n = await row("SELECT count(*)::int AS n FROM price_history WHERE tenant_id = $1 AND deleted_at IS NULL", [tg]);
+    if (n[0].n !== 1) throw new Error(J(n));
+    await go(own, '#/parts/import');
+    await choose(own, 'Choose file', [HISTORY]);
+    await has(own, /Already brought in/, 'nothing twice');
+  });
+
+  let itemKey = null;
+  await step('prices: search, the part page, its chart, every purchase', async () => {
+    await go(own, '#/parts/prices');
+    await has(own, /BREAKER 1P 20A/, 'the breaker');
+    await own.shot('12-prices');
+    await own.fill('main input[type=search]', 'qo 120');
+    await own.waitFor('document.querySelectorAll("[data-part]").length >= 1 && [...document.querySelectorAll("[data-part]")].every((r) => /BREAKER/.test(r.innerText))', 'only breakers');
+    itemKey = await own.evaluate('[...document.querySelectorAll("[data-part]")].find((r) => r.dataset.part.startsWith("item:")).dataset.part');
+    await own.evaluate(`[...document.querySelectorAll("[data-part]")].find((r) => r.dataset.part === ${J(itemKey)}).click(); true`);
+    await has(own, /\$14\.90/, 'the last price');
+    await has(own, /\$13\.10/, 'the one before');
+    // EECOL calls it the same number: join it.
+    await own.waitFor('!!document.querySelector("[data-chart] svg .apexcharts-series path")', 'the chart');
+    await sleep(500);
+    await own.shot('13-part');
+    const t = await main(own);
+    if (!/Every purchase/i.test(t) || !/7709001/.test(t)) throw new Error(t.slice(0, 1200));
+    return `${itemKey}`;
+  });
+
+  await step('changes and savings', async () => {
+    await go(own, '#/parts/changes');
+    await has(own, /Went up \(/i, 'what went up');
+    await own.shot('14-changes');
+  });
+
+  await step('a job: total cost, parts and prices, invoices, print', async () => {
+    await go(own, '#/parts/jobs');
+    await own.waitFor('!!document.querySelector(\'[data-parts-job="job-b"]\')', 'the job');
+    await own.shot('15-jobs');
+    await own.evaluate('document.querySelector(\'[data-parts-job="job-b"]\').click(); true');
+    await has(own, /Parts used/i, 'the breakdown');
+    const t = await main(own);
+    // 4 breakers $52.40 + the cable $363.75 = $416.15, and that share of the $31.18 GST.
+    for (const w of ['$416.15', '$20.81', '$436.96', '7704512']) if (!t.includes(w)) throw new Error(`missing ${w}: ${t.slice(0, 1000)}`);
+    await own.shot('16-job');
+    await own.evaluate('window.print = () => { window.__printed = document.querySelector(".doc-print")?.innerText; }; true');
+    await tap(own, 'Print');
+    await own.waitFor('/Total cost/.test(window.__printed || "")', 'the printed page');
+  });
+
+  await step('a scan: connect Claude, have it read, check what it says', async () => {
+    const answer = { is_invoice: true, supplier: 'Nedco', branch: null, account_number: null, invoice_number: 'N-5501', order_number: null, po: null, job_reference: null, invoice_date: '2026-12-12', is_credit: false, is_paid: false,
+      lines: [{ part_number: 'QO120', manufacturer_number: null, description: 'BREAKER 1P 20A', quantity: 5, unit: 'EA', price: 12.8, price_per: 1, discount_percent: null, amount: 64 }], subtotal: 64, charges: [], taxes: [{ kind: 'GST', amount: 3.2 }], total: 67.2 };
+    setAnthropicClientFactory(() => ({ models: { list: async () => ({ data: [] }) }, beta: { messages: { stream: () => ({ finalMessage: async () => ({ stop_reason: 'end_turn', model: 'claude-opus-5-6', content: [{ type: 'text', text: J(answer) }], usage: { input_tokens: 2000, output_tokens: 300 } }) }) } } }));
+    // The key check would call Anthropic: a stand-in says yes.
+    (await mod('src/integrations/http.js')).setFetch(async () => new Response(J({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await go(own, '#/parts');
+    await choose(own, 'Choose files', [SCAN]);
+    await openWaiting(own, 'photo of invoice');
+    await has(own, /Read with AI/, 'the offer');
+    await own.shot('17-scan');
+    await tap(own, 'Read with AI');
+    await sheetHas(own, /Whose AI should read it/);
+    await own.shot('18-ai');
+    await tap(own, 'Claude', TOP);
+    await sheetHas(own, /Connect Claude/);
+    await own.shot('19-ai-key');
+    await own.fill('.sheet input[name=key]', `sk-ant-api03-${randomBytes(16).toString('hex')}`);
+    await own.click('Connect', TOP);
+    await has(own, /N-5501|Reading/i, 'read or reading', 30000);
+    await own.waitFor('document.querySelectorAll(".pt-line").length === 1', 'its line', 20000);
+    await has(own, /Down|since/i, 'the price against last time');
+    await own.shot('20-scan-read');
+  });
+
+  await step('setup: a key for the Windows helper, shown once', async () => {
+    await go(own, '#/parts/setup');
+    await has(own, /Windows helper/, 'setup');
+    await own.shot('21-setup');
+    await tap(own, 'Windows helper');
+    await sheetHas(own, /Name this computer/);
+    await own.click('Make a key', TOP);
+    await own.waitFor('/^ftf_/.test(document.querySelector("[data-folder-key]")?.textContent || "")', 'the key');
+    const key = await own.evaluate('document.querySelector("[data-folder-key]").textContent');
+    await own.shot('22-helper');
+    writeFileSync(join(SCRATCH, 'folder-script.ps1'), await own.evaluate('import("./js/lib/parts-folder.js").then((m) => m.folderScript(location.origin))'));
+    // Run the real script against this server, with its files in the scratch folder and no scheduled task.
+    const home = join(SCRATCH, 'helper'), watched = join(SCRATCH, 'watched');
+    mkdirSync(home, { recursive: true }); mkdirSync(watched, { recursive: true });
+    writeFileSync(join(watched, 'Prairie é PW-9001.pdf'), INVOICES.longInvoice.pdf());
+    writeFileSync(join(watched, 'notes.docx'), 'no');
+    const old = new Date(Date.now() - 60_000);
+    (await import('node:fs')).utimesSync(join(watched, 'Prairie é PW-9001.pdf'), old, old);
+    const ps = (args) => new Promise((res) => { const c = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('exit', () => res(out)); });
+    const said = await ps(['-Command', `$k = ConvertTo-SecureString '${key}' -AsPlainText -Force | ConvertFrom-SecureString; @{ folder = '${watched}'; key = $k } | ConvertTo-Json | Set-Content -LiteralPath '${join(home, 'invoice-folder.json')}' -Encoding UTF8`]);
+    const run = await ps(['-File', join(SCRATCH, 'folder-script.ps1'), '-Run', '-Home2', home]);
+    const text = existsSync(join(home, 'invoice-folder.log')) ? readFileSync(join(home, 'invoice-folder.log'), 'utf8') : '';
+    if (!/Sent: Prairie/.test(text)) throw new Error(`helper: ${said} ${run} ${text}`);
+    await ps(['-File', join(SCRATCH, 'folder-script.ps1'), '-Run', '-Home2', home]);
+    if ((readFileSync(join(home, 'invoice-folder.log'), 'utf8').match(/Sent:/g) || []).length !== 1) throw new Error('the helper sent it twice');
+    const [r] = await row("SELECT source, subject FROM supplier_emails WHERE tenant_id = $1 AND source = 'folder'", [tg]);
+    if (!r || !/Prairie é PW-9001/.test(r.subject)) throw new Error(J(r));
+    await own.click('Close', TOP);
+    return 'the Windows script sent one invoice, once';
+  });
+
+  await step('dark, and on a phone: nothing off the side', async () => {
+    await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await go(own, `#/parts/item/${encodeURIComponent(itemKey)}`);
+    await own.waitFor('!!document.querySelector("[data-chart] svg .apexcharts-series path")', 'the chart in the dark');
+    await sleep(500); await own.shot('30-dark-part');
+    await openWaiting(own, 'odd headings').catch(() => openWaiting(own, 'PW-9001'));
+    await own.waitFor('!document.querySelector(".pt-skeleton")', 'drawn'); await own.shot('31-dark-review');
+    for (const dark of [false, true]) {
+      await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+      const n = dark ? '5' : '4';
+      for (const [i, [hash, re]] of [['#/parts', /Add a supplier invoice/], ['#/parts/prices', /BREAKER/], ['#/parts/changes', /Went up/i], ['#/parts/jobs', /J-9002/], ['#/parts/jobs/job-b', /Parts used/i], ['#/parts/setup', /By email/i], [`#/parts/item/${encodeURIComponent(itemKey)}`, /Every purchase/i]].entries()) {
+        await go(own, hash); await has(own, re, hash); await sleep(400); await noOverflow(own, hash); await own.shot(`${n}${i}-phone${dark ? '-dark' : ''}`);
+      }
+      await openWaiting(own, 'PW-9001'); await noOverflow(own, 'the invoice'); await own.shot(`${n}8-phone-review`);
+      await own.evaluate('[...document.querySelectorAll(".pt-seg .segment")].at(-1).click(); true');
+      await own.waitFor('!!document.querySelector(".pt-paper canvas")', 'the page on a phone'); await own.shot(`${n}9-phone-paper`);
+    }
+  });
+
+  await step('the electrician sees none of it', async () => {
+    await signIn(sam, people.sam);
+    if (await railHas(sam, 'parts')) throw new Error('Parts & prices in the crew rail');
+    await sam.goto('/#/parts');
+    await has(sam, /No access/, 'No access');
+    const c = await sam.evaluate('({ b: kelbe.store.count("bills"), v: kelbe.store.count("vendors"), h: kelbe.store.count("priceHistory") })');
+    if (c.b || c.v || c.h) throw new Error(`on the phone: ${J(c)}`);
+  });
+} catch {
+  exitCode = 1;
+} finally {
+  const all = [];
+  for (const p of pages) all.push(...p.consoleLines.filter((l) => /Content Security Policy|^\[(error|exception|assert)\]/.test(l) || (/^\[log:error\]/.test(l) && !/api\/v1\/(me|auth\/providers)/.test(l) && !/Failed to load resource.*403/.test(l))).map((l) => `${p.name}: ${l}`));
+  writeFileSync(join(SCRATCH, 'parts-e2e-results.json'), J({ results, console: pages.map((p) => ({ name: p.name, lines: p.consoleLines.slice(-60) })) }, null, 2));
+  console.log('\n==== results ====');
+  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  (${r.ms} ms)${r.detail ? `\n      ${r.detail}` : ''}`);
+  console.log(`browser console errors: ${all.length}`);
+  for (const e of all.slice(0, 20)) console.log('   ', e.slice(0, 400));
+  if (all.length) exitCode = 1;
+  working = false; await worker.catch(() => {});
+  setAnthropicClientFactory(null);
+  try { ws.close(); } catch { /* ignore */ }
+  chrome.kill();
+  web.close();
+  try { await api?.close(); } catch { /* ignore */ }
+  await db.close?.();
+  await ownerClient.end(); await superDb.end();
+  await pgServer.stop();
+  await sleep(500);
+  try { rmSync(pgDir, { recursive: true, force: true }); } catch { /* Windows may hold files */ }
+  try { rmSync(profile, { recursive: true, force: true }); } catch { /* ignore */ }
+  process.exit(exitCode);
+}

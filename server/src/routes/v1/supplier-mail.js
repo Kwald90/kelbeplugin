@@ -39,7 +39,7 @@ export function summary(r) {
     from: { name: r.from_name || '', address: r.from_address || '' }, subject: r.subject || '',
     supplier: p.supplier || null, branch: p.branch || null, po: p.po || p.jobRef || null, number: p.number || p.orderNumber || null, date: p.date || null, time: p.time || null,
     totalCents: Number.isInteger(p.totalCents) ? p.totalCents : null, lineCount: Array.isArray(p.lines) ? p.lines.length : 0, addsUp: Boolean(p.addsUp), paid: Boolean(p.paid), credit: Boolean(p.credit),
-    billId: r.bill_id || null, jobId: r.job_id || null, trusted: Boolean(m.trusted),
+    billId: r.bill_id || null, jobId: r.job_id || null, pickedJob: r.draft && 'jobId' in r.draft ? r.draft.jobId || 'none' : null, trusted: Boolean(m.trusted),
     source: r.source || 'email', readBy: r.read_by || null, vendorId: m.vendorId || null, open: Array.isArray(m.open) ? m.open : [], reading: r.status === 'received' || Boolean(r.ai_started_at && Date.now() - new Date(r.ai_started_at).getTime() < 4 * 60_000),
     suggestions: (Array.isArray(m.candidates) ? m.candidates : []).slice(0, 6).map((c) => ({ jobId: c.jobId, score: c.score, reason: String(c.reason || '').slice(0, 200) })),
     files: (Array.isArray(r.attachments) ? r.attachments : []).length,
@@ -91,7 +91,8 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
     requireOffice(req);
     const view = req.query.view || 'inbox';
     const rows = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query(
-      `SELECT id, status, note, received_at, sent_at, from_name, from_address, subject, parsed, match, bill_id, job_id, attachments, stop_link, source, read_by, ai_started_at
+      `SELECT id, status, note, received_at, sent_at, from_name, from_address, subject, parsed, match, bill_id, job_id, attachments, stop_link, source, read_by, ai_started_at,
+              CASE WHEN draft ? 'jobId' THEN jsonb_build_object('jobId', draft->'jobId') END AS draft
          FROM supplier_emails WHERE tenant_id = $1 AND ${VIEWS[view]} ORDER BY received_at DESC LIMIT 200`, [tx.tenantId])).rows);
     return { items: rows.map(summary) };
   });

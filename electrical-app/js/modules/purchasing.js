@@ -213,6 +213,7 @@ function renderBills(root, ctx) {
         dataset: { puToPay: String(sum.toPayCents) },
       }),
       ui.listGroup({ className: 'pu-sections' },
+        ctx.on('parts') ? ui.listRow({ icon: 'box', tone: 'blue', title: 'Parts & prices', subtitle: 'Drop in any supplier’s invoice, see what each part cost', href: '#/parts' }) : null,
         ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Purchase orders', value: openOrders ? `${openOrders} open` : null, href: '#/purchasing/orders' }),
         ui.listRow({ icon: 'users', tone: 'purple', title: 'Suppliers', value: vendors ? String(vendors) : null, href: '#/purchasing/vendors' })),
       // Supplier invoices that came in by email and need a job, and the company's address for them.
@@ -893,6 +894,7 @@ function renderVendor(root, ctx, id) {
       v.meSubtrade ? ui.listRow({ icon: 'zap', tone: 'amber', title: 'Electrical or mechanical subtrade', subtitle: 'Their bills are resale, no RST cost', multiline: true }) : null,
       v.notes ? ui.listRow({ icon: 'pen', tone: 'gray', title: v.notes, subtitle: 'Notes', multiline: true }) : null,
       !phone && !v.email ? ui.listRow({ icon: 'edit', tone: 'gray', title: 'Add a phone and an email', onClick: edit }) : null),
+    ctx.on('parts') && bills.length ? ui.listGroup({}, ui.listRow({ icon: 'box', tone: 'blue', title: 'Parts bought here', subtitle: 'Every part and what you paid', href: `#/parts/prices?supplier=${encodeURIComponent(id)}` })) : null,
     ui.listGroup({ header: 'Bills and receipts', className: 'pu-vendor-bills', footer: bills.length ? (bills.length > 30 ? `The latest 30 of ${bills.length}.` : null) : 'None yet.' },
       bills.slice(0, 30).map((b) => ui.listRow({
         icon: b.kind === 'receipt' ? 'receipt' : 'file-text', tone: b.kind === 'receipt' ? 'teal' : 'blue',

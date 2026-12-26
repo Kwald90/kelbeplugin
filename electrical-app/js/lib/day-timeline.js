@@ -111,7 +111,7 @@ export function mergeIntoPrevious(entries, id) {
  * top, then the jobs (most-used first, as the caller ranked them). Resolves to a job id, '' for
  * "no job", or null when closed without a choice. Rows carry data-pick="<id>".
  */
-export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], current = null, allowNone = true, noneLabel = 'No job', noneSub = null, suggested = null } = {}) {
+export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], current = null, allowNone = true, noneLabel = 'No job', noneSub = null, also = null, suggested = null } = {}) {
   const { ui } = ctx;
   const { h } = ui;
   return new Promise((resolve) => {
@@ -129,6 +129,7 @@ export function pickJobSheet(ctx, { title = 'Pick a job', subtitle, jobs = [], c
         here && !n ? ui.listGroup({ header: 'Where you are' }, row(here, suggested.text || 'You are at this job site')) : null,
         ui.listGroup({ header: here && !n ? 'Other jobs' : null },
           allowNone && !n ? ui.listRow({ icon: 'x', tone: 'gray', title: noneLabel, subtitle: noneSub, onClick: () => done(''), accessory: check(''), chevron: false, dataset: { pick: '' } }) : null,
+          also && !n ? ui.listRow({ icon: also.icon || 'box', tone: 'gray', title: also.title, onClick: () => done(also.id), accessory: check(also.id), chevron: false, dataset: { pick: also.id } }) : null,
           rows.map((j) => row(j)),
           !rows.length && n ? ui.listRow({ title: 'No open job matches', subtitle: 'Try a job number, name or street' }) : null));
     };

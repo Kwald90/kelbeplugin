@@ -29,7 +29,7 @@ describe('unit prices', () => {
   });
   test('print whole cents as money and finer prices to four decimals', () => {
     assert.equal(P.fmtUnitPrice(12.45), '$12.45');
-    assert.equal(P.fmtUnitPrice(0.625), '$0.6250');
+    assert.equal(P.fmtUnitPrice(0.625), '$0.625');
     assert.equal(P.fmtUnitPrice(1189), '$1,189.00');
     assert.equal(P.fmtUnitPrice(null), '—');
   });
@@ -200,4 +200,21 @@ describe('solving a line', () => {
     assert.deepEqual(['14/2', 'QO120', '', 'N/A', '1/2"'].map(n), [null, null, null, null, null]);
     assert.equal(T.readNumber('62.50/C').unit, 'C');
   });
+});
+
+test('the price axis is round numbers that hold every price', async () => {
+  const { priceAxis } = await import('../js/lib/parts-item-ui.js');
+  assert.deepEqual(priceAxis(10.64, 15.46), { min: 10, max: 16, ticks: 3, decimals: 0 });
+  for (const [lo, hi] of [[0.38, 0.44], [0.66, 0.6840], [12.4, 12.41], [950, 1300], [0, 0.0002]]) {
+    const a = priceAxis(lo, hi);
+    assert.ok(a.min <= lo && a.max >= hi && a.ticks >= 2 && a.ticks <= 6, JSON.stringify([lo, hi, a]));
+  }
+});
+
+test('a line split over two jobs is one purchase', () => {
+  const bill = (id, date, lines) => ({ id, status: 'open', vendorId: 'v1', date, number: id, lines });
+  const l = (qty, jobId) => ({ partNo: 'QO120', description: 'BREAKER', qty, uom: 'EA', price: 13.1, per: 1, amountCents: Math.round(qty * 1310), jobId });
+  const [p] = P.buildParts({ bills: [bill('B1', '2026-11-18', [l(8, 'a'), l(4, 'b')]), bill('B2', '2026-12-10', [l(10, 'a')])], vendors: [{ id: 'v1', companyName: 'Westburne' }], items: [], history: [], today: '2026-12-20' });
+  assert.equal(p.purchases.length, 3);
+  assert.deepEqual([p.count, p.yearCount, p.suppliers[0].count, p.qty], [2, 2, 2, 22]);
 });

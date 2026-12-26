@@ -101,9 +101,10 @@ export function openText(code, draft, c = check(draft)) {
 
 const str = (v, n) => { const s = String(v ?? '').trim().slice(0, n); return s || null; };
 
-/** The draft as the server takes it. Blank lines are left out. */
-export function readingBody(draft) {
+/** The draft as the server takes it. Blank lines are left out. `jobId` is the invoice's job once a person chose one (null is stock and shop). */
+export function readingBody(draft, jobId = undefined) {
   return {
+    ...(jobId === undefined ? {} : { jobId: jobId || null }),
     vendorId: draft.vendorId || null, supplier: str(draft.supplier, 100), branch: str(draft.branch, 80), number: str(draft.number, 40), orderNumber: str(draft.orderNumber, 40), po: str(draft.po, 80),
     date: /^\d{4}-\d{2}-\d{2}$/.test(draft.date || '') ? draft.date : null, credit: Boolean(draft.credit), paid: Boolean(draft.paid), paidWith: draft.paid ? draft.paidWith || null : null,
     subtotalCents: draft.subtotalCents ?? null, totalCents: draft.totalCents ?? null,
@@ -119,6 +120,17 @@ export function readingBody(draft) {
 
 /** The job on some lines (keys), or all of them. */
 export const applyJob = (lines, jobId, keys = null) => lines.map((l) => (!keys || keys.has(l.key) ? { ...l, jobId: jobId || null } : l));
+
+/** "Stock and shop" for one line of an invoice that is on a job. Only ever a choice on the screen, never saved: see settleJobs. */
+export const STOCK = '~stock';
+/**
+ * A line without a job goes with the invoice's job. So when some are for stock, the invoice's own job
+ * comes off and the lines that relied on it get it by name: { lines, jobId } with the same money on every job.
+ */
+export function settleJobs(lines, invoiceJobId = null) {
+  if (!lines.some((l) => l.jobId === STOCK)) return { lines, jobId: invoiceJobId || null };
+  return { lines: lines.map((l) => ({ ...l, jobId: l.jobId === STOCK ? null : l.jobId || invoiceJobId || null })), jobId: null };
+}
 
 /** Where the money of a draft goes: [{ jobId, cents, lines }], biggest first. `jobId` null is stock and shop. */
 export function byJob(lines, invoiceJobId = null) {

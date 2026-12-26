@@ -78,9 +78,7 @@ export function convertQty(qty, from, to) {
 /** "$12.45", "$0.6250", "$1.1890": cents when it is whole cents, up to 4 decimals when it isn't. */
 export function fmtUnitPrice(dollars) {
   if (dollars == null || !Number.isFinite(dollars)) return '—';
-  const cents = dollars * 100;
-  const d = Math.abs(cents - Math.round(cents)) < 0.005 ? 2 : 4;
-  return `$${dollars.toLocaleString('en-CA', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+  return `$${dollars.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 }
 
 // ---- which part is this line? ---------------------------------------------------------------------
@@ -226,6 +224,10 @@ const pct = (now, was) => (was > 0 ? Math.round(((now - was) / was) * 1000) / 10
 /** Smaller than this is rounding on the page, not a price change. */
 export const CHANGE_MIN_PCT = 0.5;
 
+/** The invoice a purchase is on: one line split over two jobs is still one purchase. */
+const buyKey = (p) => p.billId || `${p.historyId}:${p.number}:${p.date}`;
+const countBuys = (list) => new Set(list.map(buyKey)).size;
+
 /** One part's numbers from its purchases (oldest first). Prices are in `unit`, the latest unit bought in. */
 export function summarizePart(purchases, { item = null, today = '' } = {}) {
   const bought = purchases.filter((p) => !p.credit && p.dollars > 0);
@@ -234,7 +236,7 @@ export function summarizePart(purchases, { item = null, today = '' } = {}) {
   const priced = bought.map((p) => ({ ...p, price: convertPrice(p.dollars, p.unit, unit) })).filter((p) => p.price != null);
   const latest = priced[priced.length - 1] || null;
   // The previous price is from an earlier invoice, not another line of the same one.
-  const previous = latest ? [...priced].reverse().find((p) => (p.billId || `${p.historyId}:${p.number}:${p.date}`) !== (latest.billId || `${latest.historyId}:${latest.number}:${latest.date}`)) || null : null;
+  const previous = latest ? [...priced].reverse().find((p) => buyKey(p) !== buyKey(latest)) || null : null;
   let qty = 0, cents = 0, same = 0, sameCents = 0;
   for (const p of purchases) {
     cents += p.amountCents;
@@ -242,7 +244,9 @@ export function summarizePart(purchases, { item = null, today = '' } = {}) {
     if (q != null) { qty += q; same += Math.abs(q); sameCents += Math.abs(p.amountCents); }
   }
   const bySup = new Map();
-  for (const p of priced) bySup.set(p.vendorId || `name:${p.supplier || ''}`, { vendorId: p.vendorId, supplier: p.supplier || null, price: p.price, date: p.date, partNo: p.partNo, billId: p.billId || null, count: (bySup.get(p.vendorId || `name:${p.supplier || ''}`)?.count || 0) + 1 });
+  const supKey = (p) => p.vendorId || `name:${p.supplier || ''}`;
+  for (const p of priced) bySup.set(supKey(p), { vendorId: p.vendorId, supplier: p.supplier || null, price: p.price, date: p.date, partNo: p.partNo, billId: p.billId || null });
+  for (const [k, s] of bySup) s.count = countBuys(priced.filter((p) => supKey(p) === k));
   const suppliers = [...bySup.values()].sort((a, b) => a.price - b.price);
   const prices = priced.map((p) => p.price);
   const yearAgo = today ? `${Number(today.slice(0, 4)) - 1}${today.slice(4)}` : '';
@@ -250,8 +254,8 @@ export function summarizePart(purchases, { item = null, today = '' } = {}) {
   return {
     unit, last: latest, previous, changePct: latest && previous ? pct(latest.price, previous.price) : null,
     low: prices.length ? Math.min(...prices) : null, high: prices.length ? Math.max(...prices) : null, average: same ? sameCents / 100 / same : null,
-    qty: Math.round(qty * 1000) / 1000, spentCents: cents, count: purchases.length, firstDate: purchases[0]?.date || '', suppliers, priced,
-    yearSpentCents: purchases.filter((p) => !yearAgo || p.date >= yearAgo).reduce((s, p) => s + p.amountCents, 0), yearCount: year.length,
+    qty: Math.round(qty * 1000) / 1000, spentCents: cents, count: countBuys(purchases), firstDate: purchases[0]?.date || '', suppliers, priced,
+    yearSpentCents: purchases.filter((p) => !yearAgo || p.date >= yearAgo).reduce((s, p) => s + p.amountCents, 0), yearCount: countBuys(year),
     bookCents: item?.costCents ?? null,
   };
 }

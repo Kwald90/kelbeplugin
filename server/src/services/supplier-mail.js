@@ -334,7 +334,7 @@ export function uploadNote(a, texts = [], attachments = []) {
   }
   const open = openQuestions(a);
   if (!open.length) return 'Ready to file.';
-  const word = { supplier: 'pick the supplier', number: 'no invoice number', date: 'no date', lines: 'no lines found', check: `${p.lines.filter((l) => l.checked === false).length} line(s) to check`, totals: 'the amounts don’t add up', credit: 'this is a credit' };
+  const word = { supplier: 'pick the supplier', number: 'no invoice number', date: 'no date', lines: 'no lines found', check: ((n) => `${n} line${n === 1 ? '' : 's'} to check`)(p.lines.filter((l) => l.checked === false).length), totals: 'the amounts don’t add up', credit: 'this is a credit' };
   const s = open.map((k) => word[k]).join(', ');
   return `${s[0].toUpperCase()}${s.slice(1)}.`;
 }

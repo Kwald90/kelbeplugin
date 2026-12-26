@@ -43,6 +43,7 @@ const NUM = { type: 'number', minimum: -1_000_000, maximum: 1_000_000 };
 const READING = {
   type: 'object', additionalProperties: false, required: ['lines'],
   properties: {
+    jobId: orNull(REC), // the job for every line without its own: null is stock and shop, left out is not chosen yet
     vendorId: orNull(REC), supplier: str(100), supplierKey: str(40), branch: str(80), account: str(40), number: str(40), orderNumber: str(40), po: str(80), jobRef: str(80),
     date: { anyOf: [{ type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, { type: 'null' }] }, time: str(5),
     credit: { type: 'boolean' }, paid: { type: 'boolean' }, paidWith: { enum: ['card', 'cash', 'cheque', 'debit', 'transfer', null] },

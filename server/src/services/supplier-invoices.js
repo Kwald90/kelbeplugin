@@ -91,7 +91,7 @@ export async function saveReading(tx, id, reading) {
     if (rows.length !== want.length) throw new ApiError(422, `no_${what}`, `That ${what === 'vendor' ? 'supplier' : what} no longer exists.`);
   };
   await check('vendors', [reading.vendorId], 'vendor');
-  await check('jobs', reading.lines.map((l) => l.jobId), 'job');
+  await check('jobs', [reading.jobId, ...reading.lines.map((l) => l.jobId)], 'job');
   await check('items', reading.lines.map((l) => l.itemId), 'item');
   await tx.query("UPDATE supplier_emails SET draft = $3, read_by = 'person' WHERE tenant_id = $1 AND id = $2", [tx.tenantId, id, JSON.stringify(reading)]);
   return rereadInvoice(tx, id);

@@ -872,7 +872,8 @@ function detailView(root, ctx, id) {
     el.append(ui.listGroup({},
       !ctx.readOnly ? ui.listRow({ icon: 'plus', tone: 'teal', title: 'Request material', href: `#/materials?new=1&jobId=${job.id}` }) : null,
       canEdit ? ui.listRow({ icon: 'book', tone: 'purple', title: 'Apply a standard', onClick: () => applyStandardSheet(ctx, job) }) : null,
-      canEdit ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All material requests', href: '#/materials' }) : null));
+      canEdit ? ui.listRow({ icon: 'list', tone: 'gray', title: 'All material requests', href: '#/materials' }) : null,
+      ctx.on('parts') && auth.can('invoices') ? ui.listRow({ icon: 'box', tone: 'blue', title: 'Parts bought and what they cost', href: `#/parts/jobs/${encodeURIComponent(job.id)}` }) : null));
     el.append(rows.length ? ui.listGroup({ header: `${rows.length} request${rows.length === 1 ? '' : 's'}` }, rows.map((r) => ui.listRow({
       icon: 'truck', tone: r.urgent ? 'orange' : 'teal',
       title: `${r.qty ?? ''} ${r.unit || ''} ${(r.itemId && items.get(r.itemId)?.name) || r.description || 'Material'}`.trim(),
