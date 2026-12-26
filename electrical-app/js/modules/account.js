@@ -14,6 +14,7 @@ import { BRAND } from '../brand.js';
 import { getUnits } from '../lib/units.js';
 import { formGroup, infoNote } from '../lib/admin-ui.js';
 import { sellsPlans } from '../lib/native.js';
+import { chooseUsage, usageAllowed, usageChoice } from '../lib/usage-log.js';
 
 const { h } = ui;
 /** Replace an element's children; null/false/arrays handled like h() (replaceChildren would print "null"). */
@@ -649,7 +650,9 @@ export default {
       put(prefsHost,
         formGroup(ui, { header: 'Lengths' }, ui.segmented([{ id: 'metric', label: 'Metric (m, mm)' }, { id: 'imperial', label: 'Imperial (ft, in)' }], getUnits(app.store.settings().units), (u) => set('units', u), { label: 'Lengths' })),
         formGroup(ui, { header: 'Theme', footer: 'Saved to your profile, so they follow you to other devices.' },
-          ui.segmented([{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'Match device' }], theme, (t) => set('theme', t), { label: 'Theme' })));
+          ui.segmented([{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'Match device' }], theme, (t) => set('theme', t), { label: 'Theme' })),
+        usageAllowed() && !offline ? formGroup(ui, { header: 'Help from Fishtape', footer: 'Lets our support team see which screens you open, which buttons you press and the errors you run into, so they can help. Never what you type. It is kept for 90 days. Turning it off deletes it.' },
+          ui.segmented([{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }], usageChoice() === 'off' ? 'off' : 'on', async (v) => { try { await chooseUsage(v); ui.toast(v === 'off' ? 'Turned off and deleted' : 'Turned on', 'success'); } catch (e) { ui.toast(e.message, 'error'); } drawPrefs(); }, { label: 'Help from Fishtape' })) : null);
     };
     drawPrefs();
 

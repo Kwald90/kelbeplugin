@@ -131,6 +131,7 @@ don't decrypt is a SEV2. Steps: [docs/runbooks/offsite-backups.md](../runbooks/o
 | API keys | Postgres (hashed) | Until revoked | Deleted; audit events keep the history |
 | Tenant secrets (integration keys) | Postgres (encrypted) | Until replaced or the tenant leaves | Deleted at offboarding |
 | `audit_events` | Postgres | Life of the tenant plus 1 year | Deleted with the tenant, unless on legal hold |
+| App usage (screens, buttons, errors by person) | Postgres | 90 days | Purged daily; at once when the person turns it off |
 | Application and container logs | Hosts | 30 days (rotation) | Rotated out |
 | nginx logs | Hosts | 30 days | Rotated out |
 | Deploy, backup and restore logs | Hosts and evidence bundles | 3 years | Deleted |

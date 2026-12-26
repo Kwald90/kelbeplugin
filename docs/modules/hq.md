@@ -18,6 +18,7 @@ Hash router in `hq/js/app.js:50`; pages are listed in `PAGES` at `hq/js/app.js:1
 - `#/flags` : feature flags
 - `#/rules` : platform rows of the rules table
 - `#/finance`, `#/invoices` : Stripe revenue summary and invoice actions
+- `#/activity`, `#/activity/<company>/<person>` : who uses the app and where they get stuck; see [activity](activity.md)
 - `#/users` : every account across companies; `#/audit` : audit log search and chain checks
 - `#/announcements`, `#/status-notices`, `#/help` : What's new banners, status page notices, help center
 - `#/developer`, `#/ai` : API usage, webhooks, QuickBooks budget, migrations; AI spend and caps

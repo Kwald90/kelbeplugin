@@ -29,6 +29,7 @@ import { focusChip } from './lib/job-focus-ui.js';
 import { initSwipeBack, swipedJustNow } from './lib/swipe-back.js';
 import { startProofUploader } from './lib/photo-proof-ui.js';
 import { sellsPlans } from './lib/native.js';
+import { startUsage } from './lib/usage-log.js';
 
 const { h, icon } = ui;
 const put = (el, ...kids) => h(ui.clear(el), null, ...kids);
@@ -63,6 +64,7 @@ const statusListeners = new Set();
 const viewingLocked = new Set(); // locked modules opened read-only this run
 let banner = null;
 let tracker = null;
+let usage = null; // screens opened and places people get stuck, for Fishtape support (lib/usage-log.js)
 let chip = null; // the "Working on" pill (lib/job-focus-ui.js)
 // Screens that already show the "Working on" dropdown don't need the pill too.
 const HOME_ROUTES = ['dashboard', 'today'];
@@ -205,12 +207,15 @@ function route() {
     if (a.dataset.mod === mod.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   paintTabs(mod.id);
+  usage?.open(mod.id, params, query);
   if (mod === MORE) { renderMore(main); return; }
   if (!auth.can(mod.perm)) {
+    usage?.blocked('role');
     main.append(ui.page({ title: mod.title }, ui.empty({ icon: 'lock', title: 'No access', text: `Your role (${ROLES[auth.role()]?.label}) can't open ${mod.title}. Ask an owner or admin.` })));
     return;
   }
   if (!moduleEnabled(mod.id)) {
+    usage?.blocked('off');
     const sw = switchFor(mod.id);
     main.append(ui.page({ title: mod.title }, ui.empty({
       icon: 'eye-off', title: `${sw?.label || mod.title} is turned off`,
@@ -221,6 +226,7 @@ function route() {
   }
   const locked = !moduleUnlocked(mod.id);
   if (locked && !viewingLocked.has(mod.id)) {
+    usage?.blocked('plan');
     main.className = 'main';
     main.append(upgradeCard(mod, { auth, hasData: hasRecords(mod.id), entitlements: session.me?.entitlements, onView: () => { viewingLocked.add(mod.id); route(); } }));
     return;
@@ -235,6 +241,7 @@ function route() {
     if (trial) main.prepend(trial);
   } catch (e) {
     console.error(e);
+    usage?.crash(e);
     main.append(ui.page({ title: mod.title }, ui.empty({ icon: 'alert', title: 'Something went wrong', text: e.message })));
   }
 }
@@ -867,6 +874,7 @@ async function startSynced(me) {
     onRejected: (list) => ui.toast(`${list.length} change${list.length === 1 ? " wasn't" : "s weren't"} saved on the server. See Sync.`, 'error', 4500),
     onAuthError: onSessionEnded,
   });
+  usage = startUsage({ ui, screens: () => visibleModules().filter((m) => moduleUnlocked(m.id)).map((m) => m.id) });
   await startShell();
   addEventListener('focus', () => { refreshMe().catch(() => {}); });
   sync.start();

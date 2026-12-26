@@ -28,6 +28,7 @@ Staging and production. Local development logs are not kept.
 | Postgres | Queries slower than 500 ms, lock waits, large temp files, connections and disconnections (production settings) | Container stdout | 30 days by rotation |
 | `audit_events` | Every write (sync, REST, HQ, agents): actor (user, API key, agent, system, HQ staff), action, collection, record id, summary, IP, user agent, request id; hash-chained per tenant | Postgres | Life of the tenant plus 1 year |
 | Auth events | Sign-in success and failure, MFA challenges, lockouts, password resets, session and device revocations, API key creation and revocation | `audit_events` and API logs | As above |
+| App usage (`usage_visits`, `usage_events`) | Screens opened, buttons pressed, error messages and faults, by person; never what is typed, record names or amounts. Each person is told and can turn it off, which deletes it | Postgres, readable by HQ only | 90 days |
 | HQ access | Every HQ read of tenant data | `audit_events` | As above |
 | Deploys | One JSON line per `update.sh` run; deploy-gate requests in the system journal (`fishtape-deploy-gate`) | `/var/lib/fishtape-<env>/deploy-log.jsonl` | 3 years (with evidence bundles) |
 | Backups and restore tests | One JSON line per run (offsite drills: recorded through HQ health) | `backup-log.jsonl`, `restore-tests.jsonl`, `drills/restore-tests.jsonl` | 3 years |

@@ -18,6 +18,10 @@
 .hq-signout { align-self: flex-start; }
 
 /* page furniture */
+/* The person page has its own heading (the name links to the company), so it needs the space ui.page gives. */
+.hq-person { padding-top: 44px; }
+@media (max-width: 640px) { .hq-person { padding-top: var(--s5); } .hq-person .hq-stats { grid-template-columns: 1fr 1fr; } }
+a.list-row { color: inherit; text-decoration: none; }
 .hq-stats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .hq-banner { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-lg); border: 1px solid var(--border); background: var(--surface); margin-bottom: var(--s4); }
 .hq-banner.ok { background: var(--success-soft); border-color: transparent; color: var(--success); }
@@ -83,6 +87,15 @@
 .hq-status-item { padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .hq-timeline { list-style: none; margin: 0; padding: 0 0 0 var(--s3); border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: var(--s3); }
 .hq-timeline-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* customer activity: one visit, step by step */
+.hq-visit > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-height: 32px; cursor: pointer; }
+.hq-steps-list { list-style: none; margin: var(--s3) 0 0; padding: 0; }
+.hq-steps-list li { display: flex; align-items: baseline; gap: var(--s3); padding: 6px 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.hq-steps-list li.is-open { margin-top: var(--s2); border-top: 1px solid var(--border); padding-top: var(--s3); }
+.hq-steps-list li.is-open:first-child { margin-top: 0; }
+.hq-steps-list time { flex: 0 0 92px; color: var(--text-muted); font-size: var(--fs-xs); }
+.hq-steps-list .grow { min-width: 0; }
 
 @media (max-width: 760px) {
   .hq-logo span { display: none; }

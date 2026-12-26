@@ -20,6 +20,7 @@ const PAGES = [
   { id: 'rules', title: 'Rules', icon: 'ruler', load: () => import('./pages/rules.js') },
   { id: 'finance', title: 'Finance', icon: 'briefcase', load: () => import('./pages/finance.js') },
   { id: 'invoices', title: 'Invoices', icon: 'receipt', load: () => import('./pages/invoices.js') },
+  { id: 'activity', title: 'Customer activity', icon: 'eye', load: () => import('./pages/activity.js') },
   { id: 'users', title: 'Users', icon: 'id-card', load: () => import('./pages/users.js') },
   { id: 'announcements', title: 'Announcements', icon: 'send', load: () => import('./pages/announcements.js') },
   { id: 'status-notices', title: 'Status notices', icon: 'alert', load: () => import('./pages/status-notices.js') },

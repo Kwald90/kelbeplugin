@@ -710,6 +710,7 @@ export function toast(message, kind = 'info', ms = 2600) {
   toastHost.prepend(t);
   while (toastHost.children.length > 3) toastHost.lastElementChild.remove();
   if (kind === 'success' || kind === 'error') haptic(kind);
+  if (kind === 'error') globalThis.dispatchEvent?.(new CustomEvent('ft:problem', { detail: String(message) })); // lib/usage-log.js
   let gone = false;
   const dismiss = () => {
     if (gone) return;

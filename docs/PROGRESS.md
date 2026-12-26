@@ -19,6 +19,12 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **HQ shows who uses the app and where they get stuck** ([activity](modules/activity.md)). The audit log only had sign-ins and
+  saves. The app now also notes the screens people open, the buttons they press, error messages, dead ends, searches that
+  find nothing and going in circles, and HQ has a Customer activity page: everybody, then one person step by step, with
+  what they could open and never did. Never what is typed. People are told once and can turn it off in Account, which
+  deletes it; kept 90 days; HQ opening a person is in that company's audit log. Migration 0196. v0.33.0.
+  Open: the privacy notice and the App Store privacy answers must mention it before either is published.
 - **A backup sheet no longer hides purchases that are nowhere else** ([parts](modules/parts.md)). Importing a workbook turned
   off a sheet that repeats another one, and said nothing when that sheet also held newer invoices. Those invoices are now
   found, shown with their count, dates and total, and brought in unless someone says no. Lines that disagree with the main

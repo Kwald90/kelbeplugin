@@ -415,7 +415,7 @@ try {
 
   await step('developer settings: create a scoped key (shown once), then revoke it', async () => {
     await evaluate('location.hash = "#/developer"');
-    await waitFor('document.body.innerText.includes("Connect an AI agent over MCP")', 'developer page');
+    await waitFor('document.body.innerText.includes("Connect an agent with a key")', 'developer page');
     await click('New API key', 'main');
     await waitFor('!!document.querySelector("[role=dialog] input[name=name]")', 'create sheet');
     await fill('[role=dialog] input[name=name]', 'E2E agent');

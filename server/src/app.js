@@ -36,6 +36,8 @@ import publicBookingRoutes from './routes/public-booking.js';
 import bookingRoutes from './routes/v1/booking.js';
 import hqRulesRoutes from './routes/hq-rules.js';
 import hqUserRoutes from './routes/hq-users.js';
+import hqUsageRoutes from './routes/hq-usage.js';
+import usageRoutes from './routes/usage.js';
 import hqAnnouncementRoutes from './routes/hq-announcements.js';
 import hqHelpRoutes from './routes/hq-help.js';
 import hqMailRoutes from './routes/hq-mail.js';
@@ -248,6 +250,7 @@ export async function buildApp({ config, db, email = createEmail(), oidcProvider
   await app.register(authRoutes, deps);
   if (!hqOnly) {
     await app.register(meRoutes, deps);
+    await app.register(usageRoutes, deps);
     await app.register(adminRoutes, deps);
     await app.register(recordRoutes, deps);
     await app.register(syncRoutes, deps);
@@ -298,6 +301,7 @@ export async function buildApp({ config, db, email = createEmail(), oidcProvider
   await app.register(hqMarketingRoutes, deps);
   await app.register(hqRulesRoutes, deps);
   await app.register(hqUserRoutes, deps);
+  await app.register(hqUsageRoutes, deps);
   await app.register(hqAnnouncementRoutes, deps);
   await app.register(hqHelpRoutes, deps);
   await app.register(hqMailRoutes, deps);

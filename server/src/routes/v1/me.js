@@ -26,6 +26,7 @@ export const PREFS = {
   twoFingerTap: GESTURE_ACTIONS,
   threeFingerTap: GESTURE_ACTIONS,
   longPress: GESTURE_ACTIONS,
+  usage: ['on', 'off'], // Help from Fishtape (docs/modules/activity.md)
 };
 
 /** Keep only known keys with allowed values. */
@@ -94,6 +95,7 @@ export default async function meRoutes(app, { db }) {
     const patch = cleanPrefs(req.body);
     const { rows } = await db.query(
       'UPDATE users SET prefs = prefs || $2::jsonb, updated_at = now() WHERE id = $1 RETURNING prefs', [s.user_id, JSON.stringify(patch)]);
+    if (patch.usage === 'off') await db.query('SELECT usage_forget($1)', [s.user_id]);
     const actor = { type: 'user', id: s.user_id, label: s.display_name };
     const event = { actor, action: 'user.prefs', summary: 'Preferences updated', meta: { keys: Object.keys(patch) }, request: requestFacts(req) };
     // In the active company's chain when there is one, else the platform chain.

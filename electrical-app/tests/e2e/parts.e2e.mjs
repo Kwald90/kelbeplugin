@@ -5,9 +5,10 @@
 //     lines on two jobs, files, brings in past purchases, looks at prices, a chart and a job's breakdown,
 //     connects an AI account and has a scan read. Then the same screens on a phone and in the dark.
 //   electrician on a phone: no Parts & prices, and no cost on the device.
+//   activity (docs/modules/activity.md): people are told once, HQ sees screens and sticking points, never typing.
 //
 //   cd server && npm ci
-//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects]   (one half, to run both at once)
+//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects|activity]   (one part, to run them at once)
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -20,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
-const PART = ['invoices', 'projects'].includes(process.argv[3]) ? process.argv[3] : 'all';
+const PART = ['invoices', 'projects', 'activity'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -76,7 +77,7 @@ await ownerClient.connect();
 await migrate(ownerClient);
 const superDb = new pg.Client({ connectionString: `postgres://postgres:${encodeURIComponent(superPw)}@127.0.0.1:${pgPort}/fishtape` });
 await superDb.connect();
-const db = createDb({ app: createPool(dbUrl('fishtape_app', roles.app_password), { max: 8 }) });
+const db = createDb({ app: createPool(dbUrl('fishtape_app', roles.app_password), { max: 8 }), hq: createPool(dbUrl('fishtape_hq', roles.hq_password), { max: 4 }) });
 await seed({ db, ownerClient, log: () => {} });
 
 // TG Electrical (Manitoba for this run): the owner signs in with a known password (two-step
@@ -132,8 +133,9 @@ const web = createServer((rq, rs) => {
     rq.pipe(up);
     return;
   }
-  let p = normalize(join(APPDIR, decodeURIComponent(url.pathname)));
-  if (!p.startsWith(resolvePath(APPDIR))) { rs.writeHead(403); rs.end(); return; }
+  const top = url.pathname.startsWith('/hq/') ? WT : APPDIR; // HQ is its own site in production, with the app's files beside it
+  let p = normalize(join(top, decodeURIComponent(url.pathname)));
+  if (!p.startsWith(resolvePath(top))) { rs.writeHead(403); rs.end(); return; }
   if (existsSync(p) && statSync(p).isDirectory()) p = join(p, 'index.html');
   if (!existsSync(p)) { rs.writeHead(404, { 'content-type': 'text/plain' }); rs.end('not found'); return; }
   rs.writeHead(200, { 'content-type': TYPES[extname(p)] || 'application/octet-stream', 'cache-control': 'no-cache', 'content-security-policy': CSP });
@@ -316,7 +318,7 @@ try {
   const sam = await openPage('sam-phone', { width: 390, height: 844, mobile: true });
   pages.push(own, sam);
 
-  if (PART !== 'projects') {
+  if (PART === 'invoices' || PART === 'all') {
   await step('owner on the lowest plan has Parts & prices', async () => {
     await signInOwner(own, people.owner);
     await synced(own);
@@ -565,7 +567,7 @@ try {
   }
 
   // ---------- the business side: a workbook with projects, the overview, billing the customer, a copy on a drive ----------
-  if (PART !== 'invoices') {
+  if (PART === 'projects' || PART === 'all') {
   const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   await step('a plan with jobs and invoices', async () => {
     await superDb.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [tg]);
@@ -685,11 +687,86 @@ try {
     await go(own, '#/parts'); await go(own, '#/billing'); await has(own, /Prices in CAD/i, 'the web still sells plans'); await own.shot('76-plans-on-the-web');
   });
   }
-} catch {
+  if (PART === 'activity' || PART === 'all') {
+  const TYPED = 'zebra crossing 9';
+  const flush = async (p) => { await p.evaluate('dispatchEvent(new Event("pagehide")); true'); await sleep(700); };
+  const events = (who) => row('SELECT e.kind, e.screen, e.detail FROM usage_events e JOIN usage_visits v ON v.id = e.visit_id JOIN users u ON u.id = v.user_id WHERE u.email = $1 ORDER BY v.started_at, e.n', [who.email]);
+  const typeSearch = (p, v) => p.evaluate(`(() => { const i = document.querySelector('main input[type=search]'); if (!i) throw new Error('no search box'); i.focus(); i.value = ${J(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+
+  await superDb.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [tg]);
+  await step('a person is told once, with the off switch beside OK', async () => {
+    await signIn(sam, people.sam);
+    await sam.waitFor('!!document.querySelector("[data-usage-notice]")', 'the notice');
+    await sam.shot('80-notice-phone');
+    const o = await sam.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth'); if (o > 0) throw new Error(`the page scrolls sideways by ${o}`);
+    await sam.click('OK', '[data-usage-notice]');
+    await sam.waitFor('!document.querySelector("[data-usage-notice]")', 'the notice gone');
+    await sam.goto('/#/jobs'); await sam.waitFor('kelbe.sync?.status().state === "synced"', 'back in', 30000); await sleep(500);
+    if (await sam.evaluate('!!document.querySelector("[data-usage-notice]")')) throw new Error('told twice');
+  });
+  await step('screens, a dead end and a search with no results are noticed; typing is not', async () => {
+    await go(sam, '#/bending'); await go(sam, '#/parts'); await go(sam, '#/jobs'); await sleep(400);
+    await typeSearch(sam, TYPED); await sleep(2000);
+    for (const s of ['bending', 'jobs', 'bending', 'jobs', 'bending', 'jobs']) await go(sam, `#/${s}`);
+    await flush(sam);
+    const got = await events(people.sam), kinds = new Set(got.map((e) => e.kind));
+    for (const k of ['open', 'blocked', 'nothing']) if (!kinds.has(k)) throw new Error(`no ${k}: ${J(got)}`);
+    const [{ n }] = await row("SELECT count(*)::int AS n FROM usage_events e JOIN usage_visits v ON v.id = e.visit_id WHERE e::text || v::text ILIKE '%zebra%'"); if (n) throw new Error('what was typed was kept');
+    return `${got.length} things noticed`;
+  });
+  await step('the owner sees the notice on a computer and starts using the app', async () => {
+    if (!(await railHas(own, 'parts').catch(() => false))) await signInOwner(own, people.owner);
+    await own.waitFor('!!document.querySelector("[data-usage-notice]")', 'the notice'); await own.shot('81-notice-desktop');
+    await own.click('OK', '[data-usage-notice]'); await go(own, '#/parts'); await go(own, '#/clients'); await flush(own);
+    if (!(await events(people.owner)).some((e) => e.screen === 'parts')) throw new Error('no screens kept');
+  });
+
+  const hq = await openPage('hq', { width: 1440, height: 900, mobile: false });
+  pages.push(hq);
+  const boss = { email: 'harper@fishtape.test', password: `pw-${randomBytes(10).toString('hex')}` };
+  await superDb.query("INSERT INTO users (email, display_name, password_hash, password_changed_at, platform_role) VALUES ($1, 'Harper HQ', $2, now(), 'hq_admin')", [boss.email, await hashSecret(boss.password)]);
+  const samId = (await row('SELECT id FROM users WHERE email = $1', [people.sam.email]))[0].id;
+  await step('HQ lists who used the app and where they got stuck', async () => {
+    await hq.goto('/hq/index.html'); await hq.waitFor('!!document.querySelector(".hq-signin input[name=email]")', 'HQ sign-in');
+    await hq.fill('input[name=email]', boss.email); await hq.fill('input[name=password]', boss.password); await hq.click('Sign in', '.hq-signin');
+    await hq.waitFor('!!document.querySelector(".hq-secret")', 'the setup key');
+    const code = totp((await hq.evaluate('document.querySelector(".hq-secret").textContent')).replace(/\s+/g, ''));
+    await hq.fill('.hq-signin input[name=code]', await code()); await hq.click('Turn on two-step sign-in', '.hq-signin');
+    await hq.waitFor('!!document.querySelector(".hq-codes")', 'recovery codes'); await hq.click('I saved them', '.hq-signin');
+    await hq.waitFor('!!document.querySelector(".rail [data-page=activity]")', 'the console');
+    await go(hq, '#/activity'); await has(hq, /Sam Sparks/, 'Sam'); await has(hq, /Where people get stuck/i, 'the sticking points'); await has(hq, /No results/, 'the search'); await has(hq, /Not allowed/, 'the dead end');
+    await noOverflow(hq, 'the list'); await hq.shot('82-hq-everybody');
+  });
+  await step('HQ opens one person: every step, what they never opened, and the company can see it was looked at', async () => {
+    await hq.evaluate('[...document.querySelectorAll("main tr")].find((r) => r.innerText.includes("Sam Sparks")).click(); true');
+    await has(hq, /Where they got stuck/i, 'their sticking points'); await has(hq, /Could open but never did/i, 'what they never opened'); await has(hq, /Going in circles/, 'going in circles');
+    await noOverflow(hq, 'one person'); await hq.shot('83-hq-person');
+    await hq.evaluate('document.querySelector(".hq-visit").scrollIntoView(); true'); await hq.shot('84-hq-steps');
+    await hq.evaluate('document.querySelector(".hq-pill-list")?.scrollIntoView({ block: "center" }); true'); await hq.shot('85-hq-never');
+    const [{ n }] = await row("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id = $1 AND action = 'hq.usage_view'", [tg]); if (n !== 1) throw new Error(`${n} audit entries`);
+  });
+  await step('the same page on a phone and in the dark', async () => {
+    await hq.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await hq.evaluate('document.querySelector("main").scrollTop = 0; document.documentElement.dataset.theme = "dark"; true'); await sleep(300);
+    await noOverflow(hq, 'one person on a phone'); await hq.shot('86-hq-phone-dark');
+    await go(hq, '#/activity'); await has(hq, /Sam Sparks/, 'Sam'); await noOverflow(hq, 'the list on a phone'); await hq.shot('87-hq-everybody-phone');
+  });
+  await step('turning it off in Account deletes what was kept, and HQ says so', async () => {
+    await go(sam, '#/account'); await has(sam, /Help from Fishtape/, 'the switch');
+    await sam.evaluate('document.querySelector("main .segmented[aria-label^=Help]").scrollIntoView({ block: "center" }); true'); await sam.shot('88-account');
+    await sam.evaluate(`(() => { const box = [...document.querySelectorAll('main [aria-label]')].find((e) => e.getAttribute('aria-label') === 'Help from Fishtape'); const b = [...box.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Off'); b.click(); return true; })()`);
+    for (let i = 0; i < 40 && (await events(people.sam)).length; i++) await sleep(150);
+    await go(sam, '#/bending'); await go(sam, '#/jobs'); await flush(sam);
+    if ((await events(people.sam)).length) throw new Error('still kept');
+    await go(hq, `#/activity/${tg}/${samId}`); await has(hq, /turned this off/, 'HQ is told'); await hq.shot('89-hq-off');
+  });
+  }
+} catch (e) {
+  if (results.every((r) => r.ok)) log('stopped between steps:', e.message);
   exitCode = 1;
 } finally {
   const all = [];
-  for (const p of pages) all.push(...p.consoleLines.filter((l) => /Content Security Policy|^\[(error|exception|assert)\]/.test(l) || (/^\[log:error\]/.test(l) && !/api\/v1\/(me|auth\/providers)/.test(l) && !/Failed to load resource.*403/.test(l))).map((l) => `${p.name}: ${l}`));
+  for (const p of pages) all.push(...p.consoleLines.filter((l) => /Content Security Policy|^\[(error|exception|assert)\]/.test(l) || (/^\[log:error\]/.test(l) && !/api\/(hq\/me|v1\/(me|auth\/providers))/.test(l) && !/Failed to load resource.*403/.test(l))).map((l) => `${p.name}: ${l}`));
   writeFileSync(join(SCRATCH, 'parts-e2e-results.json'), J({ results, console: pages.map((p) => ({ name: p.name, lines: p.consoleLines.slice(-60) })) }, null, 2));
   console.log('\n==== results ====');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  (${r.ms} ms)${r.detail ? `\n      ${r.detail}` : ''}`);

@@ -104,5 +104,6 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | [sync](sync.md) | - | IndexedDB store, mutation queue, `/v1/sync`, records service, write guards, period lock |
 | [email](email.md) | `#/mail` (HQ) | Outbound email, signed SendGrid event and inbound webhooks, HQ Mail, supplier mail |
 | [hq](hq.md) | HQ `#/overview` | Fishtape staff console and the `/api/hq/*` routes |
+| [activity](activity.md) | HQ `#/activity` | Who uses the app, step by step, and where they get stuck |
 | [mobile](mobile.md) | - | Capacitor iOS wrapper, native plugins, TestFlight scripts, `native.js`, swipe back |
 | [deploy](deploy.md) | - | Production `update.sh`, host profile, deploy gate, exposure gate, backups, nginx, staging |

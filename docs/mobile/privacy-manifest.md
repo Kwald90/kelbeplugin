@@ -23,6 +23,10 @@ declarations and App Store Connect App Privacy answers, and check the manifests
 from the resolved Capacitor packages. Existing location purpose strings remain
 in `Info.plist`; those permission prompts are separate from this declaration.
 
+Since 2026-12-26 the app also sends which screens a signed-in person opens, which buttons they press and the errors
+they meet ([activity](../modules/activity.md)). The App Privacy answers must list **Product Interaction**, **Crash Data** and
+**Other Diagnostic Data**: linked to the person, used for app functionality, not used for tracking.
+
 ## Validation
 
 `cd mobile && npm test` parses the XML property list and the actual Xcode project,

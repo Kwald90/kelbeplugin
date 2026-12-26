@@ -64,7 +64,7 @@ export default {
 
       host.append(...ui.section('Members', ui.table({
         columns: [
-          { key: 'name', label: 'Name', render: (m) => h('strong', null, m.name), sort: (m) => m.name },
+          { key: 'name', label: 'Name', render: (m) => h('a', { href: `#/activity/${id}/${m.userId}`, title: 'How they use the app' }, h('strong', null, m.name)), sort: (m) => m.name },
           { key: 'email', label: 'Email', render: (m) => m.email || h('span', { class: 'muted' }, 'PIN only') },
           { key: 'role', label: 'Role', render: (m) => m.role, sort: (m) => m.role },
           { key: 'status', label: 'Status', render: (m) => ui.badge(m.status, m.status === 'active' ? 'success' : m.status === 'invited' ? 'info' : 'neutral') },

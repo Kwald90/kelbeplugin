@@ -42,6 +42,7 @@
 .ann-bar.tone-warning { background: var(--warning-soft); }
 .ann-bar > svg { flex: none; margin-top: 2px; }
 .ann-text { font-size: var(--fs-sm); margin-top: 2px; }
+.usage-pick { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
 .ann-link { display: inline-block; margin-top: 4px; color: var(--accent); font-weight: 650; font-size: var(--fs-sm); }
 .ann-x { flex: none; width: 32px; height: 32px; margin: -4px -4px 0 0; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
 .ann-x:hover { background: var(--surface-2); color: var(--text); }

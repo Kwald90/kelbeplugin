@@ -55,6 +55,7 @@ see "Injury reports" below.
 | Account details — name, email, sign-in and multi-factor-authentication data | To create and secure accounts |
 | Billing records — business contact, subscription and invoice history | To charge for and manage the subscription |
 | Support conversations | To answer questions and fix problems |
+| How a signed-in person uses the app: screens opened, buttons pressed, errors met. Never what they type. Kept 90 days; each person is told in the app and can turn it off in Account, which deletes it | To help people who get stuck and fix what gets in their way |
 | Marketing contacts, with consent | To tell subscribers and prospects about Fishtape, under Canada's anti-spam law (CASL) |
 
 **Information a subscriber keeps in Fishtape, which we process on their behalf:**

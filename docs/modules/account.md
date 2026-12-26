@@ -29,6 +29,7 @@ the shell, not a plan module. It has no `perm` and is `hidden: true`.
 - `POST /api/v1/auth/password/change`, `/password/forgot`, `/password/reset` (`auth.js:249`, `:269`, `:285`)
 - `POST /api/v1/auth/switch-tenant` (`auth.js:157`, called from `electrical-app/js/app.js:722`)
 - `POST /api/v1/public/signup/welcome` : the sign-up welcome link (`server/src/routes/public-signup.js:68`)
+- *Help from Fishtape* (On / Off) saves the `usage` pref; off deletes what was kept ([activity](activity.md))
 - `GET /api/v1/me`, `PATCH /api/v1/me/prefs` (`server/src/routes/v1/me.js:77`, `:86`)
 - Shared iPad: `GET /api/v1/devices/crew`, `POST /api/v1/devices/crew/sign-in`, `POST` and `DELETE /api/v1/devices`, `PUT /api/v1/members/:id/pin`, `GET /api/v1/members` (`server/src/routes/v1/admin.js:201`, `:212`, `:173`, `:194`, `:136`, `:57`)
 
