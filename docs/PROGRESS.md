@@ -23,6 +23,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   The buttons were there and answered 404: the routes were never registered. Now on, with a limit of 200 a day for a company,
   a question first that shows the address, and a proper ticket copy (who, when, which job). A payment lifts a customer's hold.
   Nothing goes out unless the company has connected its own email. The three emails were sent to Kelvin to look at. No migration. v0.34.1.
+  Live in production 2026-12-26 (`b3d0d6e33`), exposure gate passed on every host; TestFlight 1.0 (20261226.2010).
   Open: automatic reminders, automatic ticket copies and refusal notices are still not scheduled; Kelvin decides.
 - **Shelf stock, a shopping list and a toolbox** ([shelf](modules/shelf.md), [toolbox](modules/toolbox.md), [parts](modules/parts.md)).
   File a supplier invoice and the items without a job go on the shelf at the price paid; take two for a repair and the
