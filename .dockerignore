@@ -50,6 +50,7 @@
 !electrical-app/js/lib/invoice-fields.js
 !electrical-app/js/lib/invoice-table.js
 !electrical-app/js/lib/parts.js
+!electrical-app/js/lib/shelf.js
 !electrical-app/js/lib/usage.js
 !electrical-app/vendor/pdfjs-4.10.38/
 !compliance/controls.yaml

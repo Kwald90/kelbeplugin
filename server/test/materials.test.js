@@ -221,7 +221,7 @@ describe('module switches', { skip }, () => {
   test('invoicing off: writes refused with module_turned_off, reads still work, and it comes back', async () => {
     const inv = { number: 'INV-1', jobId: 'job-1', status: 'draft', lines: [{ description: 'x', qty: 1, unitCents: 100, kind: 'other' }] };
     assert.equal((await call(app, { method: 'POST', url: '/api/v1/invoices', token: A.token, body: { ...inv, id: 'inv-1' } })).status, 201);
-    await setModules(A.token, { invoices: false, inventory: false });
+    await setModules(A.token, { invoices: false, inventory: false, shelf: false }); // stock moves are both
     const r = await call(app, { method: 'POST', url: '/api/v1/invoices', token: A.token, body: { ...inv, id: 'inv-2' } });
     assert.equal(r.status, 403);
     assert.equal(r.body.error.code, 'module_turned_off');
@@ -241,7 +241,7 @@ describe('module switches', { skip }, () => {
     // One push that turns invoicing back on and writes an invoice: the second write sees the switch.
     const cur = await getSettings(A.token);
     const both = await push(A.token, [
-      mut({ collection: 'settings', id: 'settings', op: 'upsert', baseVersion: cur.version, data: { ...cur, modules: nextModules(cur, { invoices: true, inventory: true }), updatedAt: new Date().toISOString() } }),
+      mut({ collection: 'settings', id: 'settings', op: 'upsert', baseVersion: cur.version, data: { ...cur, modules: nextModules(cur, { invoices: true, inventory: true, shelf: true }), updatedAt: new Date().toISOString() } }),
       mut({ collection: 'invoices', id: 'inv-2', op: 'upsert', data: { ...inv, number: 'INV-2' } }),
     ]);
     assert.deepEqual(both.body.results.map((x) => x.status), ['ok', 'ok'], JSON.stringify(both.body.results));
