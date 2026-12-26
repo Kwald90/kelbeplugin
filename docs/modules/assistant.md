@@ -51,7 +51,7 @@ All in `server/src/routes/v1/ai.js`, sessions only (API keys use `/api/mcp`):
 
 ## Permissions
 - Module `perm`: `dashboard`. Switch `assistant` in `electrical-app/js/lib/modules.js` (not core).
-- Plan: `assistant`, `ai.assistant`, `ai.cec`, `ai.background`, `mcp` are all `business` (`electrical-app/js/plans.js`).
+- Plan: `assistant`, `ai.assistant`, `ai.cec` and `ai.background` are `business`; `mcp` is on every plan ([connectors](connectors.md)) (`electrical-app/js/plans.js`).
 - Server: chat routes need the `assistant` module on (`requireModule`, `ai.js:112`) and the plan
   feature for the mode (`server/src/ai/chat.js:103`). Settings need owner or admin; usage and run-now need a manager.
   Suggestions are filtered by the permission each kind needs (`SUGGESTION_READ`, `ai.js:29`).

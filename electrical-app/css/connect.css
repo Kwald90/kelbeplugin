@@ -1,0 +1,51 @@
+/* Connecting an outside app: the consent page (js/connect.js) and Connected apps (modules/connectors.js).
+   Tokens only (see tokens.css). */
+
+/* ---------- consent page ---------- */
+.connect-page { margin: 0; background: var(--bg); color: var(--text); }
+.connect-loading, .connect-noscript { margin: var(--s7) auto; text-align: center; color: var(--text-muted); }
+.connect-card { width: min(480px, 100%); }
+.connect-card h1 { text-wrap: balance; overflow-wrap: anywhere; outline: none; }
+.connect-name { display: inline-block; max-width: 100%; }
+.connect-pair { display: flex; align-items: center; gap: var(--s2); }
+.connect-pair .gate-logo, .connect-tile { width: 48px; height: 48px; border-radius: 13px; }
+.connect-tile { display: grid; place-items: center; background: var(--text); color: var(--surface); font-size: var(--fs-title2); font-weight: 700; }
+.connect-link { color: var(--text-muted); display: grid; }
+.connect-host { color: var(--text); overflow-wrap: anywhere; }
+.connect-note { display: flex; gap: var(--s2); align-items: flex-start; font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+.connect-note svg { flex: none; margin-top: 1px; }
+.connect-note > span { min-width: 0; }
+.connect-who { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); border-radius: var(--r-md); background: var(--surface-2); }
+.connect-who .avatar { flex: none; width: 40px; height: 40px; font-size: var(--fs-sm); }
+.connect-who > div { min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.connect-who > div > * { overflow: hidden; text-overflow: ellipsis; }
+.connect-who .btn { flex: none; min-height: var(--tap); }
+.connect-label { margin: 0 0 calc(var(--s2) * -1); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 600; }
+.connect-choices { display: flex; flex-direction: column; gap: var(--s2); }
+.connect-choice { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); border: 1px solid var(--border-input); border-radius: var(--r-md); cursor: pointer; }
+.connect-choice.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.connect-choice:focus-within { outline: 2px solid var(--info); outline-offset: 2px; }
+.connect-choice input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+.connect-choice span { display: flex; flex-direction: column; }
+.connect-choice .muted { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.connect-choice.on .muted { color: var(--text); }
+.connect-details { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.connect-details summary { cursor: pointer; padding: var(--s3) 0; color: var(--accent); font-weight: 600; }
+.connect-reach { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.connect-reach li { display: flex; align-items: center; gap: var(--s2); }
+.connect-reach svg { flex: none; color: var(--success); }
+.connect-reach .badge { margin-left: auto; flex: none; }
+.connect-limits { display: flex; gap: var(--s2); align-items: flex-start; margin: 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.connect-limits svg { flex: none; color: var(--success); }
+/* Allowed or not is always in view, also in the small window Claude and ChatGPT open. */
+.connect-actions { position: sticky; bottom: calc(-1 * var(--s7)); z-index: 1; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) 0; background: var(--surface); }
+.connect-actions::before { content: ''; position: absolute; inset: auto 0 100%; height: var(--s4); background: linear-gradient(to top, var(--surface), transparent); pointer-events: none; }
+.connect-foot { margin: 0; font-size: var(--fs-footnote); line-height: var(--lh-footnote); text-align: center; }
+
+/* ---------- Connected apps ---------- */
+.conn-address { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); margin-bottom: var(--s3); border-radius: var(--r-group); background: var(--surface); }
+.conn-address code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; user-select: all; }
+.conn-address .btn { flex: none; min-height: var(--tap); }
+.conn-guide .conn-address { background: var(--surface-2); margin: 0; }
+.conn-guide ol { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: var(--s3); }
+.conn-guide p { margin: 0; }

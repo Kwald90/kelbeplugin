@@ -327,6 +327,20 @@ if [ "$API" -eq 1 ]; then
   if [[ "$CODE" == 2* ]]; then bad "/api/v1/clients answered $CODE without credentials"; else ok "/api/v1/clients without credentials -> $CODE"; fi
   fetch "/api/hq/health"
   if [[ "$CODE" == 2* ]]; then bad "/api/hq/health answered $CODE without credentials"; else ok "/api/hq/health without credentials -> $CODE"; fi
+  # Connecting Claude and ChatGPT (docs/ai/connectors.md): the MCP server refuses a caller without a
+  # token and says where to sign in, and the discovery documents name this very address.
+  if [ "$MODE" = app ] || [ "$MODE" = production ]; then
+    fetch /api/mcp -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    if [ "$CODE" = 401 ] && [[ "$(hdr www-authenticate)" == *resource_metadata=* ]]; then ok "/api/mcp without a token -> 401, points at the sign-in"
+    else bad "/api/mcp without a token answered $CODE, WWW-Authenticate '$(hdr www-authenticate)' (want 401 with resource_metadata)"; fi
+    for p in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server; do
+      fetch "$p"
+      if [ "$CODE" = 200 ] && grep -qF "\"$BASE" "$TMP/b" && ! api_leak; then ok "$p 200, names $BASE"
+      else bad "$p answered $CODE or does not name $BASE (nginx must pass it to the API; PUBLIC_ORIGIN must be $BASE)"; fi
+    done
+    fetch /api/v1/connectors
+    if [[ "$CODE" == 2* ]]; then bad "/api/v1/connectors answered $CODE without credentials"; else ok "/api/v1/connectors without credentials -> $CODE"; fi
+  fi
   # Files (#/files): uploaded company documents are only readable signed in, through the API.
   if [ "$MODE" = app ] || [ "$MODE" = production ]; then
     FILE_PROBE=/api/v1/files/00000000-0000-4000-8000-000000000000

@@ -17,6 +17,19 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-25
+
+- **Connect Claude and ChatGPT with your Fishtape login** ([connectors](modules/connectors.md), how it works and the
+  publishing checklist in [ai/connectors.md](ai/connectors.md)). Anyone can add `https://app.fishtapehq.com/api/mcp` in
+  Claude, ChatGPT or another MCP app, sign in as usual and pick read only or read and write. New consent page and a
+  Connected apps screen (`#/mcp`) with last used and Disconnect; owners and admins see everyone's. OAuth with PKCE,
+  audience-bound one-hour tokens, rotating refresh tokens, stored as hashes; the person's current role is the ceiling;
+  a connection can't delete, record payments, change settings or cause a message to a customer. MCP 2026-07-28 next to
+  the older versions; every tool has its hints. API keys work as before. `mcp` is on every plan until Kelvin sets a
+  price; `api` keys stay on Business. Migration 0194. nginx: `/.well-known/oauth-*` goes to the API, and `/api/mcp`
+  and `/api/oauth/token` have their own rate zone; the exposure check covers them. Branch `ft/connectors`, not merged or deployed.
+  Open: a first connection from the real Claude and ChatGPT, the public privacy and help pages, the directory listings.
+
 ## 2026-12-04
 
 - **Accounting: pay bills, bank reconciliation, tax returns, year-end close** ([ledger](modules/ledger.md),

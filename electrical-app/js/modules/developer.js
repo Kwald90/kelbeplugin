@@ -178,9 +178,10 @@ export default {
     const newKey = () => createSheet(ctx, (r) => { showKeyOnce(ctx, r); load(); });
     root.append(ui.page({ title: 'Developer & API keys', subtitle: 'Let scripts, integrations and AI agents work with your company’s data', back: { href: '#/settings', label: 'Settings' }, className: 'is-reading dev-page' },
       list,
-      ui.listGroup({ header: 'Agents and the API', footer: 'Agents act for your company within the key’s scopes, at most 120 requests a minute. Full guide: docs/ai/mcp.md in the Fishtape repository.' },
-        ui.listRow({ icon: 'zap', tone: 'purple', title: 'Connect an AI agent over MCP', subtitle: 'Claude Code, Claude Desktop and other MCP clients', multiline: true,
-          onClick: () => { const s = ui.openSheet({ title: 'Connect an AI agent over MCP', wide: true, body: guide(ui), actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })] }); } }),
+      ui.listGroup({ header: 'Agents and the API', footer: 'With a key, an agent acts for your company within the key’s scopes, at most 120 requests a minute. Full guide: docs/ai/mcp.md in the Fishtape repository.' },
+        ui.listRow({ icon: 'link', tone: 'purple', title: 'Connected apps', subtitle: 'Add Claude or ChatGPT with your own login, no key needed', multiline: true, href: '#/mcp' }),
+        ui.listRow({ icon: 'zap', tone: 'gray', title: 'Connect an agent with a key', subtitle: 'For scripts and MCP clients without a sign-in', multiline: true,
+          onClick: () => { const s = ui.openSheet({ title: 'Connect an agent with a key', wide: true, body: guide(ui), actions: [h('span', { class: 'grow' }), ui.button('Done', { variant: 'primary', onClick: () => s.close() })] }); } }),
         ui.listRow({ icon: 'file-text', tone: 'gray', title: 'API reference (OpenAPI)', subtitle: '/api/v1/openapi.json', href: '/api/v1/openapi.json', target: '_blank', rel: 'noopener' })),
       canCreate ? ui.actionBar({ label: 'New API key', icon: 'plus', onClick: newKey }) : null));
     let alive = true;

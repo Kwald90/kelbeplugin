@@ -712,6 +712,7 @@ export default {
           keywords: 'supplier invoice email address eecol nedco guillevin wholesaler po purchase order bills forward inbound' } : null,
         { id: 'import', title: 'Import a file', icon: 'upload', tone: 'teal', href: '#/import', keywords: 'import csv excel xlsx jobber housecall clients price book employees' },
         { id: 'export', title: 'Export to QuickBooks', icon: 'download', tone: 'teal', href: '#/import/export', keywords: 'export quickbooks csv invoices payments customers accounting' },
+        ctx.auth?.synced ? { id: 'connectors', title: 'Connected apps', icon: 'link', tone: 'purple', href: '#/mcp', keywords: 'claude chatgpt openai anthropic mcp connector assistant ai oauth connect app' } : null,
         { id: 'developer', title: 'Developer and API keys', icon: 'key', tone: 'gray', href: '#/developer', keywords: 'api developer keys mcp agent claude' },
       ]],
       ['Data', [

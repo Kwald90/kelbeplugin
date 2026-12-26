@@ -1,4 +1,4 @@
-// The MCP server at /api/mcp: API-key auth and scopes, plan gate, agent write policy,
+// The MCP server at /api/mcp: API-key auth and scopes, plans, agent write policy,
 // audit of every tool call, rate limit, tenant isolation, and interop with the official
 // MCP TypeScript SDK client over a real HTTP socket.
 import { test, before, after, describe } from 'node:test';
@@ -78,12 +78,12 @@ describe('handshake and auth', { skip }, () => {
     assert.equal(badVersion.status, 400);
   });
 
-  test('the mcp feature is Business: other plans are refused', async () => {
+  test('every plan has mcp; an API key still needs the api feature to write', async () => {
     await t.superPool.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [A.tenantId]);
     try {
-      const r = await rpc(A.read, 'tools/list');
-      assert.equal(r.status, 403);
-      assert.equal(r.body.error.code, 'feature_not_in_plan');
+      assert.equal((await rpc(A.read, 'tools/list')).status, 200);
+      const w = await callTool(A.write, 'create_record', { collection: 'clients', record: { name: 'No API plan' } });
+      assert.match(w.body.result.content[0].text, /feature_not_in_plan/);
     } finally {
       await t.superPool.query("UPDATE tenants SET plan = 'trial' WHERE id = $1", [A.tenantId]);
     }
@@ -155,6 +155,31 @@ describe('tools and scopes', { skip }, () => {
     assert.equal((await call(app, { url: '/api/v1/estimates', token: A.token })).body.data.length, 0);
     const pending = (await call(app, { url: '/api/v1/ai/drafts', token: A.token })).body.data;
     assert.ok(pending.some((x) => x.id === d.id), 'waiting for a person in the app');
+  });
+
+  test('part_prices and job_parts answer from filed supplier invoices, for keys that may read bills', async () => {
+    const make = async (coll, body) => { const r = await call(app, { method: 'POST', url: `/api/v1/${coll}`, token: A.token, body }); assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body; };
+    const job = await make('jobs', { number: 'J-77', title: 'Shop lighting' });
+    const west = await make('vendors', { name: 'Westburne' }), ncl = await make('vendors', { name: 'Eecol' });
+    const bill = (vendorId, number, date, lines, tax) => make('bills', { vendorId, number, date, kind: 'bill', status: 'open', jobId: job.id, lines, taxes: [{ id: 'GST', label: 'GST', cents: tax }], totalCents: lines.reduce((x, l) => x + l.amountCents, 0) + tax });
+    const line = (qty, dollars) => ({ description: 'BREAKER 1P 20A', partNo: 'QO120', qty, uom: 'EA', price: dollars, per: 1, amountCents: Math.round(qty * dollars * 100), costType: 'material' });
+    const item = await make('items', { sku: 'QO120', name: 'Breaker 1P 20A', costCents: 1300, priceCents: 1600 });
+    await bill(ncl.id, 'E-1', '2026-10-01', [{ ...line(10, 12.4), itemId: item.id }], 620);
+    await bill(west.id, 'W-1', '2026-11-18', [{ ...line(4, 13.1), itemId: item.id }], 262);
+    const key = await apiKey(app, A.token, ['bills:read', 'vendors:read', 'items:read', 'jobs:read', 'priceHistory:read']);
+    const parts = structured(await callTool(key, 'part_prices', { query: 'qo120' }));
+    assert.equal(parts.count, 1);
+    const [p] = parts.parts;
+    assert.deepEqual([p.last, p.previous.price, p.lowest, p.timesBought], [{ price: 13.1, date: '2026-11-18', supplier: 'Westburne' }, 12.4, 12.4, 2]);
+    assert.deepEqual(p.suppliers.map((x) => [x.supplier, x.latestPrice]), [['Eecol', 12.4], ['Westburne', 13.1]]);
+    const j = structured(await callTool(key, 'job_parts', { job: 'j-77' }));
+    assert.deepEqual([j.job.id, j.totalCents, j.partsCents, j.taxCents, j.invoices, j.parts[0].qty], [job.id, 12400 + 5240 + 882, 17640, 882, 2, 14]);
+    assert.equal((await callTool(key, 'job_parts', { job: 'nope' })).body.result.isError, true);
+    // Not offered, and refused, without access to bills; another company finds nothing.
+    assert.ok(!(await rpc(A.read, 'tools/list')).body.result.tools.some((x) => /part/.test(x.name)));
+    assert.ok((await callTool(A.read, 'part_prices', { query: 'qo120' })).body.result?.isError ?? true);
+    assert.equal(structured(await callTool(B.all, 'part_prices', { query: 'qo120' })).count, 0);
+    assert.equal((await callTool(B.all, 'job_parts', { job: job.id })).body.result.isError, true);
   });
 
   test('CEC calculators work with any valid key and cite references', async () => {

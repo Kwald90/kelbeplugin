@@ -25,6 +25,7 @@ The pre-sign-in screens render full-screen through `renderGate()` in `electrical
 - `GET /api/v1/auth/oidc/:provider/start`, `/callback` (auth.js:316, 335)
 - `GET /api/v1/me`, `PATCH /api/v1/me/prefs` : who am I, synced preferences (me.js:77, 86)
 - Members, devices and API keys (admin routes): `/api/v1/members*` (admin.js:57-155, includes `PUT /members/:id/pin`), `/api/v1/devices*` and `POST /api/v1/devices/crew/sign-in` (admin.js:173-212), `/api/v1/api-keys*` (admin.js:263-289)
+- `GET /api/v1/auth/oidc/:provider/start?connect=1` : returns to `/api/oauth/resume` (the page that connects an outside app) instead of the app
 - Auth routes are rate-limited with `authLimit()` (`server/src/routes/util.js:24`, `RATE_LIMIT_AUTH`, default 10 per minute).
 
 ## Code
@@ -49,6 +50,8 @@ The pre-sign-in screens render full-screen through `renderGate()` in `electrical
 - Crew PIN sessions are capped at foreman (`capCrewRole()`), because a PIN is not MFA.
 - `test/unit.test.js` fails if the PWA and server role maps drift apart (`permissions.js:2`).
 - The account module is always on (`ALWAYS_ON` in `electrical-app/js/lib/modules.js:81`); no plan tier.
+
+- Connected apps (`fto_at_…` tokens, only on `/api/mcp`) are principal kind `connector`: the person's role as it is now, narrowed to the access they picked. A password change, removal or deactivation ends them ([connectors](connectors.md)).
 
 ## Tests
 - Unit: `electrical-app/tests/account.test.mjs`, `session-native.test.mjs`.

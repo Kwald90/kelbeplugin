@@ -51,6 +51,10 @@ import integrationRoutes from './routes/v1/integrations.js';
 import webhookRoutes from './routes/v1/webhooks.js';
 import aiRoutes from './routes/v1/ai.js';
 import mcpRoutes from './routes/mcp.js';
+import oauthRoutes from './routes/oauth.js';
+import connectorRoutes from './routes/v1/connectors.js';
+import { createClients } from './connectors/clients.js';
+import { createConnectors } from './connectors/service.js';
 import notificationRoutes from './routes/v1/notifications.js';
 import kpiRoutes from './routes/v1/kpis.js';
 import materialRoutes from './routes/v1/materials.js';
@@ -93,8 +97,9 @@ const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
  * @param {Record<string, import('./auth/oidc.js').OidcProvider>} [o.oidcProviders]
  * @param {ReturnType<typeof createValidator>} [o.validator]
  * @param {NodeJS.WritableStream} [o.logStream] capture logs (tests)
+ * @param {Function} [o.fetchClientDocument] reads an app's client metadata document (tests)
  */
-export async function buildApp({ config, db, email = createEmail(), oidcProviders, validator = createValidator(), logStream }) {
+export async function buildApp({ config, db, email = createEmail(), oidcProviders, validator = createValidator(), logStream, fetchClientDocument }) {
   const app = Fastify({
     logger: loggerOptions(config, logStream),
     genReqId: (req) => {
@@ -252,7 +257,12 @@ export async function buildApp({ config, db, email = createEmail(), oidcProvider
     await app.register(integrationRoutes, deps);
     await app.register(webhookRoutes, deps);
     await app.register(aiRoutes, deps);
-    await app.register(mcpRoutes, deps);
+    // Connected apps: sign-in for Claude, ChatGPT and other MCP clients (docs/ai/connectors.md).
+    const clients = createClients({ db, fetchDocument: fetchClientDocument });
+    const connectors = createConnectors({ db, config, sealer: app.sealer, clients });
+    await app.register(oauthRoutes, { ...deps, clients, connectors });
+    await app.register(connectorRoutes, { ...deps, connectors });
+    await app.register(mcpRoutes, { ...deps, connectors });
     await app.register(notificationRoutes, deps);
     await app.register(kpiRoutes, deps);
     await app.register(materialRoutes, deps);

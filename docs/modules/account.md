@@ -17,6 +17,8 @@ the shell, not a plan module. It has no `perm` and is `hidden: true`.
 ## Screens
 - `#/account` : the signed-in Account page (demo mode shows a demo page with sign-in instead)
 - Gate views drawn by `renderGate()` (not hash routes): `sign-in`, `forgot`, `reset`, `welcome`, `mfa` (verify or enrol), `crew` (PIN pad), `no-company`
+- Sign-in and security has a "Connected apps" row to `#/mcp` ([connectors](connectors.md))
+- `renderGate()` also draws the sign-in on the page that connects an outside app (`ctx.connect`): no demo, no crew PIN, and Google or Microsoft come back to that page
 - Sync sheet : `openSyncSheet()`, also opened from the Today screen and the More menu
 - Exported to the shell: `upgradeCard()` (a locked module's upgrade prompt) and `readOnlyBanner()` (viewing a locked module's records after a downgrade)
 

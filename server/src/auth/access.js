@@ -17,14 +17,14 @@ import { ruleRecordProblem } from '../../../electrical-app/js/lib/rules.js';
 
 /**
  * @typedef {object} Principal
- * @property {'session'|'api_key'} kind
+ * @property {'session'|'api_key'|'connector'} kind  connector: an app signed in as a person (connectors/service.js)
  * @property {string} tenantId
  * @property {string|null} userId
  * @property {string|null} role             membership role (capped for crew sessions)
  * @property {Set<string>} perms             permission keys of the role
  * @property {boolean} isManager
  * @property {string|null} employeeId        the member's employees record id
- * @property {string[]|null} scopes          API key scopes
+ * @property {string[]|null} scopes          API key scopes; for a connector, the access the person chose
  * @property {boolean} [crew]                shared-device PIN session
  * @property {{ type: string, id: string|null, label?: string|null }} actor
  */
@@ -42,9 +42,13 @@ function hasScope(p, coll, mode) {
   return mode === 'read' && (s.includes(`${coll}:read`) || s.includes('*:read'));
 }
 
+/** A connected app never gets more than the person's role, and only what they allowed it. */
+const connectorBlocked = (p, coll, mode) => p.kind === 'connector' && (Boolean(collectionDef(coll)?.noApiKeys) || !hasScope(p, coll, mode));
+
 /** @param {Principal} p */
 export function canRead(p, coll) {
   if (p.kind === 'api_key') return !collectionDef(coll)?.noApiKeys && hasScope(p, coll, 'read');
+  if (connectorBlocked(p, coll, 'read')) return false;
   if (coll === AUDIT_COLLECTION) return p.perms.has('security');
   const def = collectionDef(coll);
   if (!def) return false;
@@ -55,6 +59,7 @@ export function canRead(p, coll) {
 /** @param {Principal} p */
 export function canWrite(p, coll) {
   if (p.kind === 'api_key') return !collectionDef(coll)?.noApiKeys && hasScope(p, coll, 'write');
+  if (connectorBlocked(p, coll, 'write')) return false;
   const def = collectionDef(coll);
   if (!def || coll === AUDIT_COLLECTION) return false;
   if (def.managerWrite && !p.isManager) return false;
@@ -657,11 +662,12 @@ export function restoreServerFields(p, coll, existing, next) {
 }
 
 function restoreReaderFields(p, coll, existing, next) {
-  if (coll === 'timeEntries' && next && p.kind === 'api_key') {
-    // An API key never saw the coordinates, so its write keeps the stored ones.
+  if (coll === 'timeEntries' && next && noCoords(p)) {
+    // An API key or connected app never saw the coordinates, so its write keeps the stored ones.
     const out = { ...next };
     for (const k of ENTRY_COORDS) { if (existing && k in existing) out[k] = existing[k]; else delete out[k]; }
-    return out;
+    if (p.kind === 'api_key') return out;
+    next = out;
   }
   if (coll === 'timeEntries' && next && !p.isManager && isObj(next.flag) && existing?.flag?.reviewedAt) {
     // A manager reviewed the off-site flag after the worker's device last pulled the entry: the
@@ -689,12 +695,13 @@ function restoreReaderFields(p, coll, existing, next) {
 /** Fields hidden from some readers. Returns a copy when anything is removed. */
 /** Coordinates on time entries; API keys and AI tools get the distances and flags without them. */
 export const ENTRY_COORDS = ['clockInLoc', 'clockOutLoc'];
+const noCoords = (p) => p.kind === 'api_key' || p.kind === 'connector';
 
 /** Wages, bill rates and burden stay with whoever manages employees. */
 const EMPLOYEE_PAY = ['rateCents', 'billRateCents', 'rateHistory', 'burden'];
 
 export function redactForReader(p, coll, data) {
-  if (coll === 'timeEntries' && data && p.kind === 'api_key' && ENTRY_COORDS.some((k) => k in data)) {
+  if (coll === 'timeEntries' && data && noCoords(p) && ENTRY_COORDS.some((k) => k in data)) {
     const rest = { ...data };
     for (const k of ENTRY_COORDS) delete rest[k];
     return rest;

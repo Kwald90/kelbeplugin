@@ -31,9 +31,9 @@ test('tenantEntitlements reports plan, trial state and features', () => {
 test('assertFeature and requireFeature refuse with feature_not_in_plan', async () => {
   const db = { query: async (_sql, [id]) => ({ rows: id === 't-pro' ? [{ plan: 'pro', plan_overrides: {}, trial_ends_at: null }] : [] }) };
   await assertFeature(db, 't-pro', 'drawings');
-  await assert.rejects(assertFeature(db, 't-pro', 'mcp'), (e) => e.code === 'feature_not_in_plan' && e.statusCode === 403);
+  await assert.rejects(assertFeature(db, 't-pro', 'api'), (e) => e.code === 'feature_not_in_plan' && e.statusCode === 403);
   await assert.rejects(assertFeature(db, 'missing', 'clients'), (e) => e.code === 'feature_not_in_plan');
-  await assert.rejects(requireFeature(db, 'mcp')({ principal: { tenantId: 't-pro' } }), (e) => e.code === 'feature_not_in_plan');
+  await assert.rejects(requireFeature(db, 'api')({ principal: { tenantId: 't-pro' } }), (e) => e.code === 'feature_not_in_plan');
   await requireFeature(db, 'panels')({ principal: { tenantId: 't-pro' } });
 });
 

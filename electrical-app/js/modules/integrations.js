@@ -322,6 +322,8 @@ export default {
     const company = ctx.store.settings().company?.name || '';
     root.append(ui.page({ title: 'Integrations', subtitle: 'Your own payment, email, text, lead and AI accounts', className: 'is-reading int-page' },
       quickBooksGroup(ctx),
+      ui.listGroup({ header: 'Assistants', footer: 'Everyone connects with their own Fishtape login and picks what the app may do.' },
+        ui.listRow({ icon: 'zap', tone: 'purple', title: 'Claude and ChatGPT', subtitle: 'Connected apps that work with your company’s data, as you', multiline: true, href: '#/mcp' })),
       list,
       ui.listGroup({ footer: 'Each account is yours: payments go to your Stripe, emails come from your address, texts from your number. Each one has a step-by-step guide, or we can set everything up for you.' },
         ui.listRow({ icon: 'wrench', tone: 'amber', title: 'Ask us to set it up', href: setupHref('my integrations', company) }))));

@@ -49,7 +49,7 @@ module: screens, routes, code with line refs, data, tests, gaps). What shipped a
 
 ## AI
 
-- [How the AI works](ai/README.md) · [Connecting an agent over MCP](ai/mcp.md)
+- [How the AI works](ai/README.md) · [Connecting Claude and ChatGPT](ai/connectors.md) · [API keys over MCP](ai/mcp.md)
 
 ## Integration setup guides (shown inside the app)
 

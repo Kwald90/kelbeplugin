@@ -79,7 +79,7 @@ export const SWITCHES = [
 export const SWITCH_BY_ID = Object.fromEntries(SWITCHES.map((s) => [s.id, s]));
 
 /** Module ids no switch can turn off (the shell, settings and the job list everything hangs off). */
-export const ALWAYS_ON = ['dashboard', 'jobs', 'settings', 'billing', 'help', 'notifications', 'onboarding', 'account', 'import', 'developer', 'books', 'ledger'];
+export const ALWAYS_ON = ['dashboard', 'jobs', 'settings', 'billing', 'help', 'notifications', 'onboarding', 'account', 'import', 'developer', 'mcp', 'books', 'ledger'];
 
 /** Switches that show a module. The Inventory screen holds the price book and the stock. */
 const MODULE_SWITCHES = { inventory: ['pricebook', 'inventory'], kpis: ['workplan'] };

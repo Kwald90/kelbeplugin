@@ -90,6 +90,7 @@ Line refs are as of commit `2ccf264` (2026-12-01).
 | --- | --- | --- |
 | [settings](settings.md) | `#/settings` | Company settings: tax, rates, numbering, module switches, pipeline, messages, backup |
 | [integrations](integrations.md) | `#/integrations` | The company's own Stripe, Resend/SendGrid, Twilio, Facebook and Anthropic keys; signed webhooks |
+| [connectors](connectors.md) | `#/mcp` | Connected apps: Claude, ChatGPT and other MCP apps a person signs in to; consent page, list, disconnect |
 | [assistant](assistant.md) | `#/assistant` | AI chat and CEC helper, drafts a person approves, MCP guide, monthly AI cap |
 | [billing](billing.md) | `#/billing` | The company's Fishtape plan, trial and seats through Stripe |
 | [developer](developer.md) | `#/developer` | Company API keys with scopes, expiry and revoke (REST API and MCP) |

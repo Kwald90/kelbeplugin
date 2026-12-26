@@ -12,6 +12,7 @@ import { hashSecret, pinProblem, verifySecret } from '../../auth/passwords.js';
 import { DEVICE_COOKIE, createSession, cookieOptions } from '../../auth/sessions.js';
 import { issuePasswordLink } from '../../services/resets.js';
 import { pointsRecordedByOthers } from '../../services/location.js';
+import { endMemberConnections } from '../../connectors/service.js';
 import { deleteSecret, isSecretName, listSecrets, setSecret } from '../../services/secrets.js';
 import { authLimit, setSessionCookie, tenantCtx } from '../util.js';
 
@@ -127,6 +128,7 @@ export default async function adminRoutes(app, { config, db, email }) {
         [cur.id, tx.tenantId, b.role ?? null, 'employeeId' in b, b.employeeId ?? null, b.status ?? null]);
       if (b.status === 'disabled') {
         await tx.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND tenant_id = $2 AND revoked_at IS NULL', [cur.user_id, tx.tenantId]);
+        await endMemberConnections(tx, cur.user_id, p.userId);
       }
       return loadMember(tx, tx.tenantId, cur.id);
     }, (m) => ({ action: 'member.update', collection: 'memberships', recordId: m.id, summary: `${m.display_name}: ${m.role}, ${m.status}`, meta: { changes: Object.keys(b) } }));
@@ -163,6 +165,7 @@ export default async function adminRoutes(app, { config, db, email }) {
       if (m.role === 'owner' && m.status === 'active' && (await activeOwners(tx, tx.tenantId)) <= 1) throw conflict('A company needs at least one active owner.');
       await tx.query('DELETE FROM memberships WHERE id = $1 AND tenant_id = $2', [m.id, tx.tenantId]);
       await tx.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND tenant_id = $2 AND revoked_at IS NULL', [m.user_id, tx.tenantId]);
+      await endMemberConnections(tx, m.user_id, p.userId);
       return m;
     }, (m) => ({ action: 'member.remove', collection: 'memberships', recordId: m.id, summary: `${m.display_name} removed` }));
     reply.code(204);

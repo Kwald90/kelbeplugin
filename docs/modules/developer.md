@@ -10,7 +10,7 @@ and last use. Revoking takes one tap. The screen also links the OpenAPI referenc
 short MCP connection guide.
 
 ## Screens
-- `#/developer` : the key list, "Create key", the MCP guide and a link to `/api/v1/openapi.json`
+- `#/developer` : the key list, "Create key", a row to [Connected apps](connectors.md), the MCP guide for keys and a link to `/api/v1/openapi.json`
 - Create sheet : name, a scope preset (AI agent that drafts estimates, Read everything, Lead capture, Custom per-collection grid) and expiry
 - Show-once sheet : the new key with a copy button and the MCP set-up lines
 - Key sheet : details and Revoke
@@ -34,7 +34,7 @@ short MCP connection guide.
   - `showKeyOnce()` at `electrical-app/js/modules/developer.js:127` the only time the full key is shown
   - `createApiKey()` at `server/src/auth/apikeys.js:10` stores only the SHA-256 of the key and a 16-character prefix
   - `lookupApiKey()` at `server/src/auth/apikeys.js:31` refuses revoked, expired, wrong-environment keys and inactive companies; updates last use at most once a minute
-  - `principalFor()` at `server/src/routes/mcp.js:21` origin check (DNS rebinding) and API key required
+  - `server/src/routes/mcp.js` origin check (DNS rebinding), then an API key or a connected app's token ([connectors](connectors.md))
 
 ## Data
 - No synced collection. Server table `api_keys` (`server/migrations/0001_platform.sql:156`):
@@ -45,8 +45,8 @@ short MCP connection guide.
 ## Permissions
 - Module `perm`: `settings`; the screen itself also checks `auth.isAdmin()` and a signed-in company.
 - Always on (`ALWAYS_ON` in `electrical-app/js/lib/modules.js:81`); no switch.
-- Plan: `developer: 'business'`, `api: 'business'`, `mcp: 'business'` (`electrical-app/js/plans.js`). The PWA locks the screen below Business (`moduleUnlocked()`, `electrical-app/js/app.js:127`).
-- Server: key routes use `auth: 'admin'` (owner or admin, not crew PIN sessions). The key routes do not check the plan. Writes made with a key need the `api` feature (`assertCollectionWritable()`, `server/src/services/entitlements.js:172`); reads with a key are not plan-gated. MCP calls need `mcp` and are rate limited per key.
+- Plan: `developer: 'business'`, `api: 'business'`, `mcp: 'starter'` since 2026-12-25 (`electrical-app/js/plans.js`). The PWA locks the screen below Business (`moduleUnlocked()`, `electrical-app/js/app.js:127`).
+- Server: key routes use `auth: 'admin'` (owner or admin, not crew PIN sessions). The key routes do not check the plan. Writes made with a key need the `api` feature (`assertCollectionWritable()`, `server/src/services/entitlements.js:172`); reads with a key are not plan-gated. MCP calls need `mcp` (every plan) and are rate limited per key; writing through MCP with a key needs `api`.
 
 ## Tests
 - Unit: `electrical-app/tests/imports.test.mjs` (imports `modules/developer.js`).

@@ -84,6 +84,8 @@ export const HANDLERS = {
     r.passwordResets = (await db.query("DELETE FROM password_resets WHERE expires_at < now() - interval '7 days'")).rowCount;
     r.emails = (await db.query("DELETE FROM email_outbox WHERE status = 'sent' AND sent_at < now() - interval '7 days'")).rowCount;
     r.jobs = (await db.query("DELETE FROM jobs_queue WHERE status IN ('done', 'failed') AND finished_at < now() - interval '30 days'")).rowCount;
+    // Spent connected-app codes and tokens, and registered apps nobody uses (migration 0194).
+    r.connectors = (await db.query('SELECT connector_cleanup() AS n')).rows[0].n;
     return r;
   },
   /** Sync idempotency records older than 30 days, per tenant (RLS: one tenant at a time). */

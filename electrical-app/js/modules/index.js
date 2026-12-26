@@ -47,6 +47,7 @@ import onboarding from './onboarding.js';
 import importer from './import.js';
 import notifications from './notifications.js';
 import developer from './developer.js';
+import connectors from './connectors.js';
 import safety from './safety.js';
 import today from './today.js';
 import workplan from './workplan.js';
@@ -71,5 +72,5 @@ export const GROUPS = {
 export const MODULES = [
   dashboard, today, clients, leads, sequences, servicerequests, jobs, files, schedule, service, memberships, workplan, materials, drawings, wireruns, tickets, estimates, assemblies, invoices, getpaid, reports, monthend, purchasing, parts, quickbooks, books, ledger, inventory, pricelists,
   employees, time, labour, sops, safety, compliance, security, calcs, bending, measure, panels, controlpanels, walkthroughs, testing, punchlist, dailylog, faverification, irinspection, rfis, submittals, drawingrevisions, procurement, settings, integrations, assistant, billing,
-  importer, developer, onboarding, notifications, help,
+  importer, developer, connectors, onboarding, notifications, help,
 ];
