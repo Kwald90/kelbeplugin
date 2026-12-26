@@ -81,6 +81,10 @@ through a Stripe pay link. Owners, admins and office staff use it.
   [monthend](monthend.md), [jobs](jobs.md)
 
 ## Known gaps / next upgrades
+- Emailing a statement and the hold recheck work since v0.34.1 (their routes were never registered before): the company's own
+  email must be connected, at most 200 customer emails a day, and the app shows the address and asks first.
+- `receivables_daily` (reminders by email or text, credit holds, prompt-payment alarms) is written and tested but not scheduled in
+  `server/src/worker.js`, so the reminder steps in Collections do nothing yet. It emails customers by itself: waits for Kelvin's yes.
 - Stripe refunds do not sync back; emailed invoices carry no PDF (docs/BACKLOG.md:123).
 - Stripe refunds and disputes are not booked to QuickBooks (docs/BACKLOG.md:179).
 - Company logo not printed on invoices (docs/BACKLOG.md:134).

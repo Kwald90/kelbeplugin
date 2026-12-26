@@ -56,7 +56,7 @@ Records sync through `/api/v1/sync` (see [sync](sync.md)); signatures sync first
 - [jobs](jobs.md), [invoices](invoices.md), [dailylog](dailylog.md), [fielddocs](fielddocs.md)
 
 ## Known gaps / next upgrades
-- `server/src/routes/v1/tickets.js` is not registered in `server/src/app.js`, so `POST /api/v1/tickets/:id/send` is not served by the running API. `server/test/tickets-flow.test.js:24` registers it by hand, so the test passes anyway.
-- `createTicketHandlers()` and `scheduleTicketsSweep()` (`server/src/services/tickets.js:197`, `:213`) are not wired into `server/src/worker.js`, so the 15-minute sweep (office alerts, signer copies, refusal notices, service draft invoices) does not run. [docs/field/tickets.md](../field/tickets.md) describes that behaviour as live.
+- Sending a copy or a written notice by hand works since v0.34.1 (the route was never registered before). The company needs its own email connected; at most 200 customer emails a day (`server/src/services/send-cap.js`); the app shows the address and asks first.
+- `createTicketHandlers()` and `scheduleTicketsSweep()` (`server/src/services/tickets.js:197`, `:213`) are not wired into `server/src/worker.js`, so the 15-minute sweep (office alerts, signer copies, refusal notices, service draft invoices) does not run. It emails customers with nobody pressing a button, so it waits for Kelvin's yes. [docs/field/tickets.md](../field/tickets.md) describes that behaviour as live.
 - The adjudication evidence pack built from signed tickets, the daily log and change orders is not built (`docs/releases/gap-analysis-2026-10.md:231`).
 - Photos and signatures stay small data URLs until object storage lands (`docs/releases/r1-get-paid.md:91`).

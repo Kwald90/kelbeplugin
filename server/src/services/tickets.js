@@ -60,6 +60,19 @@ export async function noticeRecipient(tx, job) {
   return null;
 }
 
+const questions = (company) => (company?.phone ? `Questions? Reply to this email or call ${company.phone}.` : 'Questions? Reply to this email.');
+const localTime = (iso, zone) => (iso ? new Date(iso).toLocaleString('en-CA', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+/** The signer's copy, the same whether it goes by itself or the office sends it: { subject, body }. */
+function copyEmail(t, sig, { job, settings, zone }) {
+  const company = settings.company || {}, label = ticketLabel(t);
+  return {
+    subject: `Your copy of ${label}${job ? ` (${job.number || job.title || ''})` : ''} from ${company.name || 'your contractor'}`,
+    body: [`Hi ${String(sig?.signerName || '').split(/\s+/)[0] || 'there'},`, '', `Here is the ticket you signed for work on ${t.date}${job?.title ? ` at ${job.title}` : ''}.`, '',
+      ...ticketBodyLines(t), '', `Signed by ${sig?.signerName || 'you'}${sig?.signedAt ? `, ${localTime(sig.signedAt, zone)}` : ''}`, '', questions(company), company.name || ''].join('\n'),
+  };
+}
+
 async function queueEmail(tx, records, p, { id, kind, to, subject, body, relatedId }) {
   await records.createRecord(tx, p, 'outbox', { id, channel: 'email', kind, to, subject: subject.slice(0, 300), body, relatedId, status: 'queued', dueAt: new Date().toISOString() }, systemWho(p));
   await enqueue(tx, { kind: 'integrations_send', tenantId: tx.tenantId, payload: { outboxId: id }, dedupeKey: `integrations_send:${tx.tenantId}:${id}`, maxAttempts: 1 });
@@ -106,8 +119,7 @@ export async function runTicketsSweep(db, tenantId, { records, now = new Date() 
         if (sig?.signerEmail && EMAIL_RE.test(sig.signerEmail)) {
           await queueEmail(tx, records, p, {
             id: `tcopy-${t.id}`.slice(0, 128), kind: 'ticket_copy', to: sig.signerEmail, relatedId: t.id,
-            subject: `Your copy of ${label}${job ? ` (${job.number || job.title || ''})` : ''} from ${settings.company?.name || 'your contractor'}`,
-            body: [`Hi ${String(sig.signerName || '').split(/\s+/)[0] || 'there'},`, '', `Here is the ticket you signed on ${t.date}.`, '', ...ticketBodyLines(t), '', `Signed by ${sig.signerName || ''} at ${sig.signedAt || ''}.`, '', settings.company?.name || ''].join('\n'),
+            ...copyEmail(t, sig, { job, settings, zone }),
           });
           out.copies++;
         }
@@ -172,7 +184,7 @@ export async function sendTicket(db, tx, records, p, who, ticketId, kind) {
     const to = String(sig?.signerEmail || '').trim();
     if (!EMAIL_RE.test(to)) throw new ApiError(422, 'no_address', 'The signer gave no email address. Print the ticket instead.');
     const id = `tcopy-${t.id}-${stamp}`.slice(0, 128);
-    await queueEmail(tx, records, sys, { id, kind: 'ticket_copy', to, relatedId: t.id, subject: `Your copy of ${label} from ${settings.company?.name || 'your contractor'}`, body: [...ticketBodyLines(t), '', settings.company?.name || ''].join('\n') });
+    await queueEmail(tx, records, sys, { id, kind: 'ticket_copy', to, relatedId: t.id, ...copyEmail(t, sig, { job, settings, zone: zoneFor(settings.company?.province) }) });
     await appendAudit(tx, tx.tenantId, { actor: who.actor, action: 'ticket.send_copy', collection: 'fieldTickets', recordId: t.id, summary: label, request: who.request });
     return { outboxId: id, to };
   }
@@ -185,7 +197,7 @@ export async function sendTicket(db, tx, records, p, who, ticketId, kind) {
   const id = `tnotice-${t.id}${t.notice ? `-${stamp}` : ''}`.slice(0, 128);
   await queueEmail(tx, records, sys, { id, kind: 'ticket_notice', to: rec.to, relatedId: t.id,
     subject: `Written notice of extra work: ${label} on ${job.number || job.title || 'your job'}`,
-    body: noticeText(t, { job, company: settings.company, kind: noticeKind, zoneTime: (iso) => (iso ? new Date(iso).toLocaleString('en-CA', { timeZone: zone }) : '') }) });
+    body: `${noticeText(t, { job, company: settings.company, kind: noticeKind, zoneTime: (iso) => localTime(iso, zone) })}\n\n${questions(settings.company)}` });
   await records.patchRecord(tx, sys, 'fieldTickets', t.id, { notice: { outboxId: id, queuedAt: new Date().toISOString(), to: rec.to, kind: noticeKind } }, {}, systemWho(sys));
   await appendAudit(tx, tx.tenantId, { actor: who.actor, action: 'ticket.send_notice', collection: 'fieldTickets', recordId: t.id, summary: `${label} (${noticeKind})`, request: who.request });
   return { outboxId: id, to: rec.to, kind: noticeKind };

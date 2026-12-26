@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
-const PART = ['invoices', 'projects', 'shelf', 'activity'].includes(process.argv[3]) ? process.argv[3] : 'all';
+const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -865,6 +865,29 @@ try {
     const [m] = await row("SELECT data FROM stock_moves WHERE tenant_id = $1 AND data->>'jobId' = 'job-a'", [tg]);
     if (m?.data.qty !== 1 || m.data.unitCostCents !== 185) throw new Error(J(m));
     await go(sam, '#/toolbox'); await sam.waitFor('document.querySelectorAll("[data-tool]").length === 4', 'the tools'); if (/\$/.test(await main(sam))) throw new Error('a price in the toolbox'); await sam.shot('122-crew-toolbox');
+  });
+  }
+  // Alone only: it connects a (made-up) mail account. Nothing leaves: the sending worker doesn't run here.
+  if (PART === 'emails') {
+  await superDb.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [tg]);
+  const queued = () => row("SELECT data FROM outbox WHERE tenant_id = $1 AND data->>'kind' = ANY($2) ORDER BY created_at", [tg, ['statement', 'ticket_notice', 'ticket_copy']]);
+  const press = async () => { await own.click('Email statement', 'main'); await own.waitFor('!!document.querySelector(".dialog, .sheet")', 'the question'); await sleep(400); };
+  await step('emailing a statement asks first and says who gets it', async () => {
+    await signInOwner(own, people.owner);
+    await own.evaluate(`(() => { const s = kelbe.store; const c = s.add('clients', { name: 'Robin Sample', type: 'commercial', address: '2 Test Rd', email: 'robin@sample.test', phone: '', notes: '', tags: [], credit: { statementEmail: 'accounts@sample.test' } });
+      s.add('invoices', { number: 'INV-9001', clientId: c.id, status: 'sent', issueDate: '2026-11-01', dueDate: '2026-11-15', taxes: [], lines: [{ kind: 'labour', description: 'Rough-in', qty: 1, unitCents: 185000 }] }); window.__c = c.id; return true; })()`);
+    await synced(own); await go(own, '#/invoices/statements');
+    await own.evaluate(`(() => { const i = document.querySelector('main [name=clientId]'); i.value = window.__c; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await has(own, /INV-9001/, 'the statement'); await press(); await own.shot('130-ask');
+    if (!/accounts@sample\.test/.test(await own.evaluate('document.querySelector(".dialog, .sheet").innerText'))) throw new Error('no address in the question');
+    await own.click('Cancel', '.dialog, .sheet'); await sleep(500); if ((await queued()).length) throw new Error('sent after Cancel');
+  });
+  await step('with no mail account it says so; with one it goes out once, to that address', async () => {
+    await press(); await own.click('Send', '.dialog, .sheet'); await own.waitFor('/Connect email/.test(document.body.innerText)', 'what to do'); if ((await queued()).length) throw new Error('queued without an account');
+    const st = await own.evaluate(`fetch('/api/v1/integrations/resend', { method: 'PUT', credentials: 'include', headers: { 'content-type': 'application/json', 'X-Fishtape': '1' }, body: JSON.stringify({ secrets: { 'resend.api_key': 're_${randomBytes(12).toString('hex')}', 'resend.from': 'Office <office@sample.test>' } }) }).then((r) => r.status)`);
+    if (st !== 200) throw new Error(`connecting: ${st}`);
+    await press(); await own.click('Send', '.dialog, .sheet'); await own.waitFor('/Statement queued to accounts@sample.test/.test(document.body.innerText)', 'it says where', 10000); await own.shot('131-sent');
+    const q = await queued(); if (q.length !== 1 || q[0].data.to !== 'accounts@sample.test' || !/1,850\.00/.test(q[0].data.body)) throw new Error(J(q));
   });
   }
   if (PART === 'activity' || PART === 'all') {

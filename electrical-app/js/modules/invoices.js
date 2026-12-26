@@ -1056,6 +1056,9 @@ function statementsView(root, ctx) {
   let current = null;
   const email = async () => {
     if (!current) return;
+    const address = String(current.client.credit?.statementEmail || current.client.email || '').trim();
+    if (!address) { ui.toast(`${current.client.name || 'This customer'} has no email address. Add it on the customer first.`, 'warning', 5000); return; }
+    if (!(await ui.confirmDialog(`The statement from ${from} to ${to} goes to ${address} now.`, { title: 'Email this statement?', okLabel: 'Send', danger: false }))) return;
     try {
       const r = await ctx.app.api.post(`/api/v1/statements/${encodeURIComponent(clientId)}/send`, { from, to });
       ui.toast(`Statement queued to ${r.to}`, 'success');

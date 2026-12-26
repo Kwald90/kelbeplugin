@@ -22,6 +22,7 @@ import { SIGNUP_HANDLERS, scheduleSignupCleanup } from './services/signup.js';
 import { FINANCE_HANDLERS, scheduleFinanceJobs } from './services/hq-finance.js';
 import { STATUS_HANDLERS, scheduleStatusProbes } from './services/status-page.js';
 import { createMaterialHandlers, scheduleMaterialRequestSends } from './services/materials.js';
+import { CLIENT_KIND, createReceivablesHandlers } from './services/receivables.js';
 import { createWalkthroughMediaHandlers } from './services/walkthrough-media.js';
 import { createFilesHandlers, scheduleFilesJobs } from './services/files-jobs.js';
 import { LOCATION_HANDLERS, scheduleLocationJobs } from './services/location.js';
@@ -56,6 +57,9 @@ async function main() {
   const log = (level, msg, extra = {}) => process.stdout.write(JSON.stringify({ level, time: Date.now(), workerId, msg, ...extra }) + '\n');
   // The QuickBooks alerts run in the general pool: they watch the QuickBooks pool and must not wait in it.
   const handlers = { ...HANDLERS, ...createAiHandlers({ config }), ...createNotificationHandlers({ config }), ...createMaterialHandlers({ config }), ...createWalkthroughMediaHandlers({ config, sealer }), ...createFilesHandlers({ config }), ...QBO_ALERT_HANDLERS, ...createPlatformEmailHandlers({ sealer }),
+    // A payment lifts a customer's hold. The daily run (reminders) and the tickets sweep email customers by
+    // themselves; they are written and tested but not scheduled until Kelvin says so (docs/modules/invoices.md).
+    [CLIENT_KIND]: createReceivablesHandlers({ records })[CLIENT_KIND],
     // Supplier invoices by email: read the PDF, file the bill, bill the supplier stop to the PO's job.
     ...createSupplierMailHandlers({ records, store: mailStore, readPicture: autoReadPicture({ sealer, store: mailStore, config, log: (m) => log('warn', m) }) }) };
   const qboHandlers = {

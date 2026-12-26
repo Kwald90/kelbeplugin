@@ -154,6 +154,8 @@ describe('public endpoints and URLs', { skip }, () => {
       'itemId', 'permitId', 'result', 'date', 'drawingId',
       // the toolbox: GET /api/v1/tools?holderId=, GET /api/v1/toolMoves?toolId= (record ids)
       'holderId', 'toolId',
+      // GET /api/v1/statements/:clientId?format=html (json or html)
+      'format',
       // HQ console: periods, export kinds, a company id, dates, a help category id, a check toggle.
       'days', 'months', 'tenantId', 'category', 'live',
       // safety: an incident kind code and employee / record ids

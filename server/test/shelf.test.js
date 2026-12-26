@@ -48,9 +48,8 @@ after(async () => { await app?.close(); await t?.close(); });
 
 test('every route file is switched on', () => {
   const src = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-  // Written and tested, never switched on: they email customers or nothing in the app calls them. Take one
-  // off this list when it is.
-  const waiting = ['receivables.js', 'reports.js', 'tickets.js'];
+  // Written and tested, never switched on: nothing in the app calls it. Take it off this list when it is.
+  const waiting = ['reports.js'];
   const missing = readdirSync(new URL('../src/routes/v1/', import.meta.url)).filter((f) => f.endsWith('.js') && !src.includes(`./routes/v1/${f}'`));
   assert.deepEqual(missing, waiting);
 });

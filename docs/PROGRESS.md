@@ -19,6 +19,11 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **The office can email ticket copies, written notices and statements** ([tickets](modules/tickets.md), [invoices](modules/invoices.md)).
+  The buttons were there and answered 404: the routes were never registered. Now on, with a limit of 200 a day for a company,
+  a question first that shows the address, and a proper ticket copy (who, when, which job). A payment lifts a customer's hold.
+  Nothing goes out unless the company has connected its own email. The three emails were sent to Kelvin to look at. No migration. v0.34.1.
+  Open: automatic reminders, automatic ticket copies and refusal notices are still not scheduled; Kelvin decides.
 - **Shelf stock, a shopping list and a toolbox** ([shelf](modules/shelf.md), [toolbox](modules/toolbox.md), [parts](modules/parts.md)).
   File a supplier invoice and the items without a job go on the shelf at the price paid; take two for a repair and the
   shelf goes down by what the job goes up, and billing that job includes them once. Items have an aisle, row and bin, print
@@ -27,8 +32,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   Fixed on the way: "Receive a delivery" answered 404 in production (its route was never registered); an invoice with PO "SHOP"
   could go on a job with "shop" in its name; a new job could get a number another job already had. Migration 0197. v0.34.0.
   Live in production 2026-12-26 (`c4c10c990`), exposure gate passed on every host; TestFlight 1.0 (20261226.1928).
-  Open: `tickets.js`, `receivables.js` and `reports.js` are not registered either. The first two email customers, so they stay
-  off until Kelvin decides.
+  Open then: `tickets.js` and `receivables.js` were not registered either (on since v0.34.1); `reports.js` still isn't, nothing calls it.
 
 - **One invoice, several jobs, in plain sight** ([parts](modules/parts.md)). Putting single items on different jobs was already
   possible, but as a small chip below the fold, and people missed it. The invoice now starts with **One job** or **Choose per

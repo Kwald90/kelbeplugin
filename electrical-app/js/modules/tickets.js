@@ -327,7 +327,7 @@ function detailView(root, ctx, id) {
           const reason = await ui.promptDialog('What did they say? (optional)', { title: 'Customer won\'t sign', okLabel: 'Record refusal' });
           if (reason === null) return false;
           store.update('fieldTickets', id, { status: 'refused', refusal: { at: new Date().toISOString(), by: by || store.get('fieldTickets', id).requestedBy || null, reason: reason || null } }, { summary: `${ticketLabel(t)} refused` });
-          ui.toast(settings.tickets?.noticeOnRefusal !== false ? 'Refusal recorded. The office sends the written notice once it syncs.' : 'Refusal recorded.', 'info', 5000);
+          ui.toast(settings.tickets?.noticeOnRefusal !== false ? 'Refusal recorded. The office can send the written notice from this ticket.' : 'Refusal recorded.', 'info', 5000);
           draw();
         },
         refuseLabel: 'Customer won\'t sign',
@@ -345,9 +345,13 @@ function detailView(root, ctx, id) {
       draw();
     };
     const send = async (kind) => {
+      // A notice goes to the general contractor, else the job's customer (server: noticeRecipient).
+      const address = (cid) => { const c = cid ? store.get('clients', cid) : null; return String(c?.credit?.statementEmail || c?.email || '').trim(); };
+      const to = kind === 'copy' ? store.get('signatures', t.signatureId)?.signerEmail : address(job?.contract?.gcClientId) || address(job?.clientId);
+      if (to && !(await ui.confirmDialog(`${ticketLabel(t)} goes to ${to} now.`, { title: kind === 'copy' ? 'Send this copy?' : 'Send the written notice?', okLabel: 'Send', danger: false }))) return;
       try {
         const r = await ctx.app.api.post(`/api/v1/tickets/${encodeURIComponent(id)}/send`, { kind });
-        ui.toast(kind === 'copy' ? `Copy sent to ${r.to}` : `Written notice queued to ${r.to}`, 'success', 5000);
+        ui.toast(kind === 'copy' ? `Copy queued to ${r.to}` : `Written notice queued to ${r.to}`, 'success', 5000);
       } catch (e) {
         ui.toast(e.code === 'offline' ? 'Sending needs a connection.' : e.code === 'not_connected' ? `${e.message}` : e.message || 'Could not send', 'error', 6000);
         if (e.code === 'not_connected' || e.code === 'feature_not_in_plan') printTicket(ui, store.get('fieldTickets', id), job, settings, kind);

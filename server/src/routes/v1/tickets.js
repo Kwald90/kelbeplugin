@@ -5,6 +5,7 @@
 // (ticket.send_copy, ticket.send_notice). The notice is stored on the ticket (notice { outboxId, queuedAt, to, kind }).
 import { forbidden } from '../../errors.js';
 import { requireFeature } from '../../services/entitlements.js';
+import { SEND_RATE, assertSendRoom } from '../../services/send-cap.js';
 import { sendTicket } from '../../services/tickets.js';
 import { errorResponses, tenantCtx, who } from '../util.js';
 
@@ -13,7 +14,7 @@ const ID = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9
 /** @param {import('fastify').FastifyInstance} app */
 export default async function ticketRoutes(app, { db, records }) {
   app.post('/api/v1/tickets/:id/send', {
-    config: { auth: 'tenant', apiKey: false },
+    config: { auth: 'tenant', apiKey: false, rateLimit: SEND_RATE },
     preHandler: requireFeature(db, 'integrations.email'),
     schema: {
       tags: ['tickets'], summary: 'Send a field ticket copy or a written notice now',
@@ -26,7 +27,7 @@ export default async function ticketRoutes(app, { db, records }) {
     const p = req.principal;
     if (!p.perms.has('invoices')) throw forbidden('Only the office sends tickets and notices.');
     if (p.kind !== 'session' || p.crew) throw forbidden('Sending a notice needs a full sign-in, not a crew PIN.');
-    const out = await db.withTenant(tenantCtx(p), (tx) => sendTicket(db, tx, records, p, who(req), req.params.id, req.body.kind), { write: true });
+    const out = await db.withTenant(tenantCtx(p), async (tx) => { await assertSendRoom(tx); return sendTicket(db, tx, records, p, who(req), req.params.id, req.body.kind); }, { write: true });
     reply.code(201);
     return { queued: true, ...out };
   });

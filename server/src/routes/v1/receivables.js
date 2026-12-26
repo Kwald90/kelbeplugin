@@ -10,6 +10,7 @@
 import { ApiError, badRequest, forbidden, notFound } from '../../errors.js';
 import { appendAudit } from '../../services/audit.js';
 import { enqueue } from '../../services/queue.js';
+import { SEND_RATE, assertSendRoom } from '../../services/send-cap.js';
 import { requireFeature } from '../../services/entitlements.js';
 import { channelsReady, queueClientRecheck, statementFor, statementHtml, statementText } from '../../services/receivables.js';
 import { errorResponses, tenantCtx, who } from '../util.js';
@@ -47,7 +48,7 @@ export default async function receivablesRoutes(app, { db, records }) {
   });
 
   app.post('/api/v1/statements/:clientId/send', {
-    config: { auth: 'tenant', apiKey: false },
+    config: { auth: 'tenant', apiKey: false, rateLimit: SEND_RATE },
     preHandler: requireFeature(db, 'integrations.email'),
     schema: {
       tags, summary: "Email a client's statement",
@@ -59,6 +60,7 @@ export default async function receivablesRoutes(app, { db, records }) {
   }, async (req, reply) => {
     const p = req.principal;
     needInvoices(p);
+    if (p.kind !== 'session' || p.crew) throw forbidden('Sending a statement needs a full sign-in, not a crew PIN.');
     const w = who(req);
     const out = await inTenant(req, async (tx) => {
       if (!(await channelsReady(tx)).email) throw new ApiError(409, 'not_connected', 'Connect email (SendGrid or Resend) to send statements, or print it.');
@@ -66,6 +68,7 @@ export default async function receivablesRoutes(app, { db, records }) {
       if (!data) throw notFound('No such client.');
       const to = String(req.body?.toEmail || data.client.credit?.statementEmail || data.client.email || '').trim();
       if (!EMAIL_RE.test(to)) throw badRequest('Enter the email address to send it to.');
+      await assertSendRoom(tx);
       const st = data.statement;
       const id = `stmt-${req.params.clientId}-${st.to}-${Date.now().toString(36)}`.slice(0, 128);
       const rec = await records.createRecord(tx, p, 'outbox', {
