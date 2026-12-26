@@ -218,3 +218,44 @@ test('a line split over two jobs is one purchase', () => {
   assert.equal(p.purchases.length, 3);
   assert.deepEqual([p.count, p.yearCount, p.suppliers[0].count, p.qty], [2, 2, 2, 22]);
 });
+
+describe('years of invoices', () => {
+  const today = '2026-12-25';
+  test('all jobs in one pass gives each job the totals its own page shows', () => {
+    const bills = Array.from({ length: 60 }, (_, i) => bill(`b${i}`, `2026-0${1 + (i % 9)}-10`, vendors[i % 4].id, [
+      line(`P${i % 7}`, 2, 1001 + i, { jobId: ['j1', 'j2', null][i % 3] }), line('FRT', 1, 333, { costType: 'other' }), line(`P${i % 5}`, 1, 777),
+    ], { jobId: [null, 'j2', 'j3'][i % 3], status: i % 11 ? 'open' : 'void', taxes: [{ id: 'GST', cents: 107 + i }] }));
+    const history = [{ id: 'h', rows: [{ partNo: 'P1', qty: 1, amountCents: 500, jobId: 'j9' }, { partNo: 'P1', qty: 1, amountCents: 900, jobId: null }] }];
+    const all = P.jobsWithParts({ bills, history });
+    assert.deepEqual(all.map((x) => x.jobId).sort(), ['j1', 'j2', 'j3', 'j9', null].sort());
+    for (const { jobId, ...t } of all) assert.deepEqual(t, P.jobTotals(jobId, { bills, history }));
+    assert.equal(P.jobTotals('nobody', { bills }).totalCents, 0);
+    const parts = P.collectPurchases({ bills, history, vendors });
+    assert.deepEqual(P.collectPurchases({ bills, history, vendors, jobId: 'j2' }), parts.filter((x) => x.jobId === 'j2'));
+    assert.deepEqual(P.collectPurchases({ bills, history, vendors, jobId: null }), parts.filter((x) => x.jobId === null), 'null is stock, not everything');
+  });
+
+  test('prices are worked out once and again only when a bill, item, supplier or import changes', async () => {
+    const { store } = await import('../js/store.js');
+    const { partsOf, sources } = await import('../js/lib/parts-ui.js');
+    await store.open({ kind: 'demo' });
+    const ctx = { store, ui: { today: () => today } };
+    const v = store.add('vendors', { name: 'EECOL Winnipeg' });
+    const b = store.add('bills', bill('n1', '2026-11-02', v.id, [line('QO120', 2, 2400)], { receipt: 'data:big' }));
+    const first = partsOf(ctx);
+    assert.equal(first[0].last.price, 12);
+    assert.equal('receipt' in sources(store).bills[0], false);
+    store.add('clients', { name: 'Someone' });
+    assert.equal(partsOf(ctx), first, 'a client has nothing to do with prices');
+    store.update('bills', b.id, { lines: [line('QO120', 2, 2600)] });
+    assert.equal(partsOf(ctx)[0].last.price, 13);
+    store.applyRemote('bills', b.id, { ...store.get('bills', b.id), lines: [line('QO120', 2, 3000)] }, 5);
+    assert.equal(partsOf(ctx)[0].last.price, 15, 'a change from another device counts');
+    store.add('items', { name: 'Never bought', sku: 'NB1' });
+    assert.equal(partsOf(ctx).length, 1);
+    assert.equal(partsOf(ctx, { all: true }).length, 2);
+    assert.throws(() => partsOf(ctx).push(1), TypeError, 'shared by every screen, so nobody can change it');
+    await store.close();
+    assert.equal(partsOf(ctx).length, 0, 'nothing stays behind after signing out');
+  });
+});

@@ -19,7 +19,15 @@
 import { SUPPLIERS, domainOf } from './supplier-mail.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const compact = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+// eslint-disable-next-line no-control-regex
+const ASCII = /^[\x00-\x7f]*$/;
+const compact = (s) => {
+  const t = String(s ?? '');
+  return (ASCII.test(t) ? t : t.normalize('NFKD').replace(/[̀-ͯ]/g, '')).toUpperCase().replace(/[^A-Z0-9]+/g, '');
+};
+// Years of invoices are tens of thousands of lines: dates and ids compare as plain text, names with one shared collator.
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const byName = new Intl.Collator().compare;
 /** A part number as a key: "BRK-QO 120" and "brkqo120" are the same number. */
 export const normPart = (s) => compact(s).slice(0, 60);
 export const MAX_SUPPLIER_PARTS = 100;
@@ -195,11 +203,16 @@ export function mergeItems(into, from, { family = () => 'any' } = {}) {
 
 // ---- purchases ----------------------------------------------------------------------------------------
 
-/** Every bought line, oldest first: from bills that count (open or paid) and imported history. */
-export function collectPurchases({ bills = [], history = [], items = [], vendors = [], index = null } = {}) {
+/** Every bought line, oldest first: from bills that count (open or paid) and imported history. `jobId` (null: no job) keeps one job's. */
+export function collectPurchases({ bills = [], history = [], items = [], vendors = [], index = null, jobId } = {}) {
   const ix = index || partIndex({ items, vendors });
-  const out = [];
+  const out = [], families = new Map();
+  const familyOfName = (name) => {
+    if (!families.has(name)) families.set(name, supplierFamily({ id: `name:${compact(name).slice(0, 40)}`, name }));
+    return families.get(name);
+  };
   const add = (line, base) => {
+    if (jobId !== undefined && base.jobId !== jobId) return;
     const c = unitCost(line);
     if (!c) return;
     const r = ix.resolve(line, base.vendorId);
@@ -214,10 +227,10 @@ export function collectPurchases({ bills = [], history = [], items = [], vendors
     });
   }
   for (const h of history) {
-    (h?.rows || []).forEach((l, i) => add({ ...l, family: l.vendorId || !l.supplier ? null : supplierFamily({ id: `name:${compact(l.supplier).slice(0, 40)}`, name: l.supplier }) },
+    (h?.rows || []).forEach((l, i) => add({ ...l, family: l.vendorId || !l.supplier ? null : familyOfName(l.supplier) },
       { source: 'history', historyId: h.id, lineIndex: i, date: l.date || '', vendorId: l.vendorId || null, supplier: l.supplier || null, number: l.invoiceNumber || '', jobId: l.jobId || null }));
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date) || String(a.billId || a.historyId).localeCompare(String(b.billId || b.historyId)) || a.lineIndex - b.lineIndex);
+  return out.sort((a, b) => byText(a.date, b.date) || byText(String(a.billId || a.historyId), String(b.billId || b.historyId)) || a.lineIndex - b.lineIndex);
 }
 
 const pct = (now, was) => (was > 0 ? Math.round(((now - was) / was) * 1000) / 10 : null);
@@ -275,7 +288,7 @@ export function buildParts({ bills = [], history = [], items = [], vendors = [],
     const nums = [...new Set([...purchases.map((p) => p.partNo).filter(Boolean).reverse(), ...(item?.supplierParts || []).map((s) => s.partNo)])];
     out.push({ key, item, itemId: item?.id || null, name: item?.name || purchases[purchases.length - 1]?.name || 'Item', partNos: nums, purchases, ...summarizePart(purchases, { item, today }) });
   }
-  return out.sort((a, b) => String(b.last?.date || b.firstDate).localeCompare(String(a.last?.date || a.firstDate)) || a.name.localeCompare(b.name));
+  return out.sort((a, b) => byText(String(b.last?.date || b.firstDate), String(a.last?.date || a.firstDate)) || byName(a.name, b.name));
 }
 
 /** Does a part match typed words? Name, part numbers, SKU, category and supplier names; every word must hit. */
@@ -330,8 +343,7 @@ export function savings(parts, { since = '' } = {}) {
 export function jobParts(jobId, { bills = [], history = [], items = [], vendors = [] } = {}) {
   const rows = new Map();
   const index = partIndex({ items, vendors });
-  for (const p of collectPurchases({ bills, history, items, vendors, index })) {
-    if (p.jobId !== jobId) continue;
+  for (const p of collectPurchases({ bills, history, items, vendors, index, jobId })) {
     const r = rows.get(p.key) || { key: p.key, itemId: p.itemId, name: index.byId.get(p.itemId)?.name || p.name, partNo: p.partNo, purchases: [] };
     r.purchases.push(p); rows.set(p.key, r);
   }
@@ -345,30 +357,49 @@ export function jobParts(jobId, { bills = [], history = [], items = [], vendors 
  * A job's purchase totals: materials (from the lines), other bill lines, and the job's share of each
  * bill's tax as printed. Tax is shared by the lines' amounts, never worked out from a rate.
  */
-export function jobTotals(jobId, { bills = [], history = [] } = {}) {
-  const t = { materialCents: 0, otherCents: 0, taxCents: 0, bills: 0, lines: 0, taxes: {} };
+export function jobTotals(jobId, sources = {}) {
+  return totalsByJob(sources, jobId).get(jobId) || finish(newTotals());
+}
+
+const newTotals = () => ({ materialCents: 0, otherCents: 0, taxCents: 0, bills: 0, lines: 0, taxes: {} });
+const finish = (t) => { t.totalCents = t.materialCents + t.otherCents + t.taxCents; return t; };
+
+/** jobId -> totals in one pass over the bills; with `only`, just that job's. */
+function totalsByJob({ bills = [], history = [] } = {}, only) {
+  const jobs = new Map();
+  const of = (id) => { if (!jobs.has(id)) jobs.set(id, newTotals()); return jobs.get(id); };
   for (const b of bills) {
     if (!b || !['open', 'paid'].includes(b.status)) continue;
     const lines = (b.lines || []).filter(Boolean);
     const all = lines.reduce((s, l) => s + num(l.amountCents), 0);
-    const mine = lines.filter((l) => (l.jobId || b.jobId || null) === jobId);
-    if (!mine.length) continue;
-    t.bills++; t.lines += mine.length;
-    let part = 0;
-    for (const l of mine) { part += num(l.amountCents); if (!l.costType || l.costType === 'material') t.materialCents += num(l.amountCents); else t.otherCents += num(l.amountCents); }
-    for (const x of b.taxes || []) { const c = all ? Math.round((num(x.cents) * part) / all) : 0; t.taxCents += c; t.taxes[x.id || 'Tax'] = (t.taxes[x.id || 'Tax'] || 0) + c; }
+    const parts = new Map(); // jobId -> its share of this bill, before tax
+    for (const l of lines) {
+      const id = l.jobId || b.jobId || null, c = num(l.amountCents);
+      if (only !== undefined && id !== only) continue;
+      const t = of(id);
+      if (!parts.has(id)) t.bills++;
+      parts.set(id, (parts.get(id) || 0) + c);
+      t.lines++;
+      if (!l.costType || l.costType === 'material') t.materialCents += c; else t.otherCents += c;
+    }
+    for (const [id, part] of parts) {
+      const t = of(id);
+      for (const x of b.taxes || []) { const c = all ? Math.round((num(x.cents) * part) / all) : 0; t.taxCents += c; t.taxes[x.id || 'Tax'] = (t.taxes[x.id || 'Tax'] || 0) + c; }
+    }
   }
-  for (const h of history) for (const r of h?.rows || []) if (r.jobId === jobId) { t.materialCents += num(r.amountCents); t.lines++; }
-  t.totalCents = t.materialCents + t.otherCents + t.taxCents;
-  return t;
+  for (const h of history) {
+    for (const r of h?.rows || []) {
+      if (r?.jobId === undefined || (only !== undefined && r.jobId !== only)) continue;
+      const t = of(r.jobId); t.materialCents += num(r.amountCents); t.lines++;
+    }
+  }
+  for (const t of jobs.values()) finish(t);
+  return jobs;
 }
 
 /** Jobs with purchases: [{ jobId, ...totals }], biggest first. jobId null is stock and shop. */
 export function jobsWithParts(sources) {
-  const ids = new Set();
-  for (const b of sources.bills || []) if (['open', 'paid'].includes(b?.status)) for (const l of b.lines || []) ids.add(l?.jobId || b.jobId || null);
-  for (const h of sources.history || []) for (const r of h?.rows || []) if (r.jobId) ids.add(r.jobId);
-  return [...ids].map((jobId) => ({ jobId, ...jobTotals(jobId, sources) })).sort((a, b) => b.totalCents - a.totalCents);
+  return [...totalsByJob(sources)].filter(([jobId, t]) => jobId || t.bills).map(([jobId, t]) => ({ jobId, ...t })).sort((a, b) => b.totalCents - a.totalCents);
 }
 
 /**

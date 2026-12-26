@@ -145,6 +145,8 @@ export function cleanRecord(r) {
 
 const data = new Map(COLLECTIONS.map((c) => [c, new Map()]));
 const versions = new Map(); // 'coll:id' -> server version
+const revisions = new Map(); // collection -> how many times it was written since the database opened
+let epoch = 0; // goes up whenever memory is emptied or loaded
 const metaCache = new Map();
 const listeners = new Map();
 let queue = []; // mutation queue entries, oldest first (sync.js owns the logic)
@@ -210,6 +212,7 @@ function readAll(storeName, each) {
 }
 
 async function loadAll() {
+  epoch++;
   await readAll(OS, ({ coll, value, v }) => {
     bucket(coll).set(value.id, value);
     if (v != null) versions.set(keyOf(coll, value.id), v);
@@ -240,6 +243,7 @@ let pendingQueue = new Map();
 let flushTimer = null;
 function schedule() { if (db && !flushTimer) flushTimer = setTimeout(flush, 0); }
 function persist(coll, id) {
+  revisions.set(coll, (revisions.get(coll) || 0) + 1);
   if (!db) return;
   pending.set(keyOf(coll, id), { coll, id });
   schedule();
@@ -304,6 +308,7 @@ function describe(r) {
 }
 
 function resetMemory() {
+  epoch++;
   for (const b of data.values()) b.clear();
   versions.clear();
   metaCache.clear();
@@ -396,6 +401,9 @@ export const store = {
     for (const r of bucket(coll).values()) if (pred(r)) n++;
     return n;
   },
+
+  /** Changes whenever a record in one of these collections may have changed: a key for results worked out from them. */
+  revision(...colls) { return `${epoch}:${colls.map((c) => revisions.get(c) || 0).join('.')}`; },
 
   add(coll, fields, opts = {}) {
     const now = new Date().toISOString();

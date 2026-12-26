@@ -29,8 +29,27 @@ export const jobNames = (store) => new Map(store.list('jobs').map((j) => [j.id, 
 export const NO_JOB = 'Stock and shop';
 
 /** What every price is worked out from. The bills' attached pages are left out: they are big and not needed. */
-export const sources = (store) => ({ bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), items: store.list('items'), vendors: store.list('vendors') });
-export const partsOf = (ctx, opts = {}) => buildParts({ ...sources(ctx.store), today: ctx.ui.today(), ...opts });
+const read = (store) => ({ bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), items: store.list('items'), vendors: store.list('vendors') });
+
+// Kept until one of those records changes, so moving between these screens doesn't work out years of
+// invoices again each time. Read only: everyone gets the same lists, so sort a copy.
+let kept = { key: null };
+function keptFor(store) {
+  const key = store.revision('bills', 'priceHistory', 'items', 'vendors');
+  if (kept.key !== key) {
+    const src = read(store);
+    for (const list of Object.values(src)) Object.freeze(list);
+    kept = { key, src: Object.freeze(src), parts: new Map() };
+  }
+  return kept;
+}
+export const sources = (store) => keptFor(store).src;
+/** Every part with its prices; `all` adds price-book items never bought. */
+export function partsOf(ctx, { all = false } = {}) {
+  const k = keptFor(ctx.store), today = ctx.ui.today(), id = `${today}:${all}`;
+  if (!k.parts.has(id)) k.parts.set(id, Object.freeze(buildParts({ ...k.src, today, all })));
+  return k.parts.get(id);
+}
 
 /** Pull what the server just wrote (a filed bill). Offline, the next sync brings it. */
 export async function pull(ctx) {

@@ -61,6 +61,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
 ## Data
 - No second copy of the prices: they are worked out from `bills` (and `priceHistory`) on the device. Correct a bill and
   every price and job total follows
+- `parts-ui.js` keeps the worked-out prices until a bill, item, supplier or import changes (`store.revision()`), so changing
+  screens costs nothing. Measured on a desktop: 5,000 invoices (60,000 lines) and 8,000 items take 0.6 s the first time, a
+  job's page 22 ms. The lists are shared and read only: sort a copy
 - A part is a price-book item, or a supplier's part number until someone adds it. `items.supplierParts` holds the numbers
   suppliers know an item by; `items.mergedInto` follows a merge
 - `bills.lines[]`: `itemId`, `partNo`, `uom`, `price`, `per`, `jobId`. A line without `jobId` is on the bill's job

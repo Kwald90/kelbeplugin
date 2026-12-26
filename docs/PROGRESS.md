@@ -25,7 +25,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   about once and remembered. A person checks and files, whole or line by line on several jobs. Every part's price over
   time by supplier (ApexCharts 4.7.0, self-hosted), what went up, who charged less, and each job's cost breakdown. Past
   purchases import from a spreadsheet. Scans can be read on the company's own Claude, ChatGPT or Gemini key, under its
-  monthly cap. Connected apps get `part_prices` and `job_parts`. Migrations 0192 and 0193. On every plan until Kelvin sets a
+  monthly cap. Stays quick with years of invoices: prices are worked out once and kept until something changes. Connected apps get `part_prices` and `job_parts`. Migrations 0192 and 0193. On every plan until Kelvin sets a
   price, which also opens suppliers, bills and price-book items on the lowest plan. v0.31.0, production.
   Open: real invoices from the suppliers, a first reading with real AI keys, the price.
 - **Connect Claude and ChatGPT with your Fishtape login** ([connectors](modules/connectors.md), how it works and the
