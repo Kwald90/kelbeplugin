@@ -24,6 +24,10 @@
 # and reloaded only if that passes; otherwise the previous files are put back. --check compares the
 # rendered files with the installed ones. --acme-bootstrap does not apply (the front door has the
 # certificate).
+#
+# Other apps served by the same container (TG Electric's own copy) keep their server blocks in
+# NGINX_CONF_DIR/extra.d/*.conf on the box, not in this repo. They are appended to the rendered site on
+# every install. An install that would drop a server name the installed file serves is refused.
 set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,6 +61,13 @@ render_container_site() { # src -> stdout
     }
   ' "$1"
 }
+# The rendered site, then the box's own extra.d/*.conf in name order.
+render_container_all() { # src conf_dir -> stdout
+  render_container_site "$1"
+  local f
+  for f in "$2"/extra.d/*.conf; do if [ -f "$f" ]; then cat "$f"; fi; done
+}
+server_names() { awk '$1 == "server_name" { sub(/;.*/, ""); for (i = 2; i <= NF; i++) print $i }' "$1" | sort -u; }
 render_container_proxy() { sed 's/X-Forwarded-Proto \$scheme;/X-Forwarded-Proto https;/' "$1"; }
 
 container_mode() { # [--check]
@@ -65,7 +76,7 @@ container_mode() { # [--check]
   local tmp; tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
-  render_container_site "$HERE/nginx/fishtape.conf" > "$tmp/site"
+  render_container_all "$HERE/nginx/fishtape.conf" "$conf_dir" > "$tmp/site"
   cp "$HERE/nginx/security-headers.conf" "$tmp/headers"
   cp "$HERE/nginx/deny.conf" "$tmp/deny"
   render_container_proxy "$HERE/nginx/proxy.conf" > "$tmp/proxy"
@@ -93,6 +104,15 @@ container_mode() { # [--check]
     # Installed on disk is not enough: the container must see (and so load) the same files.
     sees_installed || exit 1
     exit 0
+  fi
+  # Never take another site down: every name served now must still be there afterwards.
+  if [ -f "$conf_dir/run-fishtape.conf" ]; then
+    local lost; lost="$(comm -23 <(server_names "$conf_dir/run-fishtape.conf") <(server_names "$tmp/site") | tr '\n' ' ')"
+    if [ -n "$lost" ]; then
+      echo "refusing: the new config no longer serves: $lost" >&2
+      echo "Put those server blocks in $conf_dir/extra.d/<app>.conf (kept across installs), then run this again." >&2
+      exit 1
+    fi
   fi
   command -v docker >/dev/null || { echo "docker not found" >&2; exit 1; }
   docker inspect -f '{{.State.Running}}' "$ctr" 2>/dev/null | grep -qx true || { echo "nginx container $ctr is not running" >&2; exit 1; }
@@ -147,7 +167,7 @@ if [ "${NGINX_MODE:-host}" = container ]; then
   case "${1:-}" in
     --check) container_mode --check ;;
     "") container_mode ;;
-    --render) render_container_site "$HERE/nginx/fishtape.conf"; exit 0 ;;
+    --render) render_container_all "$HERE/nginx/fishtape.conf" "${NGINX_CONF_DIR:-/nonexistent}"; exit 0 ;;
     *) echo "${1} does not apply in container mode" >&2; exit 2 ;;
   esac
 fi

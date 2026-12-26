@@ -161,6 +161,63 @@ describe('set-env.sh', { skip }, () => {
   });
 });
 
+const containerSkip = (process.platform === 'win32' && !process.env.MSYSTEM)
+  || spawnSync('bash', ['-c', 'command -v gawk cmp comm mktemp'], { encoding: 'utf8' }).status !== 0
+  ? 'needs bash with gawk, cmp and comm (Linux, or Git Bash on Windows)' : false;
+
+describe('install-nginx.sh in container mode keeps the other apps of a shared nginx', { skip: containerSkip }, () => {
+  let sb, script, conf, env;
+  const live = () => readFileSync(join(sb.dir, 'conf/run-fishtape.conf'), 'utf8');
+  const install = (...args) => sb.run([script, ...args], { env });
+  const OTHER = '\n# another app\nserver {\n    listen 127.0.0.1:8443;\n    server_name app.other.example hq.other.example;\n    location / { return 404; }\n}\n';
+  before(() => {
+    sb = sandbox();
+    const here = join(sb.dir, 'deploy/production');
+    script = sb.place('deploy/production/install-nginx.sh', join(here, 'install-nginx.sh'), [['/var/lib/', `${sb.posix}/var/lib/`]]).replace(/\\/g, '/');
+    cpSync(join(ROOT, 'deploy/production/nginx'), join(here, 'nginx'), { recursive: true });
+    conf = `${sb.posix}/conf`;
+    mkdirSync(join(sb.dir, 'conf/run/snippets'), { recursive: true });
+    sb.stub('chown', 'exit 0');
+    // The container sees the files of conf/ at its own mount points.
+    sb.stub('docker', `case "$*" in
+      *"cat /etc/nginx/fishtape.conf"|*"nginx -T") cat "$SANDBOX/conf/run-fishtape.conf" ;;
+      *"cat /etc/nginx/snippets/"*) f="\${*: -1}"; cat "$SANDBOX/conf/run/snippets/\${f##*/}" ;;
+      inspect*) echo true ;;
+      *) : ;;
+    esac`);
+    env = { NGINX_MODE: 'container', NGINX_CONTAINER: 'ctr', NGINX_CONF_DIR: conf };
+  });
+  after(() => sb?.cleanup());
+
+  test('a config that would drop a site being served is refused and nothing is changed', () => {
+    const first = install();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(install('--check').status, 0);
+    const before = live() + OTHER;
+    writeFileSync(join(sb.dir, 'conf/run-fishtape.conf'), before);
+    const r = install();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /refusing: the new config no longer serves: app\.other\.example hq\.other\.example/);
+    assert.equal(live(), before);
+  });
+
+  test('extra.d/*.conf is appended as it is, on every install, and --check knows it', () => {
+    mkdirSync(join(sb.dir, 'conf/extra.d'));
+    writeFileSync(join(sb.dir, 'conf/extra.d/other.conf'), OTHER);
+    const r = install();
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(live().endsWith(OTHER));
+    assert.match(live(), /server_name app\.fishtapehq\.com;/);
+    assert.equal(install('--check').status, 0);
+    assert.equal(install().status, 0);
+    assert.equal(live().split('# another app').length, 2, 'once, not once per install');
+  });
+
+  test('old images are tidied by commit tag only, so another app keeps its own', () => {
+    for (const e of ['production', 'staging']) assert.match(src(`deploy/${e}/update.sh`), /grep -xE '\[0-9a-f\]\{40\}' \| tail/);
+  });
+});
+
 describe('install-nginx.sh --check (update.sh installs whenever it fails)', { skip }, () => {
   let sb;
   before(() => {

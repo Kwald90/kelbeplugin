@@ -259,7 +259,7 @@ record success "deployed$NOTE"
 
 # Keep the newest $KEEP_IMAGES builds, and always the current and previous ones.
 { docker image ls "$IMAGE_REPO" --format '{{.CreatedAt}}\t{{.Tag}}' | sort -r | cut -f2 \
-    | grep -vx current | tail -n +"$(( KEEP_IMAGES + 1 ))" \
+    | grep -xE '[0-9a-f]{40}' | tail -n +"$(( KEEP_IMAGES + 1 ))" \
     | while IFS= read -r tag; do
         if [ "$tag" != "$TARGET" ] && [ "$tag" != "$PREV_TAG" ]; then docker image rm "$IMAGE_REPO:$tag" >/dev/null 2>&1 || true; fi
       done; } || true
