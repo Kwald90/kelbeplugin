@@ -61,7 +61,11 @@ render_container_site() { # src -> stdout
   # https name they used. (sed, not gawk's gensub: mawk on Debian and Ubuntu has none.)
 }
 # The rendered site, then the box's own extra.d/*.conf in name order.
+# The front door is the only thing that can reach 127.0.0.1:8443, and it adds the visitor's address to
+# X-Forwarded-For. Without these two lines every visitor is 127.0.0.1: one rate limit and one sign-in
+# lockout for everybody.
 render_container_all() { # src conf_dir -> stdout
+  printf 'set_real_ip_from 127.0.0.1;\nreal_ip_header X-Forwarded-For;\n'
   render_container_site "$1"
   local f
   for f in "$2"/extra.d/*.conf; do if [ -f "$f" ]; then cat "$f"; fi; done

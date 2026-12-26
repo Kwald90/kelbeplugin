@@ -193,6 +193,7 @@ describe('install-nginx.sh in container mode keeps the other apps of a shared ng
     const first = install();
     assert.equal(first.status, 0, first.stderr);
     assert.equal(install('--check').status, 0);
+    assert.ok(live().startsWith('set_real_ip_from 127.0.0.1;\nreal_ip_header X-Forwarded-For;\n'), 'the visitor\'s own address, not the front door\'s');
     const before = live() + OTHER;
     writeFileSync(join(sb.dir, 'conf/run-fishtape.conf'), before);
     const r = install();

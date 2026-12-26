@@ -83,7 +83,7 @@ sudo sed -i -E \
   -e 's#^PUBLIC_ORIGIN=.*#PUBLIC_ORIGIN=https://app.fishtapehq.com#' \
   -e 's#^CORS_ORIGINS=.*#CORS_ORIGINS=https://app.fishtapehq.com,https://fishtapehq.com,https://hq.fishtapehq.com,capacitor://localhost#' \
   -e 's#^TRIAL_DAYS=.*#TRIAL_DAYS=14#' \
-  -e 's#^HQ_NOTIFY_EMAIL=.*#HQ_NOTIFY_EMAIL=info@tgelectrical.ca#' .env
+  -e 's#^HQ_NOTIFY_EMAIL=.*#HQ_NOTIFY_EMAIL=you@example.com#' .env
 sudo grep -E '^(PUBLIC_ORIGIN|CORS_ORIGINS|TRIAL_DAYS|HQ_NOTIFY_EMAIL)=' .env
 ```
 
@@ -143,8 +143,8 @@ from `/var/www/certbot` and 404 for everything else. No other site changes.
 ### 5. Certificate
 
 ```bash
-sudo /srv/fishtape/repo/deploy/production/issue-cert.sh --dry-run --email info@tgelectrical.ca   # rehearsal (Let's Encrypt staging)
-sudo /srv/fishtape/repo/deploy/production/issue-cert.sh --email info@tgelectrical.ca
+sudo /srv/fishtape/repo/deploy/production/issue-cert.sh --dry-run --email you@example.com   # rehearsal (Let's Encrypt staging)
+sudo /srv/fishtape/repo/deploy/production/issue-cert.sh --email you@example.com
 ```
 
 `issue-cert.sh` keeps only the names whose A record is this box (and whose AAAA, if any, is too),
@@ -254,7 +254,7 @@ errors.
 ### 10. First company and HQ admin
 
 Production has no seed. TG Electrical's owner and the first HQ admin are the same account,
-`info@tgelectrical.ca`: create the company first, then give that account the HQ role.
+`you@example.com`: create the company first, then give that account the HQ role.
 
 The tools run inside the running `api` container with `docker compose exec` (the output of an exec
 never reaches the container logs). A secret is printed only to a terminal; otherwise the tool
@@ -266,13 +266,13 @@ cd /srv/fishtape/repo/deploy/production
 # a) The company and its owner. Prints a generated password once.
 #    Kelvin, in an interactive terminal:
 sudo docker compose exec api node src/cli/create-tenant.js \
-  --name "TG Electrical" --email info@tgelectrical.ca --owner "Kelvin Waldner" --province AB
+  --name "TG Electrical" --email you@example.com --owner "Kelvin Waldner" --province AB
 #    or, when the lead runs it over non-interactive SSH, into a root-only file Kelvin reads later:
-sudo sh -c 'umask 077; cd /srv/fishtape/repo/deploy/production && docker compose exec -T api node src/cli/create-tenant.js --name "TG Electrical" --email info@tgelectrical.ca --owner "Kelvin Waldner" --province AB --secret-to-stdout > /root/fishtape-first-signin.txt'
+sudo sh -c 'umask 077; cd /srv/fishtape/repo/deploy/production && docker compose exec -T api node src/cli/create-tenant.js --name "TG Electrical" --email you@example.com --owner "Kelvin Waldner" --province AB --secret-to-stdout > /root/fishtape-first-signin.txt'
 #    (Kelvin: sudo cat /root/fishtape-first-signin.txt && sudo shred -u /root/fishtape-first-signin.txt)
 
 # b) The same account becomes the HQ admin. Prints nothing secret.
-sudo docker compose exec -T api node src/cli/create-hq-admin.js --email info@tgelectrical.ca --promote
+sudo docker compose exec -T api node src/cli/create-hq-admin.js --email you@example.com --promote
 ```
 
 Then Kelvin signs in at https://app.fishtapehq.com with that password, changes it, and sets up

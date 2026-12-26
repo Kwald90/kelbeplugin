@@ -574,7 +574,7 @@ function renderMail(root, ctx) {
       fields: [
         { label: 'Name', name: 'name', value: mb?.name || '', required: true },
         { label: 'Address (receives mail)', name: 'address', type: 'email', value: mb?.address || '', required: true, placeholder: 'support@inbox.fishtapehq.com' },
-        { label: 'Aliases (forwarded addresses, comma separated)', name: 'aliases', value: (mb?.aliases || []).join(', '), placeholder: 'info@tgelectrical.ca', span: true },
+        { label: 'Aliases (forwarded addresses, comma separated)', name: 'aliases', value: (mb?.aliases || []).join(', '), placeholder: 'info@example.com', span: true },
         { label: 'Sender name', name: 'fromName', value: mb?.fromName || '' },
         { label: 'Sender address (authenticated domain)', name: 'fromAddress', type: 'email', value: mb?.fromAddress || '', placeholder: 'support@fishtapehq.com' },
         { label: 'Default mailbox (unknown addresses land here)', name: 'isDefault', type: 'checkbox', value: Boolean(mb?.isDefault) },
