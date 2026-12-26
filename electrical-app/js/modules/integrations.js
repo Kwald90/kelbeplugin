@@ -17,8 +17,8 @@ import { apiFetch } from '../session.js';
 import { confirmSend } from '../lib/doc-view.js';
 
 const PLUG = '<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 01-12 0z"/><path d="M12 17v5"/>';
-const ICONS = { stripe: 'dollar', resend: 'mail', sendgrid: 'send', twilio: 'phone', facebook: 'funnel', anthropic: 'zap' };
-const GUIDE_LABEL = { stripe: 'Stripe', resend: 'Resend (email)', sendgrid: 'SendGrid (email)', twilio: 'Twilio (texts)', facebook: 'Facebook Lead Ads', anthropic: 'Anthropic (Claude)', quickbooks: 'QuickBooks Online' };
+const ICONS = { stripe: 'dollar', resend: 'mail', sendgrid: 'send', twilio: 'phone', facebook: 'funnel', anthropic: 'zap', openai: 'zap', gemini: 'zap' };
+const GUIDE_LABEL = { stripe: 'Stripe', resend: 'Resend (email)', sendgrid: 'SendGrid (email)', twilio: 'Twilio (texts)', facebook: 'Facebook Lead Ads', anthropic: 'Anthropic (Claude)', openai: 'OpenAI (ChatGPT)', gemini: 'Google Gemini', quickbooks: 'QuickBooks Online' };
 // VERIFY with Kelvin: where "Ask us to set this up" requests should go.
 export const SETUP_EMAIL = 'setup@fishtapehq.com';
 
@@ -97,7 +97,7 @@ async function copy(text) {
 //   A list of your accounts (QuickBooks first); tap one to open its sheet: the keys, the
 //   connection test, the webhook to copy, the setup guide and "Ask us to set this up".
 
-const TONES = { stripe: 'purple', resend: 'blue', sendgrid: 'blue', twilio: 'red', facebook: 'blue', anthropic: 'orange' };
+const TONES = { stripe: 'purple', resend: 'blue', sendgrid: 'blue', twilio: 'red', facebook: 'blue', anthropic: 'orange', openai: 'green', gemini: 'blue' };
 
 function statusBadge(c) {
   if (!c.entitled) return UI.badge(`${c.planName || 'Upgrade'} plan`, 'neutral');

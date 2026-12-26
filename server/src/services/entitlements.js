@@ -121,8 +121,10 @@ export const COLLECTION_FEATURES = {
   locationPoints: ['time'],
   locationConsents: ['time'],
   // Purchasing (Pro): suppliers, bills and receipts, purchase orders.
-  vendors: ['purchasing'],
-  bills: ['purchasing'],
+  // Parts & prices (every plan for now) files supplier invoices as bills too.
+  vendors: ['purchasing', 'parts'],
+  bills: ['purchasing', 'parts'],
+  priceHistory: ['parts'],
   purchaseOrders: ['purchasing'],
   // Release 1 (docs/releases/r1-get-paid.md 2.2, 2.11): cost codes, company rules, signatures and
   // equipment are in every plan; payroll runs belong to the time clock; field tickets to their module.

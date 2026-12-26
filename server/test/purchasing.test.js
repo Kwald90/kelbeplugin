@@ -85,7 +85,8 @@ describe('the registry and migration 0151', () => {
     for (const c of PURCHASING) {
       const d = collectionDef(c);
       assert.deepEqual([d.read, d.write, d.portal, d.migration], [['invoices'], ['invoices'], null, '0151'], c);
-      assert.deepEqual(COLLECTION_FEATURES[c], ['purchasing'], c);
+      // Parts & prices files supplier invoices as bills, so it opens suppliers and bills too; never orders.
+      assert.deepEqual(COLLECTION_FEATURES[c], c === 'purchaseOrders' ? ['purchasing'] : ['purchasing', 'parts'], c);
     }
     assert.equal(collectionDef('bills').maxBytes, 3 * 1024 * 1024);
     assert.deepEqual(collectionDef('bills').gen.map((g) => g.col), ['vendor_id', 'job_id', 'status', 'day', 'purchase_order_id']);
@@ -255,6 +256,10 @@ describe('field crews, foremen and other companies never see costs', { skip }, (
 describe('the Purchasing switch and the plan', { skip }, () => {
   test('switch off: writes refused with module_turned_off (people, sync, API keys); reads still work', async () => {
     await setModules(A.token, { purchasing: false });
+    // Parts & prices alone still files bills; purchase orders stay shut.
+    assert.equal((await call(app, { method: 'POST', url: '/api/v1/vendors', token: office.token, body: { id: 'v-parts-only', name: 'Parts Only Supply' } })).status, 201);
+    assert.equal((await call(app, { method: 'PATCH', url: '/api/v1/purchaseOrders/po-1', token: keyA, body: { status: 'closed' } })).body.error.code, 'module_turned_off');
+    await setModules(A.token, { purchasing: false, parts: false });
     const r = await call(app, { method: 'POST', url: '/api/v1/vendors', token: office.token, body: { name: 'Westburne' } });
     assert.equal(r.status, 403);
     assert.equal(r.body.error.code, 'module_turned_off');
@@ -264,12 +269,12 @@ describe('the Purchasing switch and the plan', { skip }, () => {
     assert.equal((await call(app, { method: 'PATCH', url: '/api/v1/purchaseOrders/po-1', token: keyA, body: { status: 'closed' } })).body.error.code, 'module_turned_off');
     assert.equal((await call(app, { url: '/api/v1/bills/bill-1', token: office.token })).status, 200, 'reads stay open');
     assert.ok((await call(app, { url: '/api/v1/vendors', token: office.token })).body.data.length >= 1);
-    await setModules(A.token, { purchasing: true });
+    await setModules(A.token, { purchasing: true, parts: true });
     assert.equal((await call(app, { method: 'POST', url: '/api/v1/vendors', token: office.token, body: { id: 'v-west', name: 'Westburne' } })).status, 201);
   });
 
   test('purchasing taken out of the plan: writes refused with feature_not_in_plan, reads still work', async () => {
-    await t.superPool.query(`UPDATE tenants SET plan_overrides = '{"purchasing": false}' WHERE id = $1`, [A.tenantId]);
+    await t.superPool.query(`UPDATE tenants SET plan_overrides = '{"purchasing": false, "parts": false}' WHERE id = $1`, [A.tenantId]);
     try {
       for (const c of PURCHASING) {
         const r = await call(app, { method: 'POST', url: `/api/v1/${c}`, token: office.token, body: c === 'vendors' ? { name: 'Anixter' } : c === 'bills' ? billRec() : poRec() });
@@ -285,11 +290,12 @@ describe('the Purchasing switch and the plan', { skip }, () => {
     }
   });
 
-  test('Starter has no purchasing; Pro does (plans.js, W1)', { skip: skip || (!Object.hasOwn(FEATURE_PLAN, 'purchasing') && 'waits for plans.js purchasing (W1)') }, async () => {
+  test('Starter has no purchase orders, and files bills through Parts & prices; Pro has both (plans.js, W1)', { skip: skip || (!Object.hasOwn(FEATURE_PLAN, 'purchasing') && 'waits for plans.js purchasing (W1)') }, async () => {
     try {
       await t.superPool.query("UPDATE tenants SET plan = 'starter' WHERE id = $1", [A.tenantId]);
-      const r = await call(app, { method: 'POST', url: '/api/v1/bills', token: office.token, body: billRec() });
+      const r = await call(app, { method: 'POST', url: '/api/v1/purchaseOrders', token: office.token, body: poRec() });
       assert.equal(r.body.error?.code, 'feature_not_in_plan');
+      assert.equal((await call(app, { method: 'POST', url: '/api/v1/bills', token: office.token, body: billRec({ id: 'bill-starter' }) })).status, 201, 'supplier invoices are in every plan');
       await t.superPool.query("UPDATE tenants SET plan = 'pro' WHERE id = $1", [A.tenantId]);
       assert.equal((await call(app, { method: 'POST', url: '/api/v1/bills', token: office.token, body: billRec({ id: 'bill-pro' }) })).status, 201);
     } finally {

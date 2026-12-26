@@ -97,7 +97,7 @@ describe('connecting keys', { skip }, () => {
   test('the screen lists every provider, not connected, with webhook URLs and guides', async () => {
     const r = await call(app, { url: '/api/v1/integrations', token: A.token });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.data.map((c) => c.provider), ['stripe', 'resend', 'sendgrid', 'twilio', 'facebook', 'anthropic']);
+    assert.deepEqual(r.body.data.map((c) => c.provider), ['stripe', 'resend', 'sendgrid', 'twilio', 'facebook', 'anthropic', 'openai', 'gemini']);
     for (const c of r.body.data) { assert.equal(c.status, 'not_connected'); assert.equal(c.entitled, true); assert.equal(c.guide, `guides/${c.provider}.md`); }
     assert.equal(r.body.data[0].webhookUrl, `${ORIGIN}/api/v1/webhooks/stripe/${A.tenantId}`);
     assert.equal(r.headers['cache-control'], 'no-store');
@@ -173,10 +173,12 @@ describe('connecting keys', { skip }, () => {
   test('plans: Starter cannot connect Pro/Business integrations, but can always disconnect', async () => {
     await t.superPool.query("UPDATE tenants SET plan = 'starter' WHERE id = $1", [B.tenantId]);
     const list = (await call(app, { url: '/api/v1/integrations', token: B.token })).body.data;
-    assert.ok(list.every((c) => c.entitled === false));
+    // A company's own AI account (reading scanned supplier invoices) is in every plan; the rest are not.
+    const ownAi = ['anthropic', 'openai', 'gemini'];
+    assert.deepEqual(list.filter((c) => c.entitled).map((c) => c.provider), ownAi);
     assert.equal(list.find((c) => c.provider === 'stripe').planName, 'Fully Loaded');
     assert.equal(list.find((c) => c.provider === 'twilio').plan, 'business');
-    for (const p of ['stripe', 'resend', 'twilio', 'facebook', 'anthropic']) {
+    for (const p of ['stripe', 'resend', 'twilio', 'facebook']) {
       const r = await put(B, p, { secrets: {} });
       assert.equal(r.status, 403, p);
       assert.equal(r.body.error.code, 'feature_not_in_plan');

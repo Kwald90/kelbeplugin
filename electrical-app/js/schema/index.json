@@ -69,6 +69,7 @@
     "procurementItems": "./procurementItems.json",
     "serviceMemberships": "./serviceMemberships.json",
     "measurements": "./measurements.json",
+    "priceHistory": "./priceHistory.json",
     "photoRequirements": "./photoRequirements.json"
   }
 }

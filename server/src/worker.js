@@ -26,6 +26,7 @@ import { createWalkthroughMediaHandlers } from './services/walkthrough-media.js'
 import { createFilesHandlers, scheduleFilesJobs } from './services/files-jobs.js';
 import { LOCATION_HANDLERS, scheduleLocationJobs } from './services/location.js';
 import { createSupplierMailHandlers } from './services/supplier-mail.js';
+import { autoReadPicture } from './services/invoice-ai.js';
 import { mailSettings } from './email/config.js';
 import { createMailStore } from './email/storage.js';
 import { registerAmountDueAdjuster } from './integrations/payments.js';
@@ -51,17 +52,18 @@ async function main() {
   await overlayPlatformSecrets(db, sealer);
   // With db, refused system writes are recorded in sync_rejections (r1-get-paid.md 2.6).
   const records = createRecords({ validator: createValidator(), config, db });
+  const mailStore = createMailStore(mailSettings(config));
+  const log = (level, msg, extra = {}) => process.stdout.write(JSON.stringify({ level, time: Date.now(), workerId, msg, ...extra }) + '\n');
   // The QuickBooks alerts run in the general pool: they watch the QuickBooks pool and must not wait in it.
   const handlers = { ...HANDLERS, ...createAiHandlers({ config }), ...createNotificationHandlers({ config }), ...createMaterialHandlers({ config }), ...createWalkthroughMediaHandlers({ config, sealer }), ...createFilesHandlers({ config }), ...QBO_ALERT_HANDLERS, ...createPlatformEmailHandlers({ sealer }),
     // Supplier invoices by email: read the PDF, file the bill, bill the supplier stop to the PO's job.
-    ...createSupplierMailHandlers({ records, store: createMailStore(mailSettings(config)) }) };
+    ...createSupplierMailHandlers({ records, store: mailStore, readPicture: autoReadPicture({ sealer, store: mailStore, config, log: (m) => log('warn', m) }) }) };
   const qboHandlers = {
     ...createQboHandlers({ sealer, config, records, workerId }),
     ...createQboPlatformHandlers({ sealer, config }),
   };
   // The QuickBooks amount-due adjustment (docs/integrations/quickbooks.md 4.9), for invoice statuses set here.
   if (config.qbo?.enabled) registerAmountDueAdjuster(amountDueAdjustment);
-  const log = (level, msg, extra = {}) => process.stdout.write(JSON.stringify({ level, time: Date.now(), workerId, msg, ...extra }) + '\n');
   const jobLog = { info: (m) => log('info', m), error: (m) => log('error', m) };
   let stopping = false;
   let lastHousekeeping = 0;

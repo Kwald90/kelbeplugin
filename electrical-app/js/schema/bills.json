@@ -261,6 +261,45 @@
                 "pattern": "^(\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})?)?)?$"
               }
             }
+          },
+          "price": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -1000000000,
+            "maximum": 1000000000,
+            "description": "The price as printed, in dollars, for `per` units (62.50 per 100). unitCents is rounded; amountCents is what was charged."
+          },
+          "per": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "enum": [
+              1,
+              10,
+              100,
+              1000,
+              null
+            ],
+            "description": "How many units the printed price is for: E = 1, C = 100, M = 1000."
+          },
+          "mfrNo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 60,
+            "description": "The maker's part number, when the supplier prints one."
+          },
+          "upc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20,
+            "description": "The barcode number, when the supplier prints one."
           }
         }
       }
@@ -427,11 +466,14 @@
         "object",
         "null"
       ],
-      "description": "Where the bill came from when Fishtape made it: kind 'email' is a supplier invoice emailed to the company's address (docs/office/supplier-email.md).",
+      "description": "Where the bill came from when Fishtape made it: 'email' is a supplier invoice emailed to the company's address (docs/office/supplier-email.md); 'upload', 'scan' and 'folder' came in through Parts & prices (docs/office/supplier-invoices.md).",
       "properties": {
         "kind": {
           "enum": [
             "email",
+            "upload",
+            "scan",
+            "folder",
             null
           ]
         },
@@ -469,6 +511,14 @@
             "null"
           ],
           "maxLength": 40
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200,
+          "description": "The file's name."
         }
       }
     }

@@ -23,6 +23,7 @@ export const COLLECTIONS = [
   'drawingRevisions', 'procurementItems',
   'serviceMemberships', 'measurements',
   'photoRequirements',
+  'priceHistory',
 ];
 
 /** auditLog is not a table: it is a view over audit_events (append-only, server-written). */
@@ -281,6 +282,12 @@ const DEFS = {
   photoRequirements: {
     table: 'photo_requirements', gen: [JOB, STATUS], read: ['jobs', 'today'], write: ['jobs'], managerWrite: true,
     portal: null, maxBytes: 32 * KB, migration: '0187',
+  },
+  // Past purchases brought in from a spreadsheet (migration 0193, docs/modules/parts.md): prices only.
+  // Never a bill, never in the books, never sent to QuickBooks. Money, so office only like bills.
+  priceHistory: {
+    table: 'price_history', gen: [g('batch_id', 'batchId')], read: ['invoices'], write: ['invoices'],
+    portal: null, maxBytes: 256 * KB, migration: '0193',
   },
 };
 

@@ -1,0 +1,132 @@
+// Checking a supplier invoice before it is filed (docs/office/supplier-invoices.md): the reading the
+// server made, as something a person edits, and the arithmetic that says whether it holds together.
+//
+//   draftFrom(detail)              the server's reading -> an editable draft
+//   check(draft)                   { linesCents, openCents, addsUp, open: [codes], doubtful }
+//   editLine(line, patch)          one line after an edit; the line total follows quantity and price
+//   readingBody(draft)             the draft -> the body of PUT /supplier-invoices/:id/reading
+//   openText(code, draft)          what a person has to do about each open question
+//   suggestJobFor / applyJob       one job for the whole invoice, or for some of its lines
+//
+// Pure: no DOM, no network.
+import { checkTotals } from './supplier-mail.js';
+
+const has = (v) => v !== null && v !== undefined && v !== '';
+const PERS = [1, 10, 100, 1000];
+export const PER_LABEL = { 1: 'each', 10: 'per 10', 100: 'per 100 (C)', 1000: 'per 1000 (M)' };
+export const TAX_KINDS = ['GST', 'PST', 'RST', 'HST', 'QST'];
+
+let seq = 0;
+const key = () => `l${++seq}`;
+
+/** The server's detail (GET /supplier-mail/:id) as a draft to edit. Lines get a local `key`. */
+export function draftFrom(d) {
+  return {
+    vendorId: d.vendorId || null, supplier: d.supplier || null, branch: d.branch || null, number: d.invoiceNumber || null, orderNumber: d.orderNumber || null,
+    po: d.po || null, date: d.date || null, credit: Boolean(d.credit), paid: Boolean(d.paid), paidWith: d.paidWith || null,
+    subtotalCents: d.subtotalCents ?? null, totalCents: d.totalCents ?? null,
+    taxes: (d.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), charges: (d.charges || []).map((c) => ({ label: c.label, cents: c.cents })),
+    lines: (d.lines || []).map((l) => ({ ...l, key: key(), flags: l.flags || [] })),
+  };
+}
+
+export const newLine = () => ({ key: key(), qty: 1, uom: 'EA', partNo: null, description: '', price: null, per: 1, amountCents: 0, checked: true, flags: [], itemId: null, jobId: null, costType: 'material' });
+
+/** Quantity x price, in cents, or null when one is missing. */
+export function lineMath(l) {
+  if (!has(l.qty) || !has(l.price)) return null;
+  const c = (Number(l.qty) * Number(l.price) * 100 * (1 - Math.abs(Number(l.discountPct) || 0) / 100)) / (PERS.includes(l.per) ? l.per : 1);
+  return Number.isFinite(c) ? Math.round(c) : null;
+}
+
+/** Does the line's total follow from its quantity and price (to the cent, allowing a rounded price)? */
+export function lineHolds(l) {
+  const c = lineMath(l);
+  if (c == null) return false;
+  const dec = (String(l.price).split('.')[1] || '').length;
+  const slack = Math.max(1, (Math.abs(Number(l.qty)) * 50 * 10 ** -Math.max(2, dec)) / (l.per || 1));
+  return Math.abs(c - l.amountCents) <= slack + 1e-6;
+}
+
+/**
+ * A line after an edit. Changing the quantity, price or price unit moves the line total; typing the
+ * total keeps it as typed. Either way the line is checked again.
+ */
+export function editLine(line, patch) {
+  const next = { ...line, ...patch };
+  if (!('amountCents' in patch) && ['qty', 'price', 'per', 'discountPct'].some((k) => k in patch)) {
+    const c = lineMath(next);
+    if (c != null) next.amountCents = c;
+  }
+  if (['qty', 'price', 'per', 'discountPct', 'amountCents'].some((k) => k in patch)) {
+    next.checked = lineHolds(next);
+    next.flags = next.checked ? [] : ['math'];
+  }
+  if (patch.checked === true) next.flags = [];
+  return next;
+}
+
+/** What is still open, worked out the way the server does (services/supplier-mail.js openQuestions). */
+export function check(draft) {
+  const t = { lines: draft.lines, taxes: draft.taxes, charges: draft.charges, subtotalCents: draft.subtotalCents, totalCents: draft.totalCents, warnings: [] };
+  checkTotals(t);
+  const doubtful = draft.lines.filter((l) => l.checked === false);
+  const open = [];
+  if (!draft.vendorId && !draft.supplier) open.push('supplier');
+  if (!draft.number && !draft.orderNumber) open.push('number');
+  if (!draft.date) open.push('date');
+  if (!draft.lines.length) open.push('lines');
+  if (doubtful.length && !t.addsUp) open.push('check');
+  if (!t.addsUp) open.push('totals');
+  const taxCents = draft.taxes.reduce((s, x) => s + x.cents, 0);
+  const extra = t.chargesCents || draft.charges.reduce((s, x) => s + x.cents, 0);
+  // How far the lines, charges and taxes are from the printed total.
+  const openCents = draft.totalCents == null ? null : draft.totalCents - t.linesCents - taxCents - (t.addsUp ? t.chargesCents : extra);
+  return { linesCents: t.linesCents, taxCents, chargesCents: t.chargesCents, addsUp: t.addsUp, linesMatchSubtotal: t.linesMatchSubtotal, open, openCents, doubtful: doubtful.length };
+}
+
+/** What to do about an open question, in a few words. */
+export function openText(code, draft, c = check(draft)) {
+  switch (code) {
+    case 'supplier': return 'Pick the supplier';
+    case 'number': return 'Type the invoice number';
+    case 'date': return 'Set the invoice date';
+    case 'lines': return 'Add what was bought';
+    case 'check': return c.doubtful === 1 ? 'Check the marked line' : `Check the ${c.doubtful} marked lines`;
+    case 'totals': return draft.totalCents == null ? 'Type the total' : 'The amounts don’t add up';
+    case 'credit': return 'This is a credit: check the amounts are negative';
+    default: return 'Check this invoice';
+  }
+}
+
+const str = (v, n) => { const s = String(v ?? '').trim().slice(0, n); return s || null; };
+
+/** The draft as the server takes it. Blank lines are left out. */
+export function readingBody(draft) {
+  return {
+    vendorId: draft.vendorId || null, supplier: str(draft.supplier, 100), branch: str(draft.branch, 80), number: str(draft.number, 40), orderNumber: str(draft.orderNumber, 40), po: str(draft.po, 80),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(draft.date || '') ? draft.date : null, credit: Boolean(draft.credit), paid: Boolean(draft.paid), paidWith: draft.paid ? draft.paidWith || null : null,
+    subtotalCents: draft.subtotalCents ?? null, totalCents: draft.totalCents ?? null,
+    taxes: draft.taxes.filter((t) => t.cents).slice(0, 4).map((t) => ({ id: t.id, label: str(t.label, 40) || t.id, cents: t.cents })),
+    charges: draft.charges.filter((c) => c.cents).slice(0, 10).map((c) => ({ label: str(c.label, 60) || 'Charge', cents: c.cents })),
+    lines: draft.lines.filter((l) => str(l.description, 300) || str(l.partNo, 40) || l.amountCents).slice(0, 200).map((l) => ({
+      qty: Number(l.qty) || 0, uom: str(l.uom, 8), partNo: str(l.partNo, 40), description: str(l.description, 300), price: has(l.price) ? Number(l.price) : null, per: PERS.includes(l.per) ? l.per : null, amountCents: Math.round(Number(l.amountCents) || 0),
+      ...(str(l.mfrNo, 60) ? { mfrNo: str(l.mfrNo, 60) } : {}), ...(str(l.upc, 20) ? { upc: str(l.upc, 20) } : {}), ...(l.discountPct ? { discountPct: Number(l.discountPct) } : {}),
+      itemId: l.itemId || null, jobId: l.jobId || null, costType: l.costType || 'material', checked: l.checked !== false, flags: (l.flags || []).slice(0, 5).map((f) => String(f).slice(0, 20)),
+    })),
+  };
+}
+
+/** The job on some lines (keys), or all of them. */
+export const applyJob = (lines, jobId, keys = null) => lines.map((l) => (!keys || keys.has(l.key) ? { ...l, jobId: jobId || null } : l));
+
+/** Where the money of a draft goes: [{ jobId, cents, lines }], biggest first. `jobId` null is stock and shop. */
+export function byJob(lines, invoiceJobId = null) {
+  const m = new Map();
+  for (const l of lines) {
+    const j = l.jobId || invoiceJobId || null;
+    const r = m.get(j) || { jobId: j, cents: 0, lines: 0 };
+    r.cents += l.amountCents || 0; r.lines++; m.set(j, r);
+  }
+  return [...m.values()].sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents));
+}

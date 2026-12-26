@@ -55,6 +55,7 @@ export const SWITCHES = [
   { id: 'pricebook', group: 'money', label: 'Price book', desc: 'Your items with cost and sell prices.', modules: [], core: true },
   { id: 'inventory', group: 'money', label: 'Stock', desc: 'Stock in the shop and vans, and what moved where.', modules: [] },
   { id: 'pricelists', group: 'money', label: 'Supplier price lists', desc: 'Import a distributor price file (EECOL, Westburne) to update your price-book costs.', modules: ['pricelists'], core: true },
+  { id: 'parts', group: 'money', label: 'Parts & prices', desc: 'Drop in any supplier’s invoice: it is split into parts, with every price you paid and the job each part went to.', modules: ['parts'], core: true },
   { id: 'purchasing', group: 'money', label: 'Purchasing', desc: 'Suppliers, bills, receipts and purchase orders.', modules: ['purchasing'] },
   { id: 'reports', group: 'money', label: 'Job costing and reports', desc: 'Job profit, truck rates, break-even, RST self-assessment and WIP.', modules: ['reports'], core: true },
   { id: 'monthend', group: 'money', label: 'Month-end', desc: 'The month-end cutoff export for your accountant and inventory valuation.', modules: ['monthend'] },
@@ -201,8 +202,9 @@ export const COLLECTION_SWITCHES = {
   materialRequests: ['materials'],
   locationPoints: ['time'],
   locationConsents: ['time'],
-  vendors: ['purchasing'],
-  bills: ['purchasing'],
+  vendors: ['purchasing', 'parts'],
+  priceHistory: ['parts'],
+  bills: ['purchasing', 'parts'],
   purchaseOrders: ['purchasing'],
   // Release 1 (docs/releases/r1-get-paid.md 2.2). Cost codes, company rules and signatures are shared
   // by many screens and always writable.

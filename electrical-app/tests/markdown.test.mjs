@@ -102,7 +102,7 @@ test('URL rules', () => {
 test('every guide renders safely and has the parts a guide needs', () => {
   const dir = new URL('../guides/', import.meta.url);
   const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
-  for (const p of ['stripe', 'resend', 'twilio', 'facebook', 'anthropic']) assert.ok(files.includes(`${p}.md`), `guides/${p}.md`);
+  for (const p of ['stripe', 'resend', 'twilio', 'facebook', 'anthropic', 'openai', 'gemini']) assert.ok(files.includes(`${p}.md`), `guides/${p}.md`);
   for (const f of files) {
     const src = readFileSync(new URL(f, dir), 'utf8');
     const html = md(src, { webhook_url: `${ORIGIN}/api/v1/webhooks/x/y` });

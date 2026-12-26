@@ -1,0 +1,158 @@
+// Supplier invoices from a file, a phone scan or a watched folder (docs/office/supplier-invoices.md).
+//
+//   receiveInvoice   one file -> a row in the same inbox as emailed invoices (supplier_emails), read by the
+//                    same worker job (services/supplier-mail.js). The type comes from the bytes. The same
+//                    file twice is one row. Nothing is filed here: a person checks and files it.
+//   saveReading      a person's corrections, kept as the reading to file
+//   saveLayout       "this column is the price": kept for every later invoice with the same headings
+//   folder keys      a key for the helper that watches a folder on an office computer. Only its SHA-256 is
+//                    stored. It can add invoices to its own company and read nothing back.
+import { createHash, randomBytes } from 'node:crypto';
+import { ApiError, notFound } from '../errors.js';
+import { invoiceFileKind } from '../email/file-kind.js';
+import { ROLE_BY_ID } from '../../../electrical-app/js/lib/invoice-table.js';
+import { appendAudit } from './audit.js';
+import { enqueue } from './queue.js';
+import { MAX_FILE_BYTES, rereadInvoice } from './supplier-mail.js';
+
+export { MAX_FILE_BYTES };
+export const FOLDER_KEY_RE = /^ftf_[A-Za-z0-9_-]{43}$/;
+export const MAX_FOLDER_KEYS = 10;
+const WAITING = ['received', 'needs_job', 'unreadable', 'duplicate'];
+const sha256 = (v) => createHash('sha256').update(v).digest('hex');
+
+export const cleanName = (s) => String(s || '').replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/** Why a file can't be taken, as an error a person can act on. */
+function refuse(kind) {
+  if (kind?.kind === 'heic') return new ApiError(415, 'heic', 'This is an iPhone HEIC photo. Use Scan in the app, or save it as a JPEG or PDF.');
+  if (kind?.kind === 'oldxls') return new ApiError(415, 'old_excel', 'This is an old Excel file (.xls). Open it in Excel, save it as .xlsx, and drop it in again.');
+  return new ApiError(415, 'file_type', 'Drop in a PDF, an Excel or CSV file, or a photo (JPEG or PNG).');
+}
+
+/**
+ * Take in one file. Returns { row, duplicate }.
+ * @param {{ db, store, ctx: { tenantId: string, userId?: string|null }, name: string, bytes: Uint8Array, source: 'upload'|'scan'|'folder',
+ *           perDay: number, folderKeyId?: string|null, audit?: object|null }} o
+ */
+export async function receiveInvoice({ db, store, ctx, name, bytes, source, perDay, folderKeyId = null, audit = null }) {
+  if (!store) throw new ApiError(503, 'files_unavailable', 'File storage is off on this server.');
+  if (!bytes?.byteLength) throw new ApiError(400, 'empty_file', 'That file is empty.');
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new ApiError(413, 'too_large', `That file is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  const file = cleanName(name) || 'invoice';
+  const kind = invoiceFileKind(bytes, file);
+  if (!kind || kind.kind === 'heic' || kind.kind === 'oldxls') throw refuse(kind);
+  const hash = sha256(bytes);
+  const same = (tx) => tx.query("SELECT * FROM supplier_emails WHERE tenant_id = $1 AND file_sha256 = $2 AND status <> 'dismissed'", [tx.tenantId, hash]).then((r) => r.rows[0]);
+  const before = await db.withTenant(ctx, async (tx) => {
+    const dup = await same(tx);
+    if (dup) return dup;
+    const n = (await tx.query("SELECT count(*)::int AS n FROM supplier_emails WHERE tenant_id = $1 AND source <> 'email' AND received_at > now() - interval '1 day'", [tx.tenantId])).rows[0].n;
+    if (n >= perDay) throw new ApiError(429, 'daily_cap', `That is ${perDay} invoices in a day, the most one company can add. The rest can go in tomorrow.`);
+    return null;
+  });
+  if (before) return { row: before, duplicate: true };
+  const saved = await store.save(bytes);
+  try {
+    const out = await db.withTenant(ctx, async (tx) => {
+      const r = await tx.query(
+        `INSERT INTO supplier_emails (tenant_id, subject, sent_at, attachments, status, source, uploaded_by, folder_key_id, file_sha256)
+         VALUES ($1, $2, NULL, $3, 'received', $4, $5, $6, $7)
+         ON CONFLICT (tenant_id, file_sha256) WHERE file_sha256 IS NOT NULL AND status <> 'dismissed' DO NOTHING RETURNING *`,
+        [tx.tenantId, file, JSON.stringify([{ key: saved.key, filename: file, contentType: kind.contentType, size: saved.size, sha256: saved.sha256 }]), source, ctx.userId || null, folderKeyId, hash]);
+      const row = r.rows[0];
+      if (!row) return { row: await same(tx), duplicate: true };
+      await enqueue(tx, { kind: 'supplier_mail_import', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id: row.id }, dedupeKey: `supplier_mail_import:${row.id}`, maxAttempts: 4 });
+      if (audit) await appendAudit(tx, tx.tenantId, { ...audit, action: 'supplier_invoice.added', collection: null, recordId: row.id, summary: `Supplier invoice added from ${{ scan: 'a scan', folder: 'the invoice folder' }[source] || 'a file'}: ${file}`.slice(0, 300) });
+      return { row, duplicate: false };
+    }, { write: true });
+    if (out.duplicate) await store.remove(saved.key).catch(() => {});
+    return out;
+  } catch (e) {
+    await store.remove(saved.key).catch(() => {});
+    throw e;
+  }
+}
+
+async function waitingRow(tx, id) {
+  const row = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
+  if (!row) throw notFound('No such invoice.');
+  if (!WAITING.includes(row.status)) throw new ApiError(409, 'not_waiting', row.status === 'filed' ? 'This invoice is already filed. Change the bill instead.' : 'This invoice was taken off the list.');
+  return row;
+}
+
+/** Keep a person's corrected reading. Ids in it must be this company's own records. */
+export async function saveReading(tx, id, reading) {
+  await waitingRow(tx, id);
+  const check = async (table, ids, what) => {
+    const want = [...new Set(ids.filter(Boolean))];
+    if (!want.length) return;
+    const { rows } = await tx.query(`SELECT id FROM ${table} WHERE tenant_id = $1 AND id = ANY($2) AND deleted_at IS NULL`, [tx.tenantId, want]);
+    if (rows.length !== want.length) throw new ApiError(422, `no_${what}`, `That ${what === 'vendor' ? 'supplier' : what} no longer exists.`);
+  };
+  await check('vendors', [reading.vendorId], 'vendor');
+  await check('jobs', reading.lines.map((l) => l.jobId), 'job');
+  await check('items', reading.lines.map((l) => l.itemId), 'item');
+  await tx.query("UPDATE supplier_emails SET draft = $3, read_by = 'person' WHERE tenant_id = $1 AND id = $2", [tx.tenantId, id, JSON.stringify(reading)]);
+  return rereadInvoice(tx, id);
+}
+
+/** Throw the corrections (or the AI's reading) away and read the file as it is again. */
+export async function resetReading(tx, id) {
+  await waitingRow(tx, id);
+  await tx.query('UPDATE supplier_emails SET draft = NULL, read_by = NULL WHERE tenant_id = $1 AND id = $2', [tx.tenantId, id]);
+  return rereadInvoice(tx, id);
+}
+
+/**
+ * Remember which column is which for this heading, read this invoice again with it, and queue every other
+ * waiting invoice nobody has corrected. Returns { row, others }.
+ */
+export async function saveLayout(tx, p, id, { signature, columns, vendorId = null }) {
+  await waitingRow(tx, id);
+  for (const [head, role] of Object.entries(columns)) if (!head || head.length > 120 || !(role === 'ignore' || Object.hasOwn(ROLE_BY_ID, role))) throw new ApiError(400, 'bad_column', 'One of the columns is not something this can read.');
+  const roles = Object.values(columns);
+  if (!roles.some((r) => r === 'partNo' || r === 'description') || !roles.some((r) => r === 'amount' || r === 'price')) throw new ApiError(422, 'columns_missing', 'Say at least which column is the part number or description, and which is the price or line total.');
+  if (vendorId && !(await tx.query('SELECT 1 FROM vendors WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL', [tx.tenantId, vendorId])).rows.length) throw new ApiError(422, 'no_vendor', 'That supplier no longer exists.');
+  await tx.query(
+    `INSERT INTO supplier_layouts (tenant_id, signature, columns, vendor_id, updated_by) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (tenant_id, signature) DO UPDATE SET columns = EXCLUDED.columns, vendor_id = COALESCE(EXCLUDED.vendor_id, supplier_layouts.vendor_id), updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [tx.tenantId, signature, JSON.stringify(columns), vendorId, p.userId || null]);
+  await tx.query('UPDATE supplier_emails SET draft = NULL, read_by = NULL WHERE tenant_id = $1 AND id = $2', [tx.tenantId, id]);
+  const row = await rereadInvoice(tx, id);
+  const others = (await tx.query("SELECT id FROM supplier_emails WHERE tenant_id = $1 AND id <> $2 AND status IN ('needs_job', 'unreadable') AND draft IS NULL AND jsonb_array_length(tables) > 0 LIMIT 200", [tx.tenantId, id])).rows;
+  for (const o of others) await enqueue(tx, { kind: 'supplier_invoice_reread', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id: o.id }, dedupeKey: `supplier_invoice_reread:${o.id}`, maxAttempts: 3 });
+  return { row, others: others.length };
+}
+
+// ---- folder keys ------------------------------------------------------------------------------------
+
+export const keyView = (r) => ({ id: r.id, name: r.name, hint: r.hint, createdAt: new Date(r.created_at).toISOString(), lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null, files: r.files });
+
+export async function listFolderKeys(tx) {
+  return (await tx.query('SELECT * FROM supplier_folder_keys WHERE tenant_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC', [tx.tenantId])).rows.map(keyView);
+}
+
+/** A new key; the key itself is returned once and never again. */
+export async function createFolderKey(tx, p, name) {
+  const n = (await tx.query('SELECT count(*)::int AS n FROM supplier_folder_keys WHERE tenant_id = $1 AND revoked_at IS NULL', [tx.tenantId])).rows[0].n;
+  if (n >= MAX_FOLDER_KEYS) throw new ApiError(409, 'too_many_keys', `You have ${MAX_FOLDER_KEYS} folder keys. Remove one you no longer use.`);
+  const key = `ftf_${randomBytes(32).toString('base64url')}`;
+  const { rows } = await tx.query('INSERT INTO supplier_folder_keys (tenant_id, name, key_hash, hint, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *', [tx.tenantId, name, sha256(key), `…${key.slice(-4)}`, p.userId || null]);
+  return { ...keyView(rows[0]), key };
+}
+
+export async function revokeFolderKey(tx, id) {
+  const { rows } = await tx.query('UPDATE supplier_folder_keys SET revoked_at = now() WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING *', [tx.tenantId, id]);
+  if (!rows[0]) throw notFound('No such key.');
+  return keyView(rows[0]);
+}
+
+/** The company a key belongs to: { id, tenantId }, or null. No company is set yet, so it goes through the resolver function. */
+export async function folderKeyOwner(db, key) {
+  if (!FOLDER_KEY_RE.test(String(key || ''))) return null;
+  const { rows } = await db.query('SELECT id, tenant_id FROM supplier_folder_key($1)', [sha256(key)]);
+  return rows[0] ? { id: rows[0].id, tenantId: rows[0].tenant_id } : null;
+}
+
+export const touchFolderKey = (tx, id, added) => tx.query('UPDATE supplier_folder_keys SET last_used_at = now(), files = files + $3 WHERE tenant_id = $1 AND id = $2', [tx.tenantId, id, added ? 1 : 0]);

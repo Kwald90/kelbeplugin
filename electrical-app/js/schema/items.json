@@ -138,6 +138,56 @@
       "minimum": 0,
       "maximum": 100000000000,
       "description": "Server: moving average cost (office only). Money in integer cents (CAD)."
+    },
+    "supplierParts": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 100,
+      "description": "This item's part number at each supplier (js/lib/parts.js): how a line on a supplier's invoice is matched to it.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "supplier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "description": "The wholesaler ('eecol', 'westburne'...) or a vendors id."
+          },
+          "vendorId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "partNo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 60
+          },
+          "uom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 8
+          }
+        }
+      }
+    },
+    "mergedInto": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128,
+      "description": "This item is the same part as another one (items id). Its history is shown there."
     }
   },
   "additionalProperties": true

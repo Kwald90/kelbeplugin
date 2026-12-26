@@ -46,6 +46,7 @@ export const COLLECTIONS = [
   'drawingRevisions', 'procurementItems',
   'serviceMemberships', 'measurements',
   'photoRequirements',
+  'priceHistory',
 ];
 
 export const DEFAULT_SETTINGS = {

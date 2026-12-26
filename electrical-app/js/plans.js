@@ -46,6 +46,10 @@ export const FEATURE_PLAN = {
   dashboard: 'starter', settings: 'starter', billing: 'starter', help: 'starter',
   onboarding: 'starter', import: 'starter', notifications: 'starter',
   today: 'starter',
+  // Supplier invoices, parts and prices: on every plan until its price is decided.
+  parts: 'starter',
+  // Connecting your own Claude, ChatGPT or Gemini key (it reads scanned invoices): every plan, like parts.
+  'integrations.ai': 'starter',
 
   // Fully Loaded (pro): the whole business app, CRM and a lead-capture website.
   clients: 'pro', leads: 'pro', jobs: 'pro', schedule: 'pro', estimates: 'pro', invoices: 'pro',

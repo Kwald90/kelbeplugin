@@ -8,6 +8,8 @@ import { ApiError } from '../errors.js';
 
 /** USD per MTok: [input, output, cache write (5 min), cache read] */
 export const PRICES = {
+  'claude-opus-5-6': [4, 20, 5, 0.2],
+  'claude-sonnet-5-6': [2, 10, 2.5, 0.1],
   'claude-opus-5-5': [4, 20, 5, 0.2],
   'claude-opus-5': [5, 25, 6.25, 0.5],
   'claude-opus-4-8': [5, 25, 6.25, 0.5],
@@ -15,24 +17,36 @@ export const PRICES = {
   'claude-sonnet-5': [2, 10, 2.5, 0.2],
   'claude-haiku-5-5': [0.1, 0.5, 0.125, 0.01],
   'claude-fable-5-1': [10, 50, 12.5, 0.25],
+  // OpenAI (developers.openai.com/api/docs/models, 2026-12-25). Only input and output are recorded.
+  'gpt-6.3-astra': [8, 40, 8, 8],
+  'gpt-6.2-sol': [2, 10, 2, 2],
+  'gpt-6.1-terra': [1, 5, 1, 1],
+  'gpt-6-luna': [0.1, 0.5, 0.1, 0.1],
   // Google Gemini (ai.google.dev/pricing, paid tier). Gemini has no separate cache-write/read
   // line here, so those columns mirror input; the assistant records only input/output tokens.
-  'gemini-3.8-flash': [0.75, 3.75, 0.75, 0.1875],
+  'gemini-3.8-flash': [0.75, 3.75, 0.75, 0.1875], // until 2026-12-31: see LATER_PRICES
   'gemini-3.5-flash': [0.75, 3.75, 0.75, 0.1875], // 503-overload fallback for 3.8-flash; priced the same (estimate) so cost tracking isn't under-counted
   'gemini-2.5-flash': [0.3, 2.5, 0.3, 0.075],
   'gemini-2.5-pro': [1.25, 10, 1.25, 0.31],
   'gemini-2.0-flash': [0.1, 0.4, 0.1, 0.025],
 };
 
-function priceFor(model) {
-  if (PRICES[model]) return PRICES[model];
-  const base = Object.keys(PRICES).find((k) => String(model || '').startsWith(k));
+/** Announced price changes: [from (UTC), prices]. aistudio.google.com/docs/pricing, checked 2026-12-25. */
+export const LATER_PRICES = {
+  'gemini-3.8-flash': ['2027-01-01', [1.5, 7.5, 1.5, 0.375]],
+  'gemini-3.5-flash': ['2027-01-01', [1.5, 7.5, 1.5, 0.375]], // the fallback follows it, so the cap never under-counts
+};
+
+function priceFor(model, now) {
+  const base = PRICES[model] ? model : Object.keys(PRICES).find((k) => String(model || '').startsWith(k));
+  const later = LATER_PRICES[base];
+  if (later && now >= new Date(`${later[0]}T00:00:00Z`)) return later[1];
   return PRICES[base] || PRICES['claude-opus-5-5'];
 }
 
 /** Estimated cost of one call in micro-dollars (USD × 1e6), from the API usage block. */
-export function costMicroUsd(model, usage = {}) {
-  const [inp, out, cw, cr] = priceFor(model);
+export function costMicroUsd(model, usage = {}, now = new Date()) {
+  const [inp, out, cw, cr] = priceFor(model, now);
   const n = (v) => Math.max(0, Number(v) || 0);
   return Math.round(n(usage.input_tokens) * inp + n(usage.output_tokens) * out
     + n(usage.cache_creation_input_tokens) * cw + n(usage.cache_read_input_tokens) * cr);
@@ -42,7 +56,7 @@ export const microToCents = (m) => Math.ceil((Number(m) || 0) / 10_000);
 
 /**
  * Log one Messages API call. `tx` is a TenantTx.
- * @param {{ feature: 'assistant'|'cec'|'background'|'mcp', model: string, actor?: string, conversationId?: string|null, usage?: object, stopReason?: string|null }} u
+ * @param {{ feature: 'assistant'|'cec'|'background'|'mcp'|'files'|'invoices', model: string, actor?: string, conversationId?: string|null, usage?: object, stopReason?: string|null }} u
  */
 export async function recordUsage(tx, u) {
   const usage = u.usage || {};

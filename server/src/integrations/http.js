@@ -84,7 +84,7 @@ export async function request(provider, url, opts = {}) {
   return { status: res.status, ok: res.ok, json, text, headers: res.headers };
 }
 
-const LABELS = { stripe: 'Stripe', resend: 'Resend', sendgrid: 'SendGrid', twilio: 'Twilio', facebook: 'Facebook', anthropic: 'Anthropic', qbo: 'QuickBooks' };
+const LABELS = { stripe: 'Stripe', resend: 'Resend', sendgrid: 'SendGrid', twilio: 'Twilio', facebook: 'Facebook', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', qbo: 'QuickBooks' };
 export const label = (p) => LABELS[p] || p;
 
 /** Default classification of an HTTP failure. Providers refine it with their own codes. */

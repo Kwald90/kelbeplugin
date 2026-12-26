@@ -21,7 +21,7 @@ const tags = ['purchasing'];
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const ID = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' };
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID } } };
-const VIEWS = { inbox: "status IN ('needs_job', 'unreadable', 'received')", filed: "status IN ('filed', 'duplicate')", all: "status <> 'dismissed'" };
+const VIEWS = { inbox: "status IN ('needs_job', 'unreadable', 'received')", filed: "status IN ('filed', 'duplicate')", all: "status <> 'dismissed'", removed: "status = 'dismissed' AND updated_at > now() - interval '30 days'" };
 
 function requireOffice(req) {
   const p = req.principal;
@@ -31,7 +31,7 @@ function requireOffice(req) {
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 /** A list row: what the From email list shows, no body. */
-function summary(r) {
+export function summary(r) {
   const p = r.parsed || {};
   const m = r.match || {};
   return {
@@ -40,9 +40,27 @@ function summary(r) {
     supplier: p.supplier || null, branch: p.branch || null, po: p.po || p.jobRef || null, number: p.number || p.orderNumber || null, date: p.date || null, time: p.time || null,
     totalCents: Number.isInteger(p.totalCents) ? p.totalCents : null, lineCount: Array.isArray(p.lines) ? p.lines.length : 0, addsUp: Boolean(p.addsUp), paid: Boolean(p.paid), credit: Boolean(p.credit),
     billId: r.bill_id || null, jobId: r.job_id || null, trusted: Boolean(m.trusted),
+    source: r.source || 'email', readBy: r.read_by || null, vendorId: m.vendorId || null, open: Array.isArray(m.open) ? m.open : [], reading: r.status === 'received' || Boolean(r.ai_started_at && Date.now() - new Date(r.ai_started_at).getTime() < 4 * 60_000),
     suggestions: (Array.isArray(m.candidates) ? m.candidates : []).slice(0, 6).map((c) => ({ jobId: c.jobId, score: c.score, reason: String(c.reason || '').slice(0, 200) })),
     files: (Array.isArray(r.attachments) ? r.attachments : []).length,
     stop: r.stop_link ? { entryIds: r.stop_link.entryIds || [], employeeId: r.stop_link.employeeId || null } : null,
+  };
+}
+
+/** One invoice in full: what was read, and what the review screen needs to correct it. */
+export function detail(r) {
+  const p = r.parsed || {};
+  return {
+    ...summary(r),
+    text: String(r.body_text || '').slice(0, 20_000),
+    orderNumber: p.orderNumber || null, invoiceNumber: p.number || null, paidWith: p.paidWith || null, jobRef: p.jobRef || null,
+    lines: (Array.isArray(p.lines) ? p.lines : []).map((l) => ({ ...l, uom: l.uom || null, partNo: l.partNo || null, description: l.description || '' })),
+    subtotalCents: p.subtotalCents ?? null, taxes: Array.isArray(p.taxes) ? p.taxes : [], charges: Array.isArray(p.charges) ? p.charges : [], backorders: Array.isArray(p.backorders) ? p.backorders : [],
+    warnings: Array.isArray(p.warnings) ? p.warnings : [], layout: p.layout || null, corrected: Boolean(r.draft),
+    // The first rows of each table, for "which column is which" (lib/invoice-table.js unpackRows).
+    tables: (Array.isArray(r.tables) ? r.tables : []).slice(0, 3).map((t) => ({ source: t.source, rows: (t.rows || []).slice(0, 200) })),
+    attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a, n) => ({ n, filename: a.filename, contentType: a.contentType, size: a.size })),
+    hasOriginal: Boolean(r.raw_key),
   };
 }
 
@@ -73,7 +91,7 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
     requireOffice(req);
     const view = req.query.view || 'inbox';
     const rows = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query(
-      `SELECT id, status, note, received_at, sent_at, from_name, from_address, subject, parsed, match, bill_id, job_id, attachments, stop_link
+      `SELECT id, status, note, received_at, sent_at, from_name, from_address, subject, parsed, match, bill_id, job_id, attachments, stop_link, source, read_by, ai_started_at
          FROM supplier_emails WHERE tenant_id = $1 AND ${VIEWS[view]} ORDER BY received_at DESC LIMIT 200`, [tx.tenantId])).rows);
     return { items: rows.map(summary) };
   });
@@ -82,15 +100,7 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
     requireOffice(req);
     const r = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2', [tx.tenantId, req.params.id])).rows[0]);
     if (!r) throw notFound('No such email.');
-    const p = r.parsed || {};
-    return {
-      ...summary(r),
-      text: String(r.body_text || '').slice(0, 20_000),
-      lines: (Array.isArray(p.lines) ? p.lines : []).map((l) => ({ qty: l.qty, uom: l.uom || null, partNo: l.partNo || null, description: l.description || '', unitCents: l.unitCents, amountCents: l.amountCents })),
-      subtotalCents: p.subtotalCents ?? null, taxes: Array.isArray(p.taxes) ? p.taxes : [], warnings: Array.isArray(p.warnings) ? p.warnings : [],
-      attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a, n) => ({ n, filename: a.filename, contentType: a.contentType, size: a.size })),
-      hasOriginal: Boolean(r.raw_key),
-    };
+    return detail(r);
   });
 
   app.get('/api/v1/supplier-mail/:id/files/:n', {
@@ -121,7 +131,7 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
   app.post('/api/v1/supplier-mail/:id/dismiss', opts('Take a supplier email off the list', { params: idParams }), async (req) => {
     requireOffice(req);
     const ok = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query(
-      "UPDATE supplier_emails SET status = 'dismissed', updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status <> 'filed' RETURNING id", [tx.tenantId, req.params.id])).rows.length > 0, { write: true });
+      "UPDATE supplier_emails SET status = 'dismissed', updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status NOT IN ('filed', 'dismissed') RETURNING id", [tx.tenantId, req.params.id])).rows.length > 0, { write: true });
     if (!ok) throw new ApiError(409, 'not_dismissable', 'That email is filed, or no longer exists.');
     return { dismissed: true };
   });

@@ -98,11 +98,31 @@ export const PROVIDERS = {
     webhook: 'facebook',
   },
   anthropic: {
-    id: 'anthropic', label: 'Anthropic (Claude)', feature: 'ai.assistant',
-    blurb: 'Your own Claude API key for the assistant, the CEC helper and background agents. Usage is billed to your Anthropic account.',
+    id: 'anthropic', label: 'Anthropic (Claude)', feature: 'integrations.ai',
+    blurb: 'Your own Claude API key: reads scanned supplier invoices, and runs the assistant where your plan has it. Usage is billed to your Anthropic account.',
     secrets: [
       { name: 'anthropic.api_key', required: true, placeholder: 'sk-ant-…',
         check: (v) => (/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v) ? null : 'An Anthropic API key starts with sk-ant-.') },
+    ],
+    config: {},
+    webhook: null,
+  },
+  openai: {
+    id: 'openai', label: 'OpenAI (ChatGPT)', feature: 'integrations.ai',
+    blurb: 'Your own OpenAI API key: reads scanned supplier invoices. Usage is billed to your OpenAI account (an API account, separate from a ChatGPT subscription).',
+    secrets: [
+      { name: 'openai.api_key', required: true, placeholder: 'sk-…',
+        check: (v) => (/^sk-[A-Za-z0-9_-]{20,400}$/.test(v) && !v.startsWith('sk-ant-') ? null : 'An OpenAI API key starts with sk- (a key that starts with sk-ant- belongs in the Anthropic card).') },
+    ],
+    config: {},
+    webhook: null,
+  },
+  gemini: {
+    id: 'gemini', label: 'Google Gemini', feature: 'integrations.ai',
+    blurb: 'Your own Gemini API key: reads scanned supplier invoices. Usage is billed to your Google account.',
+    secrets: [
+      { name: 'gemini.api_key', required: true, placeholder: 'AIza…',
+        check: (v) => (/^[A-Za-z0-9._-]{30,200}$/.test(v) ? null : 'Paste the whole key from Google AI Studio.') },
     ],
     config: {},
     webhook: null,

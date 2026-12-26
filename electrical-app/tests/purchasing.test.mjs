@@ -318,10 +318,11 @@ describe('module switch, plan and registry', () => {
     assert.equal(M.moduleOn({ modules: { purchasing: false } }, 'purchasing'), false);
   });
 
-  test('writes to the three collections need the switch', () => {
-    const off = { modules: M.nextModules(null, { purchasing: false }) };
+  test('writes to the three collections need a switch that shows them', () => {
+    // Suppliers and bills belong to Parts & prices too, which files supplier invoices.
+    const off = { modules: M.nextModules(null, { purchasing: false, parts: false }) };
     for (const c of ['vendors', 'bills', 'purchaseOrders']) {
-      assert.deepEqual(M.COLLECTION_SWITCHES[c], ['purchasing'], c);
+      assert.deepEqual(M.COLLECTION_SWITCHES[c], c === 'purchaseOrders' ? ['purchasing'] : ['purchasing', 'parts'], c);
       assert.equal(M.blockingSwitch(off, c), 'purchasing', c);
       assert.equal(M.blockingSwitch({ modules: { purchasing: true } }, c), null, c);
     }

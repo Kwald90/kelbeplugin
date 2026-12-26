@@ -18,6 +18,7 @@
 //   SUPPLIER_MAIL_DOMAIN      the domain of companies' supplier-invoice addresses, bills-<token>@<domain>
 //                             (default inbox.<MAIL_DOMAIN>, the Inbound Parse host).
 //   SUPPLIER_MAIL_PER_DAY     supplier emails one company may receive in a day (default 200; more are dropped).
+//   SUPPLIER_UPLOADS_PER_DAY  invoices one company may drop in, scan or send from a folder in a day (default 500).
 //
 // Inbound Parse posts must be signed (SENDGRID_INBOUND_PUBLIC_KEY): without the key every inbound
 // post is refused with 503 (SendGrid keeps retrying for 3 days, so nothing is lost while it is set).
@@ -64,6 +65,7 @@ export function mailSettings(config = {}, env = process.env) {
     supportPerDay: int(env.SUPPORT_RATE_LIMIT_PER_DAY, 20),
     supplierDomain: (env.SUPPLIER_MAIL_DOMAIN || `inbox.${env.MAIL_DOMAIN || 'fishtapehq.com'}`).toLowerCase(),
     supplierPerDay: int(env.SUPPLIER_MAIL_PER_DAY, 200),
+    supplierUploadsPerDay: int(env.SUPPLIER_UPLOADS_PER_DAY, 500),
   };
   const out = { ...base, ...(config.mail || {}) };
   if (config.mail && typeof config.mail.eventPublicKey === 'string') out.eventPublicKey = readPublicKey(config.mail.eventPublicKey);

@@ -276,12 +276,21 @@ export function itemLine(line) {
  * @param {string} text
  * @param {{ from?: string, fromName?: string, subject?: string, sentAt?: string|null }} [hints]
  */
+const CHARGE = /^\s*(freight(?:\s*(?:&|and|\/)\s*handling)?|shipping(?:\s*(?:&|and|\/)\s*handling)?|delivery(?:\s+charge)?|handling|fuel\s+surcharge|surcharge|environmental\s+(?:fee|levy|handling)|eco\s*-?\s*fees?|cut(?:ting)?\s+charge|reel\s+deposit|minimum\s+order\s+charge)\b[^\d$]*$/i;
+/** "Freight ... 25.00" printed on its own beside the totals: { label, cents }, or null. Zero is not a charge. */
+export function chargeLine(line) {
+  const cents = lastMoney(line);
+  if (!cents) return null;
+  const w = CHARGE.exec(line.replace(MONEY_TOKEN, ' ').replace(/[\t$:.]+/g, ' '));
+  return w ? { label: w[1].replace(/\s+/g, ' ').slice(0, 60), cents } : null;
+}
+
 export function parseSupplierText(text, { from = '', fromName = '', subject = '', sentAt = null } = {}) {
   const lines = cleanText(text).split('\n');
   const out = {
     supplier: null, branch: null, po: null, jobRef: null, number: null, orderNumber: null, account: null,
     date: null, time: null, lines: [], subtotalCents: null, taxes: [], totalCents: null, taxTotalCents: null,
-    paid: false, paidWith: null, credit: false, warnings: [],
+    paid: false, paidWith: null, credit: false, charges: [], warnings: [],
   };
   const first = {};
   const dates = [];
@@ -304,6 +313,8 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
       if (out.lines.length < MAX_LINES) out.lines.push(item);
       continue;
     }
+    const charge = chargeLine(line);
+    if (charge) { if (out.charges.length < 10) out.charges.push(charge); continue; }
     const tot = totalsLine(line);
     if (tot) {
       if (tot.kind === 'subtotal' && out.subtotalCents == null) out.subtotalCents = tot.cents;
@@ -395,11 +406,14 @@ export function checkTotals(out) {
   const taxCents = out.taxes.reduce((s, t) => s + t.cents, 0);
   const near = (a, b) => Math.abs(a - b) <= 2;
   const sub = out.subtotalCents ?? linesCents;
+  // Freight and the like are part of the bill only when the total says they are on top of the subtotal.
+  const extra = (out.charges || []).reduce((s, c) => s + c.cents, 0);
+  out.chargesCents = extra && out.totalCents != null && !near(sub + taxCents, out.totalCents) && near(sub + taxCents + extra, out.totalCents) ? extra : 0;
   out.linesCents = linesCents;
   out.linesMatchSubtotal = out.lines.length > 0 && near(linesCents, sub);
-  out.addsUp = out.totalCents != null && near(sub + taxCents, out.totalCents) && (out.lines.length === 0 || out.linesMatchSubtotal);
+  out.addsUp = out.totalCents != null && near(sub + taxCents + out.chargesCents, out.totalCents) && (out.lines.length === 0 || out.linesMatchSubtotal);
   if (out.lines.length && out.subtotalCents != null && !out.linesMatchSubtotal) out.warnings.push('The lines do not add up to the subtotal.');
-  if (out.totalCents != null && !near(sub + taxCents, out.totalCents)) out.warnings.push('The subtotal and taxes do not add up to the total.');
+  if (out.totalCents != null && !near(sub + taxCents + out.chargesCents, out.totalCents)) out.warnings.push('The subtotal and taxes do not add up to the total.');
   if (out.totalCents == null) out.warnings.push('No total found.');
 }
 
@@ -410,11 +424,12 @@ const readingScore = (p) => (p.addsUp ? 10 : 0) + Math.min(p.lines.length, 10) +
 /**
  * Every text of one email -> the best reading, with fields the best one missed taken from the others
  * (the PO is often only in the body or the subject; the lines only in the PDF).
+ * `read` reads one text (services/supplier-mail.js passes the table reader, lib/invoice-table.js).
  * @param {{ texts: { source: string, text: string }[], from?: string, fromName?: string, subject?: string, sentAt?: string|null }} email
  */
-export function parseSupplierEmail({ texts = [], from = '', fromName = '', subject = '', sentAt = null } = {}) {
+export function parseSupplierEmail({ texts = [], from = '', fromName = '', subject = '', sentAt = null, read = (t, hints) => parseSupplierText(t.text, hints) } = {}) {
   const hints = { from, fromName, subject, sentAt };
-  const readings = texts.filter((t) => t && String(t.text || '').trim()).slice(0, 12).map((t) => ({ source: t.source, ...parseSupplierText(t.text, hints) }));
+  const readings = texts.filter((t) => t && String(t.text || '').trim()).slice(0, 12).map((t) => ({ source: t.source, ...read(t, hints) }));
   if (!readings.length) readings.push({ source: 'subject', ...parseSupplierText('', hints) });
   readings.sort((a, b) => readingScore(b) - readingScore(a));
   const best = { ...readings[0] };
@@ -456,6 +471,26 @@ export function matchVendor(parsed, vendors = [], { from = '' } = {}) {
   };
   const ranked = [...same].sort((a, b) => branchScore(b) - branchScore(a));
   return { vendorId: ranked[0].id, vendorIds: same.map((v) => v.id), by: branchScore(ranked[0]) ? 'branch' : 'supplier' };
+}
+
+/**
+ * The supplier record whose own name is printed on the document, for suppliers that are not in SUPPLIERS:
+ * the longest name found, names in the top of the page first. Null when none is there.
+ */
+export function vendorInText(text, vendors = []) {
+  const lines = norm(cleanText(text).slice(0, 60_000).replace(/\n/g, ' ~ ')).split(' ~ ');
+  const top = ` ${lines.slice(0, 15).join(' ')} `, all = ` ${lines.join(' ')} `;
+  let best = null;
+  for (const v of vendors) {
+    if (!v || v.active === false) continue;
+    for (const raw of [v.name, v.companyName]) {
+      const n = norm(raw).replace(/\b(?:ltd|inc|limited|corp|co|company)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      if (n.length < 4) continue;
+      const where = top.includes(` ${n} `) ? 2 : all.includes(` ${n} `) ? 1 : 0;
+      if (where && (!best || where > best.where || (where === best.where && n.length > best.n))) best = { id: v.id, where, n: n.length };
+    }
+  }
+  return best?.id || null;
 }
 
 /** A new supplier record for a wholesaler the company has not set up yet. */
@@ -629,26 +664,31 @@ const isoDay = (d) => String(d || '').slice(0, 10);
  * a time & material invoice picks it up at cost plus markup. With no readable lines, one line for
  * the subtotal. `receipt` is the PDF as the bill's attachment (or null).
  */
-export function billFromEmail(parsed, { vendorId, jobId, settings = {}, dueDate = null, supplierEmailId, messageId = null, receivedAt = null, receipt = null, today = isoDay(new Date().toISOString()) } = {}) {
+export function billFromEmail(parsed, { vendorId, jobId, settings = {}, dueDate = null, supplierEmailId, messageId = null, receivedAt = null, receipt = null, source = 'email', file = null, today = isoDay(new Date().toISOString()) } = {}) {
   const paid = Boolean(parsed.paid);
   const date = parsed.date || isoDay(receivedAt) || today;
   const taxCents = (parsed.taxes || []).reduce((s, t) => s + t.cents, 0);
   let lines = (parsed.lines || []).slice(0, MAX_LINES).map((l) => ({
     description: [l.partNo, l.description].filter(Boolean).join(' · ').slice(0, 4000) || 'Material',
-    qty: l.qty, unitCents: l.unitCents, amountCents: l.amountCents, itemId: null, jobId: null, costType: 'material',
-    billable: true, ...(l.partNo ? { partNo: String(l.partNo).slice(0, 40) } : {}), ...(l.uom ? { uom: String(l.uom).slice(0, 8) } : {}),
+    qty: l.qty, unitCents: l.unitCents, amountCents: l.amountCents, itemId: l.itemId || null, jobId: l.jobId || null, costType: l.costType || 'material',
+    billable: Boolean(l.jobId || jobId), ...(l.partNo ? { partNo: String(l.partNo).slice(0, 40) } : {}), ...(l.uom ? { uom: String(l.uom).slice(0, 8) } : {}),
+    ...(l.price != null && [1, 10, 100, 1000].includes(l.per) ? { price: l.price, per: l.per } : {}),
+    ...(l.mfrNo ? { mfrNo: String(l.mfrNo).slice(0, 60) } : {}), ...(l.upc ? { upc: String(l.upc).slice(0, 20) } : {}),
   }));
   if (!lines.length) {
     const sub = parsed.subtotalCents ?? (parsed.totalCents != null ? parsed.totalCents - taxCents : null);
-    if (sub != null) lines = [{ description: 'Material (see the supplier’s invoice)', qty: 1, unitCents: sub, amountCents: sub, itemId: null, jobId: null, costType: 'material', billable: true }];
+    if (sub != null) lines = [{ description: 'Material (see the supplier’s invoice)', qty: 1, unitCents: sub, amountCents: sub, itemId: null, jobId: null, costType: 'material', billable: Boolean(jobId) }];
   }
+  // Freight printed beside the totals, on top of the subtotal: its own line, so the bill adds up.
+  if (parsed.chargesCents) for (const c of parsed.charges.slice(0, 10)) lines.push({ description: c.label, qty: 1, unitCents: c.cents, amountCents: c.cents, itemId: null, jobId: null, costType: 'other', billable: Boolean(jobId) });
+  lines = lines.slice(0, MAX_LINES);
   const ref = [parsed.po ? `PO ${parsed.po}` : null, parsed.branch, parsed.orderNumber && parsed.number ? `order ${parsed.orderNumber}` : null].filter(Boolean).join(' · ');
   return {
     kind: paid ? 'receipt' : 'bill', vendorId, number: String(parsed.number || parsed.orderNumber || '').slice(0, 40), date, dueDate: paid ? null : (dueDate || date),
-    jobId, purchaseOrderId: null, status: paid ? 'paid' : 'open', paidWith: paid ? (parsed.paidWith || 'card') : null,
+    jobId: jobId || null, purchaseOrderId: null, status: paid ? 'paid' : 'open', paidWith: paid ? (parsed.paidWith || 'card') : null,
     lines, taxes: (parsed.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), taxProvince: settings?.company?.province || 'ON',
-    totalCents: parsed.totalCents ?? null, notes: `From email${ref ? `: ${ref}` : ''}.`.slice(0, 2000), materialRequestIds: [],
-    source: { kind: 'email', supplierEmailId: supplierEmailId || null, messageId: messageId ? String(messageId).slice(0, 300) : null, po: parsed.po || null, branch: parsed.branch || null, receivedAt: receivedAt || null },
+    totalCents: parsed.totalCents ?? null, notes: `${{ upload: 'From a file', scan: 'From a scan', folder: 'From the invoice folder' }[source] || 'From email'}${ref ? `: ${ref}` : ''}.`.slice(0, 2000), materialRequestIds: [],
+    source: { kind: source, ...(file ? { file: String(file).slice(0, 200) } : {}), supplierEmailId: supplierEmailId || null, messageId: messageId ? String(messageId).slice(0, 300) : null, po: parsed.po || null, branch: parsed.branch || null, receivedAt: receivedAt || null },
     ...(receipt ? { receipt } : {}),
   };
 }

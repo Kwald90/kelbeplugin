@@ -19,6 +19,10 @@ export function readAiConfig(env = process.env) {
     model: env.AI_MODEL || 'claude-opus-5-5',
     /** Model for background reminder wording (short, low effort). */
     backgroundModel: env.AI_BACKGROUND_MODEL || env.AI_MODEL || 'claude-opus-5-5',
+    /** Reading a scanned supplier invoice (services/invoice-ai.js), on the company's own key. */
+    invoiceModel: env.AI_INVOICE_MODEL || 'claude-opus-5-6',
+    invoiceEffort: pick(env.AI_INVOICE_EFFORT, EFFORTS, 'low'),
+    openaiInvoiceModel: env.OPENAI_INVOICE_MODEL || 'gpt-6.2-sol',
     /** Claude Opus 5.5 defaults to medium; set it explicitly. */
     effort: pick(env.AI_EFFORT, EFFORTS, 'medium'),
     backgroundEffort: pick(env.AI_BACKGROUND_EFFORT, EFFORTS, 'low'),

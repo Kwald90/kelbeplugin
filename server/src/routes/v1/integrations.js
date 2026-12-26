@@ -21,6 +21,7 @@ import { testSendgrid } from '../../integrations/sendgrid.js';
 import { testTwilio, toE164 } from '../../integrations/twilio.js';
 import { subscribePage, testFacebook } from '../../integrations/facebook.js';
 import { testAnthropic } from '../../integrations/anthropic.js';
+import { testGemini, testOpenai } from '../../integrations/ai-keys.js';
 import { companySettings, invoiceBalance } from '../../integrations/payments.js';
 import { enqueueSend } from '../../integrations/jobs.js';
 import {
@@ -38,6 +39,8 @@ const TESTS = {
   twilio: (s) => testTwilio({ accountSid: s['twilio.account_sid'], authToken: s['twilio.auth_token'], from: s['twilio.from'] }),
   facebook: (s, cfg) => testFacebook({ pageToken: s['facebook.page_token'], appSecret: s['facebook.app_secret'], pageId: cfg.pageId || null }),
   anthropic: (s) => testAnthropic({ apiKey: s['anthropic.api_key'] }),
+  openai: (s) => testOpenai({ apiKey: s['openai.api_key'] }),
+  gemini: (s) => testGemini({ apiKey: s['gemini.api_key'] }),
 };
 
 /** Values typed by people get small clean-ups before they are stored. */

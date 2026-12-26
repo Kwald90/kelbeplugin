@@ -134,14 +134,30 @@ export function objectsToCSV(objects, columns, opts = {}) {
 
 const td = new TextDecoder();
 
-async function inflateRaw(bytes) {
+/** Largest one part of a workbook may unpack to (a small file can unpack to gigabytes). */
+export const MAX_UNZIPPED = 200 * 1024 * 1024;
+
+async function inflateRaw(bytes, max = MAX_UNZIPPED) {
   if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot open .xlsx files. Save the sheet as CSV and import that.');
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const chunks = [];
+  let size = 0;
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { await reader.cancel().catch(() => {}); throw new Error('This spreadsheet is too large to open.'); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
 }
 
 /** Entries of a zip file: Map name -> async () => Uint8Array. Stored and deflated entries only. */
-export function unzipEntries(buffer) {
+export function unzipEntries(buffer, { maxBytes = MAX_UNZIPPED } = {}) {
   const u8 = new Uint8Array(buffer);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let eocd = -1;
@@ -165,7 +181,7 @@ export function unzipEntries(buffer) {
       const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
       const data = u8.subarray(start, start + size);
       if (method === 0) return data;
-      if (method === 8) return inflateRaw(data);
+      if (method === 8) return inflateRaw(data, maxBytes);
       throw new Error('This .xlsx uses a compression this app cannot read. Save it as CSV instead.');
     });
     p += 46 + nameLen + extraLen + commentLen;
@@ -197,8 +213,13 @@ export function excelSerialToISO(serial) {
 }
 
 /** Strings, date styles and first worksheet of an .xlsx as rows of strings. */
-export async function readXlsx(buffer) {
-  const zip = unzipEntries(buffer);
+export async function readXlsx(buffer, opts = {}) {
+  return (await readWorkbook(buffer, { ...opts, first: true }))[0].rows;
+}
+
+/** Every sheet that holds anything, in tab order: [{ name, rows }]. `first`: only the first tab. */
+export async function readWorkbook(buffer, { first = false, maxBytes, maxSheets = 20 } = {}) {
+  const zip = unzipEntries(buffer, { maxBytes });
   const read = async (name) => (zip.has(name) ? td.decode(await zip.get(name)()) : null);
   const shared = [];
   const ss = await read('xl/sharedStrings.xml');
@@ -215,10 +236,23 @@ export async function readXlsx(buffer) {
       if (BUILTIN_DATES.has(id) || (code && /[dmy]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, '')) && !/^[#0.,%\s]*$/.test(code))) dateStyles.add(i);
     });
   }
-  let sheetName = 'xl/worksheets/sheet1.xml';
-  if (!zip.has(sheetName)) sheetName = [...zip.keys()].filter((k) => /^xl\/worksheets\/[^/]+\.xml$/.test(k)).sort()[0];
-  if (!sheetName) throw new Error('No worksheet found in this .xlsx file.');
-  const sheet = await read(sheetName);
+  const files = [...zip.keys()].filter((k) => /^xl\/worksheets\/[^/]+\.xml$/.test(k)).sort((a, b) => (Number(/(\d+)\.xml$/.exec(a)?.[1]) || 0) - (Number(/(\d+)\.xml$/.exec(b)?.[1]) || 0) || a.localeCompare(b));
+  if (!files.length) throw new Error('No worksheet found in this .xlsx file.');
+  // Tab names and order: workbook.xml lists the tabs, its .rels says which file each one is.
+  const rels = new Map([...(await read('xl/_rels/workbook.xml.rels') || '').matchAll(/<Relationship\s[^>]*>/g)].map((m) => [attr(m[0], 'Id'), String(attr(m[0], 'Target') || '').replace(/^\/?(?:xl\/)?/, 'xl/')]));
+  const tabs = [...(await read('xl/workbook.xml') || '').matchAll(/<sheet\s[^>]*>/g)].map((m) => ({ name: xmlText(attr(m[0], 'name') || ''), file: rels.get(attr(m[0], 'r:id')) })).filter((t) => files.includes(t.file));
+  // The first tab is sheet1.xml when there is one (as before), so a hidden helper tab never comes first.
+  const order = tabs.length ? tabs : files.map((file, i) => ({ name: `Sheet ${i + 1}`, file }));
+  const picked = first ? [order.find((t) => t.file === 'xl/worksheets/sheet1.xml') || order[0]] : order.slice(0, maxSheets);
+  const out = [];
+  for (const tab of picked) {
+    const rows = sheetToRows(await read(tab.file), shared, dateStyles);
+    if (rows.length || first) out.push({ name: tab.name, rows });
+  }
+  return out;
+}
+
+function sheetToRows(sheet, shared, dateStyles) {
   const rows = [];
   for (const rm of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const row = [];
@@ -256,12 +290,16 @@ export function looksLikeXlsx(buffer) {
 
 /** Text of a CSV file: UTF-8, falling back to Windows-1252 when the bytes are not valid UTF-8 (old Excel). */
 export function decodeText(buffer) {
+  // Excel's "Unicode text" is UTF-16 with a mark at the start.
+  const m = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (m[0] === 0xff && m[1] === 0xfe) return new TextDecoder('utf-16le').decode(buffer);
+  if (m[0] === 0xfe && m[1] === 0xff) return new TextDecoder('utf-16be').decode(buffer);
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { return new TextDecoder('windows-1252').decode(buffer); }
 }
 
 /** File bytes (CSV, TSV or XLSX) to rows. */
-export async function rowsFromBuffer(buffer) {
-  if (looksLikeXlsx(buffer)) return readXlsx(buffer);
+export async function rowsFromBuffer(buffer, opts = {}) {
+  if (looksLikeXlsx(buffer)) return readXlsx(buffer, opts);
   return parseCSV(decodeText(buffer));
 }
 

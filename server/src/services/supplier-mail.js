@@ -12,6 +12,10 @@
 //               job instead of the next job (job supplier_mail_stops checks again later, because
 //               the phone may still be on the way or offline when the email arrives)
 //
+// Invoices dropped in, scanned or picked up from a watched folder share this table, this worker job and
+// the filing below (services/supplier-invoices.js, docs/office/supplier-invoices.md). They always wait
+// for a person; only an email from a confirmed supplier files itself.
+//
 // Nothing here sends email or SMS, calls an AI model or spends money: an inbound email can only
 // create records in its own company. Email content is untrusted and stays plain text.
 import { randomInt } from 'node:crypto';
@@ -20,14 +24,18 @@ import { appendAudit } from './audit.js';
 import { enqueue } from './queue.js';
 import { systemPrincipal } from '../integrations/state.js';
 import { htmlToText } from '../email/sanitize.js';
-import { pdfText } from '../email/pdf-text.js';
+import { pdfRead } from '../email/pdf-text.js';
+import { sheetRead } from '../email/sheet-text.js';
+import { XLSX } from '../email/file-kind.js';
 import { zoneFor, dayIn } from '../../../electrical-app/js/lib/closing.js';
 import { defaultCostCode } from '../../../electrical-app/js/lib/cost-codes.js';
 import { dueFromTerms } from '../../../electrical-app/js/lib/purchasing.js';
 import {
   parseSupplierEmail, matchVendor, vendorFromEmail, matchJob, billFromEmail, dedupeKey, senderTrusted,
-  matchSupplierStops, zonedInstant, domainOf,
+  matchSupplierStops, zonedInstant, domainOf, parseSupplierText, vendorInText, checkTotals,
 } from '../../../electrical-app/js/lib/supplier-mail.js';
+import { packRows, readDocument, rowsText, sheetRows, unpackRows } from '../../../electrical-app/js/lib/invoice-table.js';
+import { normPart, partIndex } from '../../../electrical-app/js/lib/parts.js';
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'; // no l, o, 0, 1: read aloud and typed without mistakes
 export const TOKEN_RE = /^[a-z2-9]{12}$/;
@@ -35,7 +43,7 @@ const LOCAL_PART = /^bills-([a-z0-9]{1,40})$/;
 export const MAX_KEEP_FILES = 10;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const RECEIPT_MAX_BYTES = Math.floor(1.8 * 1024 * 1024); // the bill's own PDF copy (lib/purchasing.js RECEIPT_MAX_CHARS)
-const KEEP_TYPES = new Set(['application/pdf', 'text/html', 'text/plain', 'text/csv', 'image/png', 'image/jpeg']);
+const KEEP_TYPES = new Set(['application/pdf', 'text/html', 'text/plain', 'text/csv', 'image/png', 'image/jpeg', XLSX]);
 const STOP_RECHECKS_MIN = [20, 120, 360, 1440];
 const SYSTEM_ID = 'supplier-email';
 const SYSTEM_LABEL = 'Supplier email';
@@ -101,17 +109,40 @@ export async function rotateAddress(tx) {
 // ---- ingest (API process, from the signed webhook) ---------------------------------------------
 
 const isPdfName = (n) => /\.pdf$/i.test(String(n || ''));
+const isXlsxName = (n) => /\.xlsx$/i.test(String(n || ''));
 /** Is an attachment worth keeping for a supplier invoice? (PDF, HTML, text and photos, under the cap.) */
 export function keepAttachment(a) {
-  const type = isPdfName(a.filename) && a.contentType === 'application/octet-stream' ? 'application/pdf' : a.contentType;
+  const type = typeOf(a);
   return KEEP_TYPES.has(type) && a.bytes?.byteLength > 0 && a.bytes.byteLength <= MAX_FILE_BYTES && !(a.inline && type.startsWith('image/'));
 }
-const typeOf = (a) => (isPdfName(a.filename) && a.contentType === 'application/octet-stream' ? 'application/pdf' : a.contentType);
+const typeOf = (a) => (a.contentType !== 'application/octet-stream' ? a.contentType : isPdfName(a.filename) ? 'application/pdf' : isXlsxName(a.filename) ? XLSX : a.contentType);
 
 /** HTML as text with table cells kept apart (a tab between cells), for reading an order table. */
 export function htmlTableText(html) {
   const marked = String(html || '').slice(0, 3_000_000).replace(/<\/(td|th)\s*>/gi, '&#9;</$1>');
   return htmlToText(marked).replace(/\t+/g, '\t');
+}
+
+const ENTITY = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", '#160': ' ' };
+/** The table rows of a web page (an emailed order, or an ".xls" that is really HTML), empty cells kept in place. */
+export function htmlRows(html) {
+  const cell = (s) => s.slice(-5000).replace(/^[^<]*>/, '').replace(/<[^<>]*>/g, ' ').replace(/&(#?\w{1,6});/g, (m, e) => ENTITY[e.toLowerCase()] ?? m).replace(/\s+/g, ' ').trim();
+  return sheetRows(String(html || '').slice(0, 3_000_000).split(/<tr[\s>]/i).slice(1, 4001)
+    .map((tr) => tr.split(/<\/tr\s*>/i, 1)[0].split(/<\/t[dh]\s*>/i).slice(0, -1).slice(0, 60).map(cell)));
+}
+
+/** Rows as kept in supplier_emails.tables: [{ source, rows }], or [] when they would be too big. */
+export function keepTables(texts) {
+  const out = [];
+  let size = 0;
+  for (const t of texts) {
+    if (!t.rows?.length) continue;
+    const rows = packRows(t.rows);
+    size += JSON.stringify(rows).length;
+    if (size > 3_000_000 || out.length >= 12) break;
+    out.push({ source: String(t.source).slice(0, 220), rows });
+  }
+  return out;
 }
 
 /**
@@ -132,6 +163,7 @@ export async function ingestSupplierMail(db, store, { tokens, message, raw, enve
   if (!tenants.size) return out;
   const bodyText = (message.text || (message.html ? htmlToText(message.html) : '')).slice(0, 200_000);
   const texts = message.html ? [{ source: 'html', text: htmlTableText(message.html).slice(0, 200_000) }] : [];
+  const tables = message.html ? keepTables([{ source: 'html', rows: htmlRows(message.html) }]) : [];
   const keep = (message.attachments || []).filter(keepAttachment).slice(0, MAX_KEEP_FILES);
   const junk = spamScore != null && Number(spamScore) >= (settings.supplierSpamThreshold ?? 5);
   for (const tenantId of tenants) {
@@ -155,12 +187,12 @@ export async function ingestSupplierMail(db, store, { tokens, message, raw, enve
       }
       const inserted = await db.withTenant({ tenantId }, async (tx) => {
         const r = await tx.query(
-          `INSERT INTO supplier_emails (tenant_id, message_id, from_address, from_name, subject, sent_at, body_text, texts, raw_key, attachments, auth, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          `INSERT INTO supplier_emails (tenant_id, message_id, from_address, from_name, subject, sent_at, body_text, texts, raw_key, attachments, auth, status, tables)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            ON CONFLICT (tenant_id, message_id) WHERE message_id IS NOT NULL DO NOTHING RETURNING id`,
           [tenantId, message.messageId || null, (message.from?.address || envelope.from || '').slice(0, 320) || null, (message.from?.name || '').slice(0, 300) || null,
             String(message.subject || '').slice(0, 1000), message.date || null, bodyText, JSON.stringify(texts), rawFile?.key || null, JSON.stringify(attachments),
-            JSON.stringify({ spf: auth.spf || null, dkim: auth.dkim || null, spamScore }), junk ? 'junk' : 'received']);
+            JSON.stringify({ spf: auth.spf || null, dkim: auth.dkim || null, spamScore }), junk ? 'junk' : 'received', JSON.stringify(tables)]);
         const id = r.rows[0]?.id;
         if (id && !junk) await enqueue(tx, { kind: 'supplier_mail_import', tenantId, payload: { tenantId, id }, dedupeKey: `supplier_mail_import:${id}`, maxAttempts: 4 });
         return id;
@@ -188,17 +220,24 @@ async function settingsOf(tx) {
 }
 const sysWho = (label = SYSTEM_LABEL) => ({ actor: { type: 'system', id: SYSTEM_ID, label }, request: {} });
 
-/** Text of the kept PDF and text attachments (read from MAIL_DIR), for the parser. */
+/** Text (and the rows, with their positions) of the kept PDFs, sheets and text files, for the parser. */
 export async function attachmentTexts(store, attachments) {
   const out = [];
   for (const a of (attachments || []).slice(0, MAX_KEEP_FILES)) {
     try {
       if (a.contentType === 'application/pdf') {
-        const t = await pdfText(await store.read(a.key));
-        if (t.trim()) out.push({ source: `pdf:${a.filename}`, text: t });
+        const t = await pdfRead(await store.read(a.key));
+        if (t.text.trim()) out.push({ source: `pdf:${a.filename}`, text: t.text, rows: t.rows });
       } else if (a.contentType === 'text/html') {
-        out.push({ source: `html:${a.filename}`, text: htmlTableText((await store.read(a.key)).toString('utf8')).slice(0, 200_000) });
-      } else if (a.contentType === 'text/plain' || a.contentType === 'text/csv') {
+        const html = (await store.read(a.key)).toString('utf8');
+        out.push({ source: `html:${a.filename}`, text: htmlTableText(html).slice(0, 200_000), rows: htmlRows(html) });
+      } else if (a.contentType === XLSX || a.contentType === 'text/csv') {
+        // The first sheet that reads as something; an invoice is one sheet.
+        for (const s of (await sheetRead(await store.read(a.key))).slice(0, 3)) {
+          const rows = sheetRows(s.rows);
+          if (rows.length) out.push({ source: `sheet:${a.filename}${s.name ? `:${s.name}` : ''}`, text: rowsText(rows).slice(0, 200_000), rows });
+        }
+      } else if (a.contentType === 'text/plain') {
         out.push({ source: `text:${a.filename}`, text: (await store.read(a.key)).toString('utf8').slice(0, 200_000) });
       }
     } catch { /* a file that can't be read just adds no text */ }
@@ -208,23 +247,67 @@ export async function attachmentTexts(store, attachments) {
 
 /** Everything the parser and the matcher see for one stored email. */
 function emailTexts(row, extra = []) {
-  const texts = [...extra, ...(Array.isArray(row.texts) ? row.texts : [])];
+  const kept = new Map((Array.isArray(row.tables) ? row.tables : []).map((t) => [t.source, t.rows]));
+  const texts = [...extra, ...(Array.isArray(row.texts) ? row.texts : [])].map((t) => (t.rows || !kept.has(t.source) ? t : { ...t, rows: unpackRows(kept.get(t.source)) }));
   if (row.body_text) texts.push({ source: 'body', text: row.body_text });
   return texts;
 }
 
+/** The company's remembered columns: { signature: { columns, vendorId } }. */
+export async function layoutsOf(tx) {
+  const { rows } = await tx.query('SELECT signature, columns, vendor_id FROM supplier_layouts WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT 500', [tx.tenantId]);
+  return Object.fromEntries(rows.map((r) => [r.signature, { columns: r.columns, vendorId: r.vendor_id }]));
+}
+
+/** A person's (or the AI's) reading, in the shape the parser gives. */
+export function readingFromDraft(d) {
+  const out = {
+    supplier: d.supplier ? { key: d.supplierKey || null, name: d.supplier, by: 'person' } : null, branch: d.branch || null, po: d.po || null, jobRef: d.jobRef || null,
+    number: d.number || null, orderNumber: d.orderNumber || null, account: d.account || null, date: d.date || null, time: d.time || null,
+    lines: (d.lines || []).map((l) => ({ ...l, unitCents: l.qty ? Math.round(l.amountCents / l.qty) : l.amountCents, checked: l.checked !== false, flags: Array.isArray(l.flags) ? l.flags : [] })),
+    subtotalCents: d.subtotalCents ?? null, taxes: (d.taxes || []).map((t) => ({ id: t.id, label: t.label || t.id, cents: t.cents })), totalCents: d.totalCents ?? null,
+    charges: d.charges || [], paid: Boolean(d.paid), paidWith: d.paidWith || null, credit: Boolean(d.credit), warnings: [...(d.notes || [])], sources: [],
+  };
+  checkTotals(out);
+  return out;
+}
+
 /** Read an email and decide where it goes (no writes). */
 export async function analyse(tx, row, { extraTexts = [] } = {}) {
-  const parsed = parseSupplierEmail({ texts: emailTexts(row, extraTexts), from: row.from_address || '', fromName: row.from_name || '', subject: row.subject || '', sentAt: row.sent_at ? new Date(row.sent_at).toISOString() : null });
-  const [vendors, jobs, clients, settings] = await Promise.all([list(tx, 'vendors'), list(tx, 'jobs'), list(tx, 'clients'), settingsOf(tx)]);
-  const v = matchVendor(parsed, vendors, { from: row.from_address || '' });
+  const texts = emailTexts(row, extraTexts);
+  const [vendors, jobs, clients, settings, layouts] = [await list(tx, 'vendors'), await list(tx, 'jobs'), await list(tx, 'clients'), await settingsOf(tx), row.draft ? {} : await layoutsOf(tx)];
+  const parsed = row.draft ? readingFromDraft(row.draft) : parseSupplierEmail({
+    texts, from: row.from_address || '', fromName: row.from_name || '', subject: row.source && row.source !== 'email' ? '' : row.subject || '', sentAt: row.sent_at ? new Date(row.sent_at).toISOString() : null,
+    read: (t, hints) => (t.rows?.length ? readDocument({ text: t.text, rows: t.rows, layouts, hints }) : parseSupplierText(t.text, hints)),
+  });
+  let v = matchVendor(parsed, vendors, { from: row.from_address || '' });
+  if (row.draft?.vendorId && vendors.some((x) => x.id === row.draft.vendorId)) v = { vendorId: row.draft.vendorId, vendorIds: [...new Set([row.draft.vendorId, ...v.vendorIds])], by: 'person' };
+  else if (!v.vendorId && !parsed.supplier) {
+    // A supplier the reader has no name for: the company's own supplier record named on the page, or the
+    // one this table heading belonged to last time.
+    const id = vendorInText(texts.map((t) => t.text).join('\n'), vendors) || layouts[parsed.layout?.signature]?.vendorId || null;
+    if (id && vendors.some((x) => x.id === id && x.active !== false)) v = { vendorId: id, vendorIds: [id], by: 'name' };
+  }
   const job = matchJob(parsed, { jobs, clients });
   const ownDomain = domainOf(settings?.company?.email);
-  const trusted = senderTrusted({
+  const trusted = (row.source && row.source !== 'email') || senderTrusted({
     from: row.from_address || '', dkim: row.auth?.dkim, spf: row.auth?.spf, supplierKey: parsed.supplier?.key,
     vendorEmails: vendors.filter((x) => v.vendorIds.includes(x.id)).map((x) => x.email).filter(Boolean), ownDomains: ownDomain ? [ownDomain] : [],
   });
   return { parsed, vendors, jobs, settings, vendor: v, job, trusted };
+}
+
+/** What a person still has to look at before filing: [] means ready. Codes, worded by the screens. */
+export function openQuestions(a) {
+  const p = a.parsed, out = [];
+  if (!a.vendor.vendorId && !p.supplier) out.push('supplier');
+  if (!p.number && !p.orderNumber) out.push('number');
+  if (!p.date) out.push('date');
+  if (!p.lines.length) out.push('lines');
+  if (p.lines.some((l) => l.checked === false)) out.push('check');
+  if (!p.addsUp) out.push('totals');
+  if (p.credit) out.push('credit');
+  return out;
 }
 
 /** Why an email was not filed by itself, in a sentence for the From email list. */
@@ -238,8 +321,29 @@ function holdReason(a) {
   return null;
 }
 
+/** What the matcher found, for the row and the screens. */
+const matchView = (a) => ({ ...a.job, vendorId: a.vendor.vendorId, vendorIds: a.vendor.vendorIds, vendorBy: a.vendor.by, trusted: a.trusted, open: openQuestions(a) });
+
+/** The line under an uploaded invoice in the list. */
+export function uploadNote(a, texts = [], attachments = []) {
+  const p = a.parsed;
+  if (p.totalCents == null && !p.lines.length) {
+    return texts.some((t) => String(t.text || '').trim()) ? 'Couldn’t find the lines or the total. Say which column is which, read it with AI, or type it in.'
+      : (attachments || []).some((x) => x.contentType === 'application/pdf' || /^image\//.test(x.contentType || '')) ? 'This is a picture, so there is no text to read. Read it with AI or type it in.'
+        : 'There is nothing to read in this file. Check it opens and has the invoice in it, or type it in.';
+  }
+  const open = openQuestions(a);
+  if (!open.length) return 'Ready to file.';
+  const word = { supplier: 'pick the supplier', number: 'no invoice number', date: 'no date', lines: 'no lines found', check: `${p.lines.filter((l) => l.checked === false).length} line(s) to check`, totals: 'the amounts don’t add up', credit: 'this is a credit' };
+  const s = open.map((k) => word[k]).join(', ');
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+}
+
 async function findDuplicate(tx, row, a, key) {
   if (key) {
+    // A filed one whose bill was voided or deleted since no longer holds the number (the index is unique).
+    await tx.query(`UPDATE supplier_emails e SET dedupe_key = NULL WHERE e.tenant_id = $1 AND e.dedupe_key = $2 AND e.status = 'filed' AND e.id <> $3
+        AND NOT EXISTS (SELECT 1 FROM bills b WHERE b.tenant_id = e.tenant_id AND b.id = e.bill_id AND b.deleted_at IS NULL AND b.status IS DISTINCT FROM 'void')`, [tx.tenantId, key, row.id]);
     const d = await tx.query("SELECT id, bill_id FROM supplier_emails WHERE tenant_id = $1 AND dedupe_key = $2 AND status IN ('filed', 'needs_job') AND id <> $3 LIMIT 1", [tx.tenantId, key, row.id]);
     if (d.rows[0]) return { billId: d.rows[0].bill_id || null };
   }
@@ -252,12 +356,32 @@ async function findDuplicate(tx, row, a, key) {
   return null;
 }
 
+const LINE_FIELDS = ['qty', 'uom', 'partNo', 'description', 'unitCents', 'amountCents', 'price', 'per', 'checked', 'flags', 'discountPct', 'mfrNo', 'upc', 'backordered', 'job', 'itemId', 'jobId', 'costType'];
 /** The stored parse: what the screens show (no raw text). */
-const parsedView = (p) => ({
+export const parsedView = (p) => ({
   supplier: p.supplier?.name || null, supplierKey: p.supplier?.key || null, branch: p.branch, po: p.po, jobRef: p.jobRef, number: p.number, orderNumber: p.orderNumber,
-  date: p.date, time: p.time, lines: p.lines.slice(0, 200).map((l) => ({ qty: l.qty, uom: l.uom, partNo: l.partNo, description: l.description, unitCents: l.unitCents, amountCents: l.amountCents })),
+  date: p.date, time: p.time, lines: p.lines.slice(0, 200).map((l) => Object.fromEntries(LINE_FIELDS.filter((k) => l[k] !== undefined).map((k) => [k, l[k]]))),
   subtotalCents: p.subtotalCents, taxes: p.taxes, totalCents: p.totalCents, paid: p.paid, paidWith: p.paidWith, credit: p.credit, addsUp: p.addsUp, warnings: p.warnings, sources: p.sources,
+  ...(p.charges?.length ? { charges: p.charges, chargesCents: p.chargesCents || 0 } : {}), ...(p.layout ? { layout: p.layout } : {}), ...(p.backorders?.length ? { backorders: p.backorders.slice(0, 100) } : {}),
 });
+
+/** Which reader the lines came from, for supplier_emails.read_by. */
+const readBy = (row, p) => (row.draft ? row.read_by || 'person' : p.readBy === 'table' ? 'table' : 'text');
+
+/**
+ * Lines with the price-book item each one is (js/lib/parts.js): the one a person picked, else the item
+ * that carries this supplier's part number, its barcode or its SKU. Only items that could match are read.
+ */
+async function withItems(tx, lines, vendorId, vendors) {
+  const nums = [...new Set(lines.flatMap((l) => [normPart(l.partNo), normPart(l.mfrNo)]).filter(Boolean))];
+  const codes = [...new Set(lines.map((l) => String(l.upc || '').replace(/\D/g, '')).filter(Boolean))];
+  const picked = [...new Set(lines.map((l) => l.itemId).filter(Boolean))];
+  if (!nums.length && !codes.length && !picked.length) return lines;
+  const items = await list(tx, 'items', `(id = ANY($2) OR data ? 'supplierParts' OR data ? 'mergedInto' OR regexp_replace(upper(COALESCE(data->>'sku', '')), '[^A-Z0-9]', '', 'g') = ANY($3)
+    OR regexp_replace(upper(COALESCE(data->>'supplierSku', '')), '[^A-Z0-9]', '', 'g') = ANY($3) OR regexp_replace(COALESCE(data->>'barcode', ''), '\\D', '', 'g') = ANY($4))`, [picked, nums, codes]);
+  const ix = partIndex({ items, vendors });
+  return lines.map((l) => ({ ...l, itemId: ix.resolve(l, vendorId).itemId || null }));
+}
 
 /**
  * The bill for an email on a job, through the records service as the system actor (so sync, the
@@ -265,24 +389,27 @@ const parsedView = (p) => ({
  * the company has none for that wholesaler.
  */
 async function createBill(tx, records, row, a, { jobId, vendorId = null, by = null, draft = false }) {
-  const sys = systemPrincipal(tx.tenantId, SYSTEM_ID, SYSTEM_LABEL);
-  const who = sysWho(by ? `${SYSTEM_LABEL}, filed by ${by}` : SYSTEM_LABEL);
+  const label = row.source === 'email' ? SYSTEM_LABEL : 'Supplier invoice';
+  const sys = systemPrincipal(tx.tenantId, SYSTEM_ID, label);
+  const who = sysWho(by ? `${label}, filed by ${by}` : label);
   let vId = vendorId || a.vendor.vendorId;
   if (!vId) {
     const v = vendorFromEmail(a.parsed, { from: row.from_address || '' })
-      || { name: (row.from_name || domainOf(row.from_address) || 'Supplier').slice(0, 100), email: '', active: true, notes: 'Added from a supplier email.' };
+      || { name: (row.from_name || domainOf(row.from_address) || 'Supplier').slice(0, 100), email: '', active: true };
+    v.notes = row.source === 'email' ? 'Added from a supplier email.' : 'Added from a supplier invoice.';
     vId = (await records.createRecord(tx, sys, 'vendors', v, who)).id;
   }
   const vendor = a.vendors.find((x) => x.id === vId);
-  const pdf = (row.attachments || []).find((x) => x.contentType === 'application/pdf' && x.size <= RECEIPT_MAX_BYTES);
+  const pdf = (row.attachments || []).find((x) => ['application/pdf', 'image/jpeg', 'image/png'].includes(x.contentType) && x.size <= RECEIPT_MAX_BYTES);
   let receipt = null;
   if (pdf && a.store) {
-    try { receipt = { dataUrl: `data:application/pdf;base64,${(await a.store.read(pdf.key)).toString('base64')}`, name: String(pdf.filename || 'invoice.pdf').slice(0, 200), takenAt: new Date(row.received_at || Date.now()).toISOString() }; } catch { receipt = null; }
+    try { receipt = { dataUrl: `data:${pdf.contentType};base64,${(await a.store.read(pdf.key)).toString('base64')}`, name: String(pdf.filename || 'invoice.pdf').slice(0, 200), takenAt: new Date(row.received_at || Date.now()).toISOString() }; } catch { receipt = null; }
   }
   const date = a.parsed.date || dayIn(row.sent_at || row.received_at, zoneFor(a.settings?.company?.province)) || null;
-  const bill = billFromEmail({ ...a.parsed, date }, {
+  const lines = await withItems(tx, a.parsed.lines, vId, vendor ? a.vendors : [...a.vendors, { id: vId, name: a.parsed.supplier?.name || '' }]);
+  const bill = billFromEmail({ ...a.parsed, date, lines }, {
     vendorId: vId, jobId, settings: a.settings, dueDate: dueFromTerms(vendor?.terms, date), supplierEmailId: row.id, messageId: row.message_id,
-    receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null, receipt,
+    receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null, receipt, source: row.source || 'email', file: row.source && row.source !== 'email' ? row.subject : null,
   });
   if (draft) { bill.status = 'draft'; }
   const created = await records.createRecord(tx, sys, 'bills', bill, who);
@@ -341,29 +468,31 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
   const row = await db.withTenant({ tenantId }, async (tx) => (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2', [tenantId, id])).rows[0]);
   if (!row || row.status !== 'received') return { status: row?.status || 'missing' };
   // PDFs are read outside the transaction (it can take a second or two).
-  const extraTexts = store ? await attachmentTexts(store, row.attachments) : [];
+  const read = store ? await attachmentTexts(store, row.attachments) : [];
   return db.withTenant({ tenantId }, async (tx) => {
     const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, id])).rows[0];
     if (!cur || cur.status !== 'received') return { status: cur?.status || 'missing' };
     // What was read from the attachments is kept, so filing it by hand later needs no PDF reading.
-    const texts = [...extraTexts, ...(Array.isArray(cur.texts) ? cur.texts : [])].slice(0, 12).map((t) => ({ source: String(t.source).slice(0, 220), text: String(t.text).slice(0, 200_000) }));
-    const a = { ...(await analyse(tx, { ...cur, texts: [] }, { extraTexts: texts })), store };
+    const texts = [...read, ...(Array.isArray(cur.texts) ? cur.texts : [])].slice(0, 12).map((t) => ({ source: String(t.source).slice(0, 220), text: String(t.text).slice(0, 200_000) }));
+    const tables = [...keepTables(read), ...(Array.isArray(cur.tables) ? cur.tables : [])].slice(0, 12);
+    const a = { ...(await analyse(tx, { ...cur, texts, tables })), store };
     const key = dedupeKey(a.parsed, a.vendor.vendorId);
-    const match = { ...a.job, vendorId: a.vendor.vendorId, vendorIds: a.vendor.vendorIds, trusted: a.trusted };
+    const match = matchView(a);
     const dup = await findDuplicate(tx, cur, a, key);
     const save = (fields) => tx.query(
       `UPDATE supplier_emails SET texts = $3, parsed = $4, match = $5, status = $6, dedupe_key = $7, bill_id = $8, job_id = $9, note = $10, stop_link = $11,
-              filed_at = CASE WHEN $6 = 'filed' THEN now() ELSE filed_at END, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
+              tables = $12, read_by = $13, filed_at = CASE WHEN $6 = 'filed' THEN now() ELSE filed_at END, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
       [tenantId, id, JSON.stringify(texts), JSON.stringify(parsedView(a.parsed)), JSON.stringify(match), fields.status, fields.status === 'duplicate' ? null : key,
-        fields.billId || null, fields.jobId || null, fields.note || null, fields.stopLink ? JSON.stringify(fields.stopLink) : null]);
+        fields.billId || null, fields.jobId || null, fields.note || null, fields.stopLink ? JSON.stringify(fields.stopLink) : null, JSON.stringify(tables), readBy(cur, a.parsed)]);
     if (dup) {
       await save({ status: 'duplicate', billId: dup.billId, note: 'Already filed: the same supplier invoice came in before.' });
       return { status: 'duplicate', billId: dup.billId };
     }
-    const hold = holdReason(a);
+    // A dropped, scanned or watched-folder invoice always waits for a person.
+    const hold = cur.source === 'email' ? holdReason(a) : uploadNote(a, texts, cur.attachments);
     if (hold) {
       await save({ status: a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job', note: hold });
-      return { status: 'needs_job' };
+      return { status: a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job' };
     }
     let billId;
     try {
@@ -384,18 +513,40 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
   }, { write: true });
 }
 
-/** File an email on the job a person picked (Purchasing > From email). Returns { billId }. */
-export async function fileSupplierEmail(tx, records, store, p, id, { jobId, vendorId = null }, { request = {} } = {}) {
+/** Read a waiting invoice again (a new column layout, a corrected or AI reading) and store the result. */
+export async function rereadInvoice(tx, id, { row = null } = {}) {
+  const cur = row || (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
+  if (!cur || !['received', 'needs_job', 'unreadable', 'duplicate'].includes(cur.status)) return null;
+  const a = await analyse(tx, cur);
+  const key = dedupeKey(a.parsed, a.vendor.vendorId);
+  const dup = await findDuplicate(tx, cur, a, key);
+  const status = dup ? 'duplicate' : a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job';
+  const note = dup ? 'Already filed: the same supplier invoice came in before.' : cur.source === 'email' ? holdReason(a) || 'Ready to file.' : uploadNote(a, cur.texts || [], cur.attachments);
+  const { rows } = await tx.query(
+    `UPDATE supplier_emails SET parsed = $3, match = $4, status = $5, dedupe_key = $6, bill_id = $7, note = $8, read_by = $9, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *`,
+    [tx.tenantId, cur.id, JSON.stringify(parsedView(a.parsed)), JSON.stringify(matchView(a)), status, dup ? null : key, dup?.billId || null, note, readBy(cur, a.parsed)]);
+  return rows[0];
+}
+
+/**
+ * File an invoice as a bill, on the job a person picked. An uploaded one may go in without a job (stock, or
+ * every line with its own job). `force` files it although one with the same number is filed already. Returns { billId }.
+ */
+export async function fileSupplierEmail(tx, records, store, p, id, { jobId = null, vendorId = null, force = false }, { request = {} } = {}) {
   const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
   if (!cur) throw notFound('No such email.');
   if (cur.status === 'filed' && cur.bill_id) throw new ApiError(409, 'already_filed', 'This email is already filed.');
-  if (cur.status === 'duplicate') throw new ApiError(409, 'duplicate', 'This supplier invoice is already filed.');
-  const job = (await list(tx, 'jobs', 'id = $2', [jobId]))[0];
-  if (!job) throw new ApiError(422, 'no_job', 'That job does not exist.');
+  if (cur.status === 'duplicate' && !force) throw new ApiError(409, 'duplicate', 'This supplier invoice is already filed.', { billId: cur.bill_id || null });
+  // Normally read within seconds. After a few minutes something is wrong with the reading: let a person go on.
+  if (cur.status === 'received' && Date.now() - new Date(cur.received_at).getTime() < 3 * 60_000) throw new ApiError(409, 'still_reading', 'This invoice is still being read. Try again in a moment.');
+  const job = jobId ? (await list(tx, 'jobs', 'id = $2', [jobId]))[0] : null;
+  if (jobId && !job) throw new ApiError(422, 'no_job', 'That job does not exist.');
   const a = { ...(await analyse(tx, cur)), store };
   if (vendorId && !a.vendors.some((v) => v.id === vendorId)) throw new ApiError(422, 'no_vendor', 'That supplier does not exist.');
+  const lineJobs = [...new Set(a.parsed.lines.map((l) => l.jobId).filter(Boolean))];
+  if (lineJobs.some((j) => !a.jobs.some((x) => x.id === j))) throw new ApiError(422, 'no_job', 'A line is on a job that no longer exists.');
   const key = dedupeKey(a.parsed, vendorId || a.vendor.vendorId);
-  const dup = await findDuplicate(tx, cur, { ...a, vendor: vendorId ? { ...a.vendor, vendorIds: [...new Set([vendorId, ...a.vendor.vendorIds])] } : a.vendor }, key);
+  const dup = force ? null : await findDuplicate(tx, cur, { ...a, vendor: vendorId ? { ...a.vendor, vendorIds: [...new Set([vendorId, ...a.vendor.vendorIds])] } : a.vendor }, key);
   if (dup) throw new ApiError(409, 'duplicate', 'This supplier invoice is already filed.', { billId: dup.billId });
   // Nothing readable: a draft bill with the PDF attached, for the office to finish.
   const draft = a.parsed.totalCents == null && !a.parsed.lines.length;
@@ -406,12 +557,12 @@ export async function fileSupplierEmail(tx, records, store, p, id, { jobId, vend
   await tx.query(
     `UPDATE supplier_emails SET status = 'filed', bill_id = $3, job_id = $4, dedupe_key = $5, parsed = $6, match = COALESCE(match, '{}'::jsonb) || $7::jsonb,
             stop_link = $8, note = $9, filed_by = $10, filed_at = now(), updated_at = now() WHERE tenant_id = $1 AND id = $2`,
-    [tx.tenantId, id, billId, jobId, key, JSON.stringify(parsedView(a.parsed)), JSON.stringify({ pickedBy: p.userId || null }), stopLink ? JSON.stringify(stopLink) : null,
+    [tx.tenantId, id, billId, jobId || (lineJobs.length === 1 ? lineJobs[0] : null), force ? null : key, JSON.stringify(parsedView(a.parsed)), JSON.stringify({ pickedBy: p.userId || null }), stopLink ? JSON.stringify(stopLink) : null,
       `Filed by ${by}.`.slice(0, 500), p.userId || null]);
-  if (!draft) await scheduleStopChecks(tx, id);
+  if (!draft && jobId) await scheduleStopChecks(tx, id);
   await appendAudit(tx, tx.tenantId, {
     actor: p.actor, request, action: 'supplier_mail.filed', collection: 'bills', recordId: billId,
-    summary: `Supplier email filed on ${job.number || 'a job'}${stopLink ? ', supplier stop billed to it' : ''}`.slice(0, 300),
+    summary: `Supplier ${cur.source === 'email' ? 'email' : 'invoice'} ${a.parsed.number ? `${a.parsed.number} ` : ''}filed${job ? ` on ${job.number || 'a job'}` : lineJobs.length ? ` on ${lineJobs.length} job(s)` : ' without a job'}${stopLink ? ', supplier stop billed to it' : ''}`.slice(0, 300),
   });
   return { billId, draft, stopLink };
 }
@@ -433,10 +584,19 @@ export async function recheckStops(db, records, { tenantId, id }) {
   }, { write: true });
 }
 
-/** Worker handlers. */
-export function createSupplierMailHandlers({ records, store }) {
+/**
+ * Worker handlers. `readPicture` (services/invoice-ai.js, wired in worker.js) reads a scan with the company's
+ * own AI account when an owner turned that on; without it nothing here calls an AI.
+ */
+export function createSupplierMailHandlers({ records, store, readPicture = null }) {
   return {
-    supplier_mail_import: ({ db, job }) => importSupplierEmail(db, records, store, { tenantId: job.payload.tenantId, id: job.payload.id }),
+    supplier_mail_import: async ({ db, job }) => {
+      const ref = { tenantId: job.payload.tenantId, id: job.payload.id };
+      const out = await importSupplierEmail(db, records, store, ref);
+      if (out.status === 'unreadable' && readPicture) await readPicture(db, ref);
+      return out;
+    },
+    supplier_invoice_reread: ({ db, job }) => db.withTenant({ tenantId: job.payload.tenantId }, (tx) => rereadInvoice(tx, job.payload.id), { write: true }),
     supplier_mail_stops: ({ db, job }) => recheckStops(db, records, { tenantId: job.payload.tenantId, id: job.payload.id }),
   };
 }

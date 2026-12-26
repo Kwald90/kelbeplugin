@@ -10,6 +10,9 @@
  */
 export const SECRETS = {
   'anthropic.api_key': { provider: 'anthropic', label: 'Anthropic API key', guide: 'anthropic' },
+  'openai.api_key': { provider: 'openai', label: 'OpenAI API key', guide: 'openai' },
+  // The company's own Gemini key. Fishtape's platform key is separate (services/platform-secrets.js).
+  'gemini.api_key': { provider: 'gemini', label: 'Google Gemini API key', guide: 'gemini' },
   'stripe.secret_key': { provider: 'stripe', label: 'Stripe secret key', guide: 'stripe' },
   'stripe.webhook_secret': { provider: 'stripe', label: 'Stripe webhook signing secret', guide: 'stripe' },
   'resend.api_key': { provider: 'resend', label: 'Resend API key', guide: 'resend' },

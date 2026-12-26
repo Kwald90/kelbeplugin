@@ -20,7 +20,7 @@ export async function openAddressSheet(ctx) {
   const { ui, auth } = ctx;
   const { h } = ui;
   let a;
-  try { a = await api.get(`${PATH}/address`); } catch (e) { ui.toast(e.message || 'Canâ€™t reach the server', 'error', 4000); return; }
+  try { a = await api.get(`${PATH}/address`); } catch (e) { ui.toast(e.message || 'Can’t reach the server', 'error', 4000); return; }
   const addr = h('code', { class: 'sm-address', dataset: { supplierAddress: a.address } }, a.address);
   const canRotate = ['owner', 'admin'].includes(auth.current?.()?.role);
   ui.openSheet({
@@ -29,9 +29,9 @@ export async function openAddressSheet(ctx) {
       h('div', { class: 'sm-address-box' }, addr, ui.button('Copy', { icon: 'copy', size: 'sm', onClick: () => copy(ui, a.address), dataset: { copySupplierAddress: '1' } })),
       ui.listGroup({ header: 'How to use it', footer: a.receiving === false ? 'Receiving is not switched on for this server yet. Fishtape support has been told.' : null },
         ui.listRow({ icon: 'zap', tone: 'amber', multiline: true, title: 'Give it to EECOL and your other suppliers', subtitle: 'Ask the counter to email your invoices and order confirmations to this address. Or set your mailbox to auto-forward their emails here.' }),
-        ui.listRow({ icon: 'briefcase', tone: 'orange', multiline: true, title: 'Put the job on the PO', subtitle: 'Give the job number, the customerâ€™s name or the site address as the PO at the counter. The bill files itself on that job, billable on a T&M invoice.' }),
-        ui.listRow({ icon: 'clock', tone: 'blue', multiline: true, title: 'The trip goes on that job too', subtitle: 'With Automatic day, the stop at the supplier is billed to the POâ€™s job instead of the next job you drive to.' })),
-      canRotate ? ui.listGroup({ footer: 'The old address stops working at once. Use this if someone who shouldnâ€™t have it is sending mail to it.' },
+        ui.listRow({ icon: 'briefcase', tone: 'orange', multiline: true, title: 'Put the job on the PO', subtitle: 'Give the job number, the customer’s name or the site address as the PO at the counter. The bill files itself on that job, billable on a T&M invoice.' }),
+        ui.listRow({ icon: 'clock', tone: 'blue', multiline: true, title: 'The trip goes on that job too', subtitle: 'With Automatic day, the stop at the supplier is billed to the PO’s job instead of the next job you drive to.' })),
+      canRotate ? ui.listGroup({ footer: 'The old address stops working at once. Use this if someone who shouldn’t have it is sending mail to it.' },
         ui.listRow({ title: 'Make a new address', danger: true, onClick: async () => {
           if (!(await ui.confirmDialog('Make a new address? Suppliers using the old one will need the new one.', { okLabel: 'New address' }))) return;
           try { const r = await api.post(`${PATH}/address/new`); close(); ui.toast('New address made', 'success'); a.address = r.address; openAddressSheet(ctx); } catch (e) { ui.toast(e.message, 'error', 4000); }
@@ -39,7 +39,7 @@ export async function openAddressSheet(ctx) {
   });
 }
 
-const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' Â· ') : '');
+const jobLabel = (j) => (j ? [j.number, j.title].filter(Boolean).join(' · ') : '');
 
 /** Download one of an email's files (n = index, or 'original'). */
 async function download(ui, id, n, name, type) {
@@ -47,7 +47,7 @@ async function download(ui, id, n, name, type) {
     const res = await apiFetch(`${PATH}/${encodeURIComponent(id)}/files/${n}`, { method: 'GET', credentials: 'include', cache: 'no-store' });
     if (!res.ok) throw new Error('That file is no longer kept.');
     ui.download(name, await res.blob(), type);
-  } catch (e) { ui.toast(e.message || 'Couldnâ€™t download it', 'error'); }
+  } catch (e) { ui.toast(e.message || 'Couldn’t download it', 'error'); }
 }
 
 /** File an email on a job: the server makes the bill. Resolves true when filed. */
@@ -60,7 +60,7 @@ async function fileOn(ctx, item, jobId) {
     try { await (ctx.app?.sync || globalThis.kelbe?.sync)?.syncNow?.(); } catch { /* offline: the next cycle brings the bill */ }
     return true;
   } catch (e) {
-    ui.toast(e.code === 'duplicate' ? 'That invoice is already filed.' : e.message || 'Couldnâ€™t file it', 'error', 4500);
+    ui.toast(e.code === 'duplicate' ? 'That invoice is already filed.' : e.message || 'Couldn’t file it', 'error', 4500);
     return false;
   }
 }
@@ -70,14 +70,14 @@ export async function openEmailSheet(ctx, id, { onChange } = {}) {
   const { ui, store } = ctx;
   const { h } = ui;
   let e;
-  try { e = await api.get(`${PATH}/${encodeURIComponent(id)}`); } catch (err) { ui.toast(err.message || 'Canâ€™t reach the server', 'error'); return; }
+  try { e = await api.get(`${PATH}/${encodeURIComponent(id)}`); } catch (err) { ui.toast(err.message || 'Can’t reach the server', 'error'); return; }
   const money = moneyFormatter(store.settings());
   const jobs = store.list('jobs', (j) => j.status !== 'cancelled');
   const suggested = e.suggestions.map((s) => ({ ...s, job: store.get('jobs', s.jobId) })).filter((s) => s.job);
   const facts = [
-    ['Supplier', [e.supplier, e.branch].filter(Boolean).join(' Â· ') || e.from.name || e.from.address],
-    ['PO', e.po || 'â€”'], ['Invoice', e.number || 'â€”'], ['Date', [e.date, e.time].filter(Boolean).join(' ') || 'â€”'],
-    ['Total', e.totalCents == null ? 'â€”' : money(e.totalCents)],
+    ['Supplier', [e.supplier, e.branch].filter(Boolean).join(' · ') || e.from.name || e.from.address],
+    ['PO', e.po || '—'], ['Invoice', e.number || '—'], ['Date', [e.date, e.time].filter(Boolean).join(' ') || '—'],
+    ['Total', e.totalCents == null ? '—' : money(e.totalCents)],
   ];
   const sheet = ui.openSheet({
     title: e.supplier ? `${e.supplier}${e.number ? ` ${e.number}` : ''}` : (e.subject || 'Supplier email'), subtitle: e.note || null, detent: 'large',
@@ -86,14 +86,14 @@ export async function openEmailSheet(ctx, id, { onChange } = {}) {
       return h('div', { class: 'stack sm-detail' },
         e.status !== 'filed' && e.status !== 'duplicate' ? ui.listGroup({ header: suggested.length ? 'File it on' : 'Which job?', footer: suggested.length ? 'From the PO on the invoice. Tap to file the bill on that job.' : 'Nothing on the invoice named a job for sure.' },
           suggested.map((s) => ui.listRow({ icon: 'briefcase', tone: 'orange', title: jobLabel(s.job), subtitle: s.reason, onClick: () => done(s.jobId), dataset: { fileOn: s.jobId } })),
-          ui.listRow({ icon: 'search', tone: 'gray', title: suggested.length ? 'Another jobâ€¦' : 'Pick the jobâ€¦', onClick: async () => {
-            const picked = await pickJobSheet(ctx, { title: 'File on which job?', subtitle: e.po ? `PO â€œ${e.po}â€` : null, jobs, allowNone: false });
+          ui.listRow({ icon: 'search', tone: 'gray', title: suggested.length ? 'Another job…' : 'Pick the job…', onClick: async () => {
+            const picked = await pickJobSheet(ctx, { title: 'File on which job?', subtitle: e.po ? `PO “${e.po}”` : null, jobs, allowNone: false });
             if (picked) done(picked);
           }, dataset: { pickJob: '1' } })) : null,
         e.status === 'filed' && e.billId ? ui.listGroup({}, ui.listRow({ icon: 'file-text', tone: 'blue', title: 'Open the bill', subtitle: jobLabel(store.get('jobs', e.jobId)), href: `#/purchasing/bills/${e.billId}`, onClick: () => close() })) : null,
         ui.listGroup({ header: 'From the email' }, facts.map(([k, v]) => ui.listRow({ title: k, value: v }))),
         e.lines.length ? ui.listGroup({ header: `${e.lines.length} line${e.lines.length === 1 ? '' : 's'}`, footer: e.warnings.join(' ') || null },
-          e.lines.slice(0, 50).map((l) => ui.listRow({ title: l.description || l.partNo || 'Item', subtitle: [l.partNo, `${l.qty}${l.uom ? ` ${l.uom}` : ''}`].filter(Boolean).join(' Â· '), value: money(l.amountCents) }))) : null,
+          e.lines.slice(0, 50).map((l) => ui.listRow({ title: l.description || l.partNo || 'Item', subtitle: [l.partNo, `${l.qty}${l.uom ? ` ${l.uom}` : ''}`].filter(Boolean).join(' · '), value: money(l.amountCents) }))) : null,
         e.attachments.length || e.hasOriginal ? ui.listGroup({ header: 'Files' },
           e.attachments.map((a) => ui.listRow({ icon: 'download', tone: 'gray', title: a.filename, subtitle: a.contentType, onClick: () => download(ui, e.id, a.n, a.filename, a.contentType) })),
           e.hasOriginal ? ui.listRow({ icon: 'download', tone: 'gray', title: 'Original email (.eml)', onClick: () => download(ui, e.id, 'original', 'supplier-email.eml', 'message/rfc822') }) : null) : null,
@@ -128,9 +128,9 @@ export function supplierMailSection(ctx, { onChange } = {}) {
       return ui.listRow({
         icon: i.status === 'unreadable' ? 'alert' : 'file-text', tone: i.status === 'unreadable' ? 'red' : 'amber',
         title: [i.supplier || i.from.name || 'Supplier', i.number].filter(Boolean).join(' '),
-        subtitle: [i.po ? `PO ${i.po}` : 'No PO', top ? `${top.number || top.title}?` : null, i.date].filter(Boolean).join(' Â· '),
+        subtitle: [i.po ? `PO ${i.po}` : 'No PO', top ? `${top.number || top.title}?` : null, i.date].filter(Boolean).join(' · '),
         value: i.totalCents == null ? null : money(i.totalCents),
-        badge: i.status === 'received' ? ui.badge('Readingâ€¦', 'info') : null,
+        badge: i.status === 'received' ? ui.badge('Reading…', 'info') : null,
         onClick: () => openEmailSheet(ctx, i.id, { onChange: () => { load(); onChange?.(); } }),
         dataset: { supplierEmail: i.id },
       });
