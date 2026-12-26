@@ -158,7 +158,9 @@ container_mode() { # [--check]
   for src in "${!CF[@]}"; do put "$src" "${CF[$src]}"; done
   if ! activate; then echo "nginx config test or activation failed in $ctr" >&2; restore_c; exit 1; fi
   # Loaded, not just installed: the new files are what the container answers with.
-  if ! docker exec "$ctr" nginx -T 2>/dev/null | grep -q 'absolute_redirect off'; then
+  # (grep reads to the end: with -q it stops at the first match, nginx dies writing the rest, and
+  # pipefail turns a good install into a failed one.)
+  if ! docker exec "$ctr" nginx -T 2>/dev/null | grep 'absolute_redirect off' >/dev/null; then
     echo "$ctr does not load the rendered config (no absolute_redirect in nginx -T)" >&2; restore_c; exit 1
   fi
   echo "nginx config (container $ctr) installed and active; previous copies in $BACKUP_DIR"

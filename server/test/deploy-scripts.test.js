@@ -180,7 +180,9 @@ describe('install-nginx.sh in container mode keeps the other apps of a shared ng
     sb.stub('chown', 'exit 0');
     // The container sees the files of conf/ at its own mount points.
     sb.stub('docker', `case "$*" in
-      *"cat /etc/nginx/fishtape.conf"|*"nginx -T") cat "$SANDBOX/conf/run-fishtape.conf" ;;
+      *"cat /etc/nginx/fishtape.conf") cat "$SANDBOX/conf/run-fishtape.conf" ;;
+      # Long, as on a real box: a reader that stops at its first match breaks the pipe.
+      *"nginx -T") set -e; cat "$SANDBOX/conf/run-fishtape.conf"; for i in $(seq 1 4000); do echo "# the rest of the config, line $i of many more to come"; done ;;
       *"cat /etc/nginx/snippets/"*) f="\${*: -1}"; cat "$SANDBOX/conf/run/snippets/\${f##*/}" ;;
       inspect*) echo true ;;
       *) : ;;

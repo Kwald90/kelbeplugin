@@ -22,7 +22,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - **TG Electric is off Fishtape's web server** ([deploy](modules/deploy.md)). It has its own container, files, image name and
   nightly backup on the box; Fishtape's nginx, settings and setup guide no longer mention it. Rate limits and sign-in
   lockouts now count each visitor's own address (every visitor used to be 127.0.0.1). v0.31.0, production.
-  Open: the test site still lives at tgelectrical.truecollarbuilt.com.
+  Open: the test site still lives at tgelectrical.truecollarbuilt.com. v0.31.1: `install-nginx.sh` no longer undoes a good
+  install when its last check stops reading early.
 - **Parts & prices: any supplier's invoice into parts, prices and job costs** ([parts](modules/parts.md), how to use it in
   [office/supplier-invoices.md](office/supplier-invoices.md)). Drop in PDFs, Excel, CSV or photos, scan with the phone, or
   watch a folder. Invoices are read from their own headings with no template per supplier; unknown headings are asked
