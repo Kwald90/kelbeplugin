@@ -41,8 +41,9 @@ this DPA is the contractual protection PIPEDA expects you to have in place.
 - We use your personal information only to provide, maintain, secure and support the service, and as
   this DPA allows. We do not sell it, use it for advertising, or use it to build the product.
 - **Data minimization is built into the product.** Fishtape collects only the fields its features
-  need. **There are no fields for Social Insurance Numbers, health information, or bank account
-  numbers, and we do not collect them.** Payment card numbers are handled by Stripe and are never
+  need. **There are no fields for Social Insurance Numbers or bank account
+  numbers, and we do not collect them.** Workplace injury reports, if you use them, can hold health
+  details that only your managers can see. Payment card numbers are handled by Stripe and are never
   stored on our systems.
 - Where location is recorded (crew location while clocked in; one fix at the signing of a field
   ticket), it is limited to the stated purpose, off unless you turn it on, and subject to notice to

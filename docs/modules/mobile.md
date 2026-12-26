@@ -53,8 +53,8 @@ None of its own. The app talks to the same API as the web; session-starting call
 - Sibling areas: [auth](auth.md), [deploy](deploy.md)
 
 ## Known gaps / next upgrades
-- iOS device acceptance and public App Store release still to finish (docs/BACKLOG.md:80).
-- App Store guideline 3.1: buying plans through Stripe inside the app risks rejection; recommended to show the plan only and buy on the web (docs/BACKLOG.md:85).
+- Public App Store release: the listing is filled in and waits for the owner's legal details, the public privacy policy and a reviewer sign-in (PROGRESS 2026-12-26).
+- App Store screenshots: 1206 x 2622 (required), 1320 x 2868 and iPad 2064 x 2752, made with the demo data under a made-up company name.
 - Google/Microsoft sign-in is hidden in the iOS app; needs native OIDC with PKCE (docs/BACKLOG.md:140).
 - The sign-up welcome link is web-only in the app (docs/BACKLOG.md:139).
 - Build Mac password change and no-sleep setting (docs/BACKLOG.md:97).

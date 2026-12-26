@@ -17,6 +17,16 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-26
+
+- **App Store listing filled in, not submitted** ([mobile](modules/mobile.md)). Version 1.0 with build 20261226.558: text,
+  category, age rating, price (free), Canada only, privacy answers (saved, not published), review notes, and screenshots
+  from the real app with a made-up company (7 iPhone at 6.9" and 6.3", 6 iPad at 13"). Release is manual after approval.
+  Apple still asks for: copyright, content rights, a public privacy policy address, publishing the privacy answers, a
+  reviewer sign-in and a review contact. The draft privacy notice wrongly said Fishtape keeps no health information;
+  injury reports do. Both that draft and the data processing addendum's now say so. Open:
+  a lawyer's review of both and the company's legal details.
+
 ## 2026-12-25
 
 - **Parts & prices reads real invoices without AI, and runs projects from invoice to customer bill** ([parts](modules/parts.md)).
@@ -27,7 +37,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   no longer offers plans for sale (Apple's rule). Migration 0195. v0.32.0, production and TestFlight 1.0 (20261226.534).
   v0.32.1: amounts beside short bars are readable, and the "Parts and job costs only" preset includes customer invoices.
   v0.32.2: twelve screens could print the word "null" where an optional block was missing (Wire runs with no runs, Parts
-  for staff who can't edit, job costs, settings and others); fixed, with a test that stops it coming back.
+  for staff who can't edit, job costs, settings and others); fixed, with a test that stops it coming back. Production (0aac75d, 2026-12-26) and TestFlight 1.0 (20261226.558).
   Open: real EECOL and Anixter files, a first reading with real AI keys, the price.
 - **TG Electric is off Fishtape's web server** ([deploy](modules/deploy.md)). It has its own container, files, image name and
   nightly backup on the box; Fishtape's nginx, settings and setup guide no longer mention it. Rate limits and sign-in

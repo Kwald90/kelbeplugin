@@ -43,9 +43,10 @@ and [data processing addendum](data-processing-addendum.md) are how subscribers 
 
 ## What we collect and why
 
-We collect only what a feature needs. **The product has no fields for Social Insurance Numbers,
-health information, or bank account numbers, and we do not ask for them.** Payment card numbers are
-handled by Stripe and never stored on our systems.
+We collect only what a feature needs. **The product has no fields for Social Insurance Numbers
+or bank account numbers, and we do not ask for them.** Payment card numbers are handled by Stripe and
+never stored on our systems. The one place health information can be kept is a workplace injury report;
+see "Injury reports" below.
 
 **Information we control (our own relationship with a subscriber):**
 
@@ -73,6 +74,11 @@ when they leave and out when they get home. Their home location stays on their p
 sent to us or their employer, and for each drive only the total kilometres are kept, never the
 route. They can turn it off at any time. The subscriber is the business in
 control of its crew's location data; we are its service provider.
+
+**Injury reports.** A subscriber's crew can report a workplace incident. If someone was hurt, the
+report can hold who was hurt, the kind of injury, the body part and the treatment. Only that
+subscriber's managers can see those details. The subscriber decides what is recorded; we only store it
+for them.
 
 **Signatures on field tickets and documents.** When a customer signs an extra-work ticket, estimate
 or change order, Fishtape keeps the signer's name, the signature, the time, and — if the subscriber
