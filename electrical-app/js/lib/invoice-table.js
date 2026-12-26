@@ -14,7 +14,7 @@
 // Pure: no DOM, no network. File content is untrusted: text in, plain data out, every string and
 // list is cut to a length, and nothing is evaluated.
 import { chargeLine, checkTotals, detectSupplier, parseDate, parseSupplierText, MAX_LINES } from './supplier-mail.js';
-import { currencyOf, dateOrder, docTypeOf, gridFields, letterhead, plainText, senderRows, settleDate } from './invoice-fields.js';
+import { currencyOf, dateOrder, docTypeOf, gridFields, labelOf, letterhead, plainText, senderRows, settleDate } from './invoice-fields.js';
 
 export const MAX_ROWS = 4000;
 const MAX_COLS = 60;
@@ -60,11 +60,11 @@ const HEADINGS = [
   ['lineNo', /^(?:ln|line|lin|ligne|seq|#|item seq)(?: ?(?:#|no|num|number))?$/],
   ['list', /\b(?:list|msrp|retail|suggested|catalog(?:ue)? price|book price|trade price)\b/],
   ['discount', /^(?:disc|discount|disc %|% disc|discount %|rebate|escompte)$/],
-  ['shipped', /^(?:ship|shipped|shp|shpd|expedie|livre|(?:qty|quantity|qte|quant) (?:ship|shipped|shp|shpd|inv|invoiced|billed|delivered)|(?:ship|shipped|shp|invoiced|billed|delivered) (?:qty|quantity))$/],
-  ['ordered', /^(?:ord|ordered|commande|order qty|order quantity|(?:qty|quantity|qte|quant) (?:ord|ordered|order)|(?:ord|ordered) (?:qty|quantity))$/],
+  ['shipped', /^(?:ship|shipped|shp|shpd|expedie|livre|(?:qty|quantity|qte|quant) (?:ship|shipped|shp|shpd|inv|invoiced|billed|delivered)|(?:qte|quantite) (?:expediee?|livree?|facturee?)|(?:ship|shipped|shp|invoiced|billed|delivered) (?:qty|quantity))$/],
+  ['ordered', /^(?:ord|ordered|commande|order qty|order quantity|(?:qty|quantity|qte|quant) (?:ord|ordered|order)|(?:qte|quantite) commandee?|(?:ord|ordered) (?:qty|quantity))$/],
   ['qty', /^(?:qty|quantity|quan|quant|qte|quantite|units|pcs|pieces|count)$/],
   ['per', /^(?:per|price per|price (?:uom|um|u\/m|unit|code|basis)|p\/?u|pricing (?:unit|uom)|unit code|uop)$/],
-  ['uom', /^(?:u ?\/? ?m|uom|uofm|u of m|unit(?: of (?:measure|issue|sale))?|units? meas(?:ure)?|unite|sell(?:ing)? (?:uom|unit)|measure)$/],
+  ['uom', /^(?:u ?\/? ?m|uom|uofm|u of m|unit(?: of (?:measure|issue|sale))?|units? meas(?:ure)?|unite(?: de mesure)?|sell(?:ing)? (?:uom|unit)|measure)$/],
   ['amount', /^(?:ext|extd|extended|extension|amount|amt|montant|line (?:total|amount)|total(?: price| amount| cost)?|(?:ext|extd|extended) (?:price|amount|amt|cost|total)|net (?:amount|amt|total)|item total|price ext(?:ended)?|value)$/],
   ['price', /^(?:(?:unit|net|your|sell|selling|customer|my|each|cust|invoice|unit net|net unit|contract) ?(?:price|cost|prc)|price|cost|rate|prix|prix unitaire|unit ?\$|price ?\/ ?unit|price each|cost each|unit)$/],
   ['mfrNo', /^(?:mfr|mfg|manufacturer|manuf|vendor|oem)(?: ?(?:#|no|num|number|part|part ?#|part no|part number|cat|cat ?#|cat no|catalog|catalogue|item|code))+$|^model(?: ?(?:#|no|number))?$/],
@@ -79,6 +79,11 @@ export function roleOf(heading) {
   const k = headKey(heading);
   if (!k) return null;
   for (const [role, re] of HEADINGS) if (re.test(k)) return role;
+  // "UNIT PRICE / PRIX UNITAIRE": both languages in one heading, when every half that is known says the same.
+  if (/\s\/\s/.test(String(heading))) {
+    const halves = [...new Set(String(heading).split(/\s\/\s/).map(roleOf).filter(Boolean))];
+    if (halves.length === 1) return halves[0];
+  }
   // "Item Description", "Net Price (CAD)", "Qty Shipped (EA)": try again without what is in brackets.
   // "PartNumber", "LineTotal", "InvoiceDate": a heading written as one word, as in someone's own workbook.
   for (const again of [String(heading).replace(/\([^)]*\)|\bcad\b|\$/gi, ' '), String(heading).replace(/([a-z])([A-Z])/g, '$1 $2')].map(headKey)) {
@@ -352,7 +357,7 @@ export function lineFromCells(got) {
   let uom = got.uom && UNIT.test(got.uom.trim()) ? got.uom.trim().toUpperCase() : null;
   for (const q of [shipped, qty, ordered]) if (!uom && q?.unit && UNIT.test(q.unit)) uom = q.unit;
   if (uom === 'K') uom = 'KG'; // "4.49 K": cut off by a narrow column
-  if (!uom && /^\s*KM\s*$/i.test(got.per || '')) uom = 'M'; // priced per kilometre: the quantity is metres
+  if (!uom && (/^\s*KM\s*$/i.test(got.per || '') || price?.unit === 'KM')) uom = 'M'; // priced per kilometre: the quantity is metres
   const per = perOf(got.per) ?? (price?.unit ? perOf(price.unit) : null);
   let partNo = got.partNo ? cut(got.partNo, 80) : null;
   let description = cut(got.description, 300);
@@ -395,7 +400,7 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
   const header = findHeader(rows, layouts);
   if (!header) return null;
   const headText = new Set(header.columns.map((c) => headKey(c.text)));
-  const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], at: [], backorders: [], charges: [], skipped: 0, more: 0, used: new Set() };
+  const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], at: [], backorders: [], charges: [], skipped: 0, nothing: 0, more: 0, used: new Set() };
   for (let i = 0; i < header.span; i++) out.used.add(header.index + i);
   let last = null, lastX = null;
   let done = false;
@@ -416,7 +421,7 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
     const got = lineFromRow(row, header);
     const line = lineFromCells(got);
     if (line) out.used.add(at);
-    if (line?.backorder) { if (out.backorders.length < 100) out.backorders.push({ partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }); last = null; continue; }
+    if (line?.backorder) { out.nothing++; if (out.backorders.length < 100) out.backorders.push({ partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }); last = null; continue; }
     if (line) {
       if (out.lines.length < maxLines) { out.lines.push(line); out.at.push(at); } else out.more++;
       last = line;
@@ -427,6 +432,8 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
     const under = last && row.cells.length === 1 && lastX != null && Math.abs(row.cells[0].x - lastX) <= 4 && !/\$\s?\d/.test(text);
     const id = last && row.cells.length <= 2 ? /(?:^|\s)(?:part|item|product|catalog(?:ue)?|cat|stock|sku|model|mfr|mfg)\s*(?:id|#|no\.?|num(?:ber)?|code)?\s*[#:]\s*:?\s*([A-Z0-9][A-Z0-9\-/.#_+*]{2,39})$/i.exec(text) : null;
     if (id) { if (!last.partNo) last.partNo = id[1]; else if (!last.mfrNo && last.partNo !== id[1]) last.mfrNo = id[1]; out.used.add(at); continue; }
+    // "NO DU CLIENT: --" under an item is about the order, not the part.
+    if (last && row.cells.length === 1 && labelOf(/^([^:]{2,40}):/.exec(text)?.[1])) continue;
     // Only words under the description: it wrapped onto this row.
     const wrapped = row.cells.length <= 2 && row.cells.every((c) => readNumber(c.s) == null && ['description', 'partNo', 'mfrNo'].includes(columnFor(c, header.columns)?.role));
     // Straight under the description, "250W" or "Inputs: 4 DC" is still the description.
@@ -534,5 +541,5 @@ export function readPurchaseList(rows, layouts = null, { maxLines = MAX_ROWS } =
   if (!t) return null;
   const has = (r) => t.header.columns.some((c) => c.role === r);
   if (!has('date') && !has('invoiceNumber')) return null;
-  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, headerSpan: t.header.span, rows: t.lines, at: t.at, used: t.used, skipped: t.skipped };
+  return { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered, headerIndex: t.header.index, headerSpan: t.header.span, rows: t.lines, at: t.at, used: t.used, skipped: t.skipped, nothing: t.nothing };
 }

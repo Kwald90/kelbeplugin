@@ -3,10 +3,11 @@
 // (lib/invoice-table.js); nothing here touches bills or the books. Pure: no DOM, no network.
 //
 //   readHistorySheets(sheets, layouts)      every sheet with a list in it, with its lines
+//   linkProjects(sheets, read)            projects kept on a sheet of their own, matched by line ID
 //   sameLists(sheets)                       which sheets repeat another one (a backup tab, a price list)
 //   historyRows(lines, { ... })             lines -> rows to store, and why others were left out
 //   newJobTitle(name)                       a project's name in the sheet -> the title of its job
-import { headerCandidates, readPurchaseList, sheetRows, signatureOf } from './invoice-table.js';
+import { headerCandidates, headKey, readPurchaseList, roleOf, sheetRows, signatureOf } from './invoice-table.js';
 import { normPart, supplierFamily } from './parts.js';
 import { vendorName } from './purchasing.js';
 import { parseDate } from './supplier-mail.js';
@@ -32,15 +33,64 @@ export function readHistorySheets(sheets, layouts = null) {
       continue;
     }
     const head = rows.slice(0, first.headerIndex + first.headerSpan);
-    const lines = [...first.rows];
-    let skipped = first.skipped;
-    for (let at = CHUNK; at < Math.min(rows.length, MAX_HISTORY_ROWS); at += CHUNK) {
-      const more = readPurchaseList(sheetRows([...head, ...rows.slice(at, at + CHUNK)]), layouts);
-      if (more) { lines.push(...more.rows); skipped += more.skipped; }
+    // Where each line stands in the sheet, for a project kept on another one.
+    const at = (list, from) => list.rows.map((l, i) => ({ ...l, row: rows[list.at[i] + from] }));
+    const lines = at(first, 0);
+    let { skipped, nothing } = first;
+    for (let n = CHUNK; n < Math.min(rows.length, MAX_HISTORY_ROWS); n += CHUNK) {
+      const more = readPurchaseList(sheetRows([...head, ...rows.slice(n, n + CHUNK)]), layouts);
+      if (more) { lines.push(...at(more, n - head.length)); skipped += more.skipped; nothing += more.nothing; }
     }
-    out.push({ name: s.name, signature: first.signature, columns: first.columns, lines, skipped, rowCount: rows.length, cut: rows.length > MAX_HISTORY_ROWS });
+    out.push({ name: s.name, signature: first.signature, columns: first.columns, headings: head.at(-1), lines, skipped, nothing, rowCount: rows.length, cut: rows.length > MAX_HISTORY_ROWS });
   }
+  linkProjects(sheets, out);
+  for (const s of out) for (const l of s.lines) delete l.row;
   return out;
+}
+
+const text = (v) => String(v ?? '').trim();
+const isId = (heading) => /\b(?:id|key)$/.test(headKey(String(heading ?? '').replace(/([a-z])([A-Z])/g, '$1 $2')));
+
+/**
+ * Some workbooks keep the project of each purchase on a sheet of its own: a line ID and a project. Puts those
+ * projects on the lines, matched by that ID. Never by position: a formula that copies "the same row" of the
+ * other sheet gives lines somebody else's project as soon as either sheet is sorted.
+ * Sets `projects` on the sheet: { from, count, differ, column }. `differ`: lines whose own sheet shows another project.
+ */
+function linkProjects(sheets, read) {
+  for (const s of read) {
+    if (!s.lines.length) continue;
+    const ids = (s.headings || []).map((h, col) => ({ col, key: headKey(h) })).filter((c, i) => isId(s.headings[i]));
+    for (const { col, key: k } of ids) {
+      const mine = s.lines.map((l) => text(l.row?.[col])), own = new Set(mine.filter(Boolean));
+      if (own.size < mine.length * 0.95) continue; // not one ID for each line
+      let best = null;
+      for (const o of sheets || []) {
+        if (o.name === s.name) continue;
+        const rows = (o.rows || []).slice(0, MAX_HISTORY_ROWS);
+        const head = rows.slice(0, 20).findIndex((r) => r.some((c) => headKey(c) === k) && r.some((c) => roleOf(c) === 'job'));
+        if (head < 0) continue;
+        const idCol = rows[head].findIndex((c) => headKey(c) === k), jobCol = rows[head].findIndex((c) => roleOf(c) === 'job');
+        const jobs = new Map(), clash = new Set();
+        for (const r of rows.slice(head + 1)) { const id = text(r[idCol]); if (!id) continue; if (jobs.has(id) && jobs.get(id) !== text(r[jobCol])) clash.add(id); jobs.set(id, text(r[jobCol])); }
+        for (const id of clash) jobs.delete(id);
+        const found = mine.filter((id) => jobs.has(id)).length, count = mine.filter((id) => jobs.get(id)).length;
+        if (count && found >= mine.length * 0.6 && (!best || count > best.count)) best = { from: o.name, jobs, count };
+      }
+      if (!best) continue;
+      const shown = s.headings.map((h, i) => ({ i, h: text(h) })).filter(({ h }) => /^(?:job|project|projet)\s*\d*$/i.test(h));
+      const wrong = new Map();
+      s.lines.forEach((l, i) => {
+        if (!best.jobs.has(mine[i])) return;
+        const job = best.jobs.get(mine[i]);
+        for (const c of shown) { const v = text(l.row[c.i]); if (v && v !== '0' && key(v) !== key(job)) wrong.set(c.h, (wrong.get(c.h) || 0) + 1); else if (job && v === '0') wrong.set(c.h, (wrong.get(c.h) || 0) + 1); }
+        if (job) l.job = job; else if (!l.job) l.noJob = true; // it is on the list, and nobody gave it a project
+      });
+      const [column, differ] = [...wrong].sort((a, b) => b[1] - a[1])[0] || [null, 0];
+      s.projects = { from: best.from, count: best.count, differ, column };
+      break;
+    }
+  }
 }
 
 const key = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
@@ -103,7 +153,7 @@ export function historyRows(lines, { vendors = [], jobs = [], bills = [], histor
     const s = supplierOf(l.supplier);
     if (l.invoiceNumber && s.vendorId && billed.has(`${s.vendorId}|${key(l.invoiceNumber)}`)) { dropped.billed++; continue; }
     // The PO only speaks when the line names no project: a PO of "Shop" is not the project beside it.
-    const jobId = jobBy.get(key(l.job) || key(l.po)) || null;
+    const jobId = jobBy.get(key(l.job) || (l.noJob ? '' : key(l.po))) || null;
     const r = {
       date, vendorId: s.vendorId, ...(s.supplier ? { supplier: s.supplier } : {}), ...(l.invoiceNumber ? { invoiceNumber: l.invoiceNumber } : {}), partNo: l.partNo || null, description: l.description || l.partNo || '',
       qty: l.qty, uom: l.uom || null, price: l.price ?? null, per: l.per || 1, amountCents: l.amountCents, ...(l.mfrNo ? { mfrNo: l.mfrNo } : {}), ...(l.upc ? { upc: l.upc } : {}), ...(jobId ? { jobId } : {}), ...(l.job || l.po ? { ref: l.job || l.po } : {}),

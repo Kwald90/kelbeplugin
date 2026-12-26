@@ -57,3 +57,26 @@ test('a list with no supplier column takes the one picked', () => {
   assert.equal(historyRows(lines, { vendors }).noSupplier, 1);
   assert.equal(historyRows(lines, { vendors, vendorId: 'v-eecol' }).rows[0].vendorId, 'v-eecol');
 });
+
+test('projects kept on a sheet of their own are matched by line ID, never by position', () => {
+  const HEADS = ['PartNumber', 'Description', 'Quantity', 'UnitPrice', 'PricingUnit', 'LineTotal', 'InvoiceDate', 'PO', 'InvoiceNumber', 'Vendor', 'PurchaseLineID', 'Project', 'Project2'];
+  const line = (n, po, wrong, qty = 2) => [`P${n}`, `Part ${n}`, String(qty), '5', 'E', String(qty * 5), '2025-03-02', po, `10${n}`, 'EECOL', `EECOL|10${n}|P${n}   `, '', wrong];
+  const list = { name: 'Purchase History', rows: [HEADS, line(1, 'SHOP', 'Barn'), line(2, 'SHOP', '0'), line(3, 'BARN', 'House'), line(4, 'X', 'House'), line(5, 'X', 'Barn', 0)] };
+  const given = { name: 'Project Assignment', rows: [['PurchaseLineID', 'Project', 'PO'], ['EECOL|104|P4', 'House', 'X'], ['EECOL|103|P3', '', 'BARN'], ['EECOL|102|P2', 'Barn', 'SHOP'], ['EECOL|101|P1', 'House', 'SHOP'], ['EECOL|105|P5', '', 'X']] };
+  const read = readHistorySheets([list, given]), s = read.find((x) => x.name === 'Purchase History');
+  assert.deepEqual(s.lines.map((l) => l.job ?? null), ['House', 'Barn', null, 'House']);
+  assert.deepEqual(s.projects, { from: 'Project Assignment', count: 3, differ: 3, column: 'Project2' });
+  assert.equal(s.nothing, 1); // ordered, nothing shipped
+  assert.ok(s.lines.every((l) => !('row' in l)));
+  const r = historyRows(s.lines, { vendors, jobs: [{ id: 'barn', number: '1', title: 'Barn' }] });
+  // Nobody gave line 3 a project, so its PO doesn't either.
+  assert.deepEqual(r.rows.map((x) => x.jobId ?? null), [null, 'barn', null, null]);
+  assert.deepEqual(r.unknownJobs.map((j) => [j.name, j.count]), [['House', 2]]);
+});
+
+test('another sheet that only shares part numbers does not hand out projects', () => {
+  const rows = [HEAD, row('2025-03-02', '100', 'EECOL', 'A1', 1, 5), row('2025-03-03', '101', 'EECOL', 'A2', 1, 5)];
+  const [s] = readHistorySheets([{ name: 'S', rows }, { name: 'Kits', rows: [['Part Number', 'Project'], ['A1', 'Barn'], ['A2', 'Barn']] }]);
+  assert.deepEqual(s.lines.map((l) => l.job ?? null), [null, null]);
+  assert.equal(s.projects, undefined);
+});

@@ -36,10 +36,23 @@ const LABELS = [
   ['orderNumber', 3, new RegExp(`^(?:sales |our |web |shop )?order${N}$|^(?:sales|web) order$|^so${N}$|^confirmation${N}$`)],
   ['account', 3, new RegExp(`^(?:customer|cust|account|acct|client)${N}$|^(?:account|acct)$`)],
   ['terms', 3, /^(?:payment )?terms$/],
+  // French, as printed on Canadian invoices.
+  ['number', 3, /^(?:no|n°|numero|numéro) (?:de |de la )?facture$/],
+  ['date', 3, /^date (?:de |de la )?(?:facture|facturation)$/],
+  ['dueDate', 3, /^(?:date d[ e]?échéance|date d ?echeance|échéance|echeance)$/],
+  ['po', 3, /^(?:(?:no|n°|numero|numéro) de )?(?:commande (?:du |de votre )?client|bon de commande|votre commande)$/],
+  ['orderNumber', 3, /^(?:no|n°|numero|numéro) de (?:notre )?commande$/],
+  ['account', 3, /^(?:no|n°|numero|numéro) (?:de |du )(?:client|compte)$/],
+  ['terms', 3, /^(?:conditions|modalités|modalites)(?: de paiement)?$/],
   ['other', 3, new RegExp(`^(?:page|ship(?:ping)? (?:via|method|date)|shipped via|via|freight(?: charges| terms)?|sales ?(?:person|rep)|salesman|rep|branch|bill(?:ed)? to|sold to|ship(?:ped)? to|deliver(?:ed)? to|mail payments to|remit(?: payments?)? to|written by|ordered by|phone|fax|tel|email|amount due|balance due|total|subtotal|currency|tracking${N}?|warehouse|job(?: name|${N})?)$`)],
 ];
 /** What a cell is a label for: { field, rank } or null. */
 export function labelOf(s) {
+  // "INVOICE NO / NO DE FACTURE": both languages in one label. The halves that are known have to agree.
+  if (/\s\/\s/.test(String(s))) {
+    const halves = cut(s, 120).split(/\s\/\s/).map(labelOf).filter(Boolean);
+    return halves.length && halves.every((h) => h.field === halves[0].field) ? halves.reduce((a, b) => (b.rank > a.rank ? b : a)) : null;
+  }
   const k = labelKey(s);
   if (!k || k.length > 40) return null;
   for (const [field, rank, re] of LABELS) if (re.test(k)) return { field, rank };

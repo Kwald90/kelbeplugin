@@ -19,6 +19,13 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **Parts & prices matches projects by line ID when they are on a sheet of their own** ([parts](modules/parts.md)). Some
+  people keep a list of purchases and, on another sheet, the project of each one. The import now joins the two by the line's
+  ID and says how many lines show another project beside them (a formula that copies "the same row" goes wrong as soon as
+  either sheet is sorted). It also shows the total before tax, says how many lines had nothing shipped, and folds the sheets
+  that aren't purchases into one row. Invoices whose labels are in English and French together ("INVOICE NO / NO DE FACTURE")
+  now give their number, date and PO, and a price per KM counts metres. v0.32.3.
+  Open: original EECOL and Anixter files; the layouts were tested with made-up ones.
 - **App Store listing filled in, not submitted** ([mobile](modules/mobile.md)). Version 1.0 with build 20261226.558: text,
   category, age rating, price (free), Canada only, privacy answers (saved, not published), review notes, and screenshots
   from the real app with a made-up company (7 iPhone at 6.9" and 6.3", 6 iPad at 13"). Release is manual after approval.

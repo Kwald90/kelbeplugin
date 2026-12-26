@@ -259,25 +259,28 @@ export function renderImport(root, ctx) {
       return;
     }
     const r = matched(), projects = r.unknownJobs;
-    const names = vendorNames(store), left = r.dropped;
+    const names = vendorNames(store), left = r.dropped, used = sheets.filter((_, i) => !off.has(i)), nothing = used.reduce((n, s) => n + (s.nothing || 0), 0);
     host.append(...[
       ui.listGroup({ header: file.name },
         ui.listRow({ title: 'Purchases', value: r.rows.length.toLocaleString() }),
+        ui.listRow({ title: 'Total before tax', value: ui.fmtMoney(r.rows.reduce((n, x) => n + (x.amountCents || 0), 0)) }),
         r.from ? ui.listRow({ title: 'Dates', value: dateRange(ui, r.from, r.to) }) : null,
         r.vendorIds.length || r.unknownSuppliers.length ? ui.listRow({ title: 'Suppliers', value: [...r.vendorIds.map((id) => names.get(id)), ...r.unknownSuppliers].slice(0, 3).join(', ') + (r.vendorIds.length + r.unknownSuppliers.length > 3 ? ` and ${r.vendorIds.length + r.unknownSuppliers.length - 3} more` : '') }) : null,
         r.noSupplier || vendorId ? ui.listRow({ title: 'Bought from', value: vendorId ? names.get(vendorId) : 'Pick the supplier', onClick: pickVendor, dataset: { importVendor: '1' } }) : null,
         r.jobIds.length ? ui.listRow({ title: 'Matched to jobs', value: plural(r.jobIds.length, 'job') }) : null),
       sheetsGroup(),
+      ...used.filter((s) => s.projects?.differ).map((s) => note(ui, `In “${s.name}”, ${plural(s.projects.differ, 'line')} ${s.projects.differ === 1 ? 'shows' : 'show'} a different project in “${s.projects.column}” than “${s.projects.from}” gives ${s.projects.differ === 1 ? 'it' : 'them'}. Fishtape matched each line by its ID and used “${s.projects.from}”.`, { tone: 'warning' })),
       projects.length ? ui.listGroup({ header: `Projects in the file (${projects.length})`, footer: canJobs() ? (addJobs ? 'Each becomes a job with this name, with its purchases on it.' : 'Their purchases come in without a job.') : 'Jobs aren’t part of your plan, so these purchases come in without one.' },
         canJobs() ? switchRow(ui, { title: 'Add them as jobs', checked: addJobs, onChange: (on) => { addJobs = on; draw(); }, dataset: { addJobs: '1' } }) : null,
         projects.slice(0, 12).map((p) => ui.listRow({ icon: 'briefcase', tone: canJobs() && addJobs ? 'orange' : 'gray', title: p.name, subtitle: `${plural(p.count, 'purchase')}, last ${shortDate(ui, p.last)}`, value: ui.fmtMoney(p.cents), dataset: { project: p.name } })),
         projects.length > 12 ? ui.listRow({ title: `And ${projects.length - 12} more` }) : null) : null,
       r.unknownSuppliers.length ? ui.listGroup({ header: `New suppliers (${r.unknownSuppliers.length})` }, switchRow(ui, { title: 'Add them to your suppliers', subtitle: r.unknownSuppliers.slice(0, 6).join(', ') + (r.unknownSuppliers.length > 6 ? ` and ${r.unknownSuppliers.length - 6} more` : ''), checked: addVendors, onChange: (on) => { addVendors = on; draw(); }, dataset: { addVendors: '1' } })) : null,
-      left.noDate + left.billed + left.repeated ? ui.listGroup({ header: 'Left out' },
+      left.noDate + left.billed + left.repeated + nothing ? ui.listGroup({ header: 'Left out' },
         left.repeated ? ui.listRow({ title: 'Already brought in', value: left.repeated.toLocaleString() }) : null,
         left.billed ? ui.listRow({ title: 'Already filed as an invoice', value: left.billed.toLocaleString() }) : null,
+        nothing ? ui.listRow({ title: 'Nothing shipped', subtitle: 'Ordered, with a quantity of 0', value: nothing.toLocaleString() }) : null,
         left.noDate ? ui.listRow({ title: 'No date', value: left.noDate.toLocaleString() }) : null) : null,
-      ...ask.map((s) => details(ui, `The sheet “${s.name}” needs a look`, {}, columnsCard(s))),
+      ask.length ? details(ui, ask.length === 1 ? `Not read: the sheet “${ask[0].name}”, which has no date` : `Not read: ${ask.length} sheets with no date`, {}, ...ask.map(columnsCard)) : null,
       r.rows.length ? card(ui, { header: 'The first ones', footer: 'Check that part, quantity and price are in the right place.' }, h('div', { class: 'pt-sheet-wrap' }, h('table', { class: 'pt-sheet is-table' }, h('thead', null, h('tr', null, ['Date', 'Part', 'Description', 'Qty', 'Price', 'Amount'].map((t, n) => h('th', { scope: 'col', class: n > 2 ? 'num' : null }, t)))),
         h('tbody', null, r.rows.slice(0, 8).map((x) => h('tr', null, h('td', null, x.date), h('td', null, x.partNo || ''), h('td', { class: 'pt-wide' }, x.description), h('td', { class: 'num' }, qtyText(x.qty)), h('td', { class: 'num' }, x.price == null ? '' : `${fmtUnitPrice(x.price)}${x.per > 1 ? ` /${x.per}` : ''}`), h('td', { class: 'num' }, ui.fmtMoney(x.amountCents)))))))) : null,
       ui.actionBar({ label: r.rows.length ? `Bring in ${plural(r.rows.length, 'purchase')}` : 'Nothing new in here', icon: 'check', disabled: !r.rows.length || busy, onClick: () => run(r) }, { label: 'Other file', onClick: () => { sheets = null; draw(); } }),
