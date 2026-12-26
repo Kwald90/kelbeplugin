@@ -523,7 +523,7 @@ function aroundTable(doc, rows, t, hints) {
   const cur = currencyOf(rows);
   if (cur) doc.currency = cur;
   doc.docType = doc.credit ? 'invoice' : docTypeOf(rows);
-  // On a confirmation, "Your order # 401160" is the supplier's number for it, not the customer's PO.
+  // On a confirmation, "Your order # 123456" is the supplier's number for it, not the customer's PO.
   if (doc.docType === 'order' && doc.po && doc.po === doc.orderNumber) doc.po = null;
   // A supplier's spreadsheet often has the lines and no total: work it out when every line holds.
   if (sheet && doc.totalCents == null && doc.lines.length && doc.lines.every((l) => l.checked)) {

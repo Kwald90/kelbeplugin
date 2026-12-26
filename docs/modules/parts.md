@@ -56,7 +56,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/lib/parts-copy.js` : the copy on the company's own drive (File System Access API)
 - `electrical-app/js/lib/parts-review.js` : the reading as a draft a person edits, and what is still open
 - `electrical-app/js/lib/parts-history.js` : past purchases from a spreadsheet; `linkProjects()` takes each line's project
-  from another sheet by line ID (a heading ending in ID or Key, one value per line), never by position
+  from another sheet by line ID (a heading ending in ID or Key, one value per line), never by position;
+  `sameLists()` turns a repeated sheet off and `onlyHere()` finds the invoices only that sheet has
 - `electrical-app/js/lib/parts-{inbox,invoice,item,jobs,setup}-ui.js`, `parts-ui.js` : the screens and shared pickers; `css/parts.css`
 - `electrical-app/js/lib/parts-folder.js` : the watched folder in the browser, and the Windows helper script
 - `electrical-app/js/lib/apex.js`, `electrical-app/vendor/apexcharts-4.7.0/` : ApexCharts 4.7.0 (MIT), loaded when a chart is

@@ -70,7 +70,8 @@ use a paid key for invoices.
 - The same part under two suppliers' numbers? Link both to one price-book item, and its history joins up.
 
 **Past purchases:** Setup, **Bring in past purchases**, takes a supplier's purchase history or your
-own spreadsheet. Choose which sheets to use; one that repeats another is off so nothing counts twice. Projects
+own spreadsheet. Choose which sheets to use; one that repeats another is off so nothing counts twice. If a backup
+sheet has invoices the main sheet doesn't, those are offered on their own, and you can say no. Projects
 in the file can become jobs and new suppliers can be added. It adds to the price history only, never to your
 bills. You can undo a whole import.
 

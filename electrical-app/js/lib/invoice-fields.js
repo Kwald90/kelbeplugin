@@ -60,7 +60,7 @@ export function labelOf(s) {
 }
 
 const DATEISH = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|[a-zéû]{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}[-\s][a-zéû]{3,9}[-\s,]+\d{2,4}/i;
-/** Written the way invoice numbers are: "1040", "3/502188", "WP 0957945", "IN-0451234". Not a date, a phone or money. */
+/** Written the way invoice numbers are: "1040", "3/123456", "WP 0123456", "IN-0451234". Not a date, a phone or money. */
 export function numberIn(s) {
   const t = cut(s, 60).replace(/^[#:\s]+/, '');
   if (!/^(?:[A-Z]{1,5}[ -]?)?[A-Z0-9][A-Z0-9\-/]{1,24}$/i.test(t) || !/\d{2,}/.test(t)) return null;
@@ -111,7 +111,7 @@ export function gridFields(rows, { from = 0, to = rows.length } = {}) {
         break;
       }
     }
-    // Sentences: "Your Order # 401160 (placed on August 24, 2021)".
+    // Sentences: "Your Order # 123456 (placed on March 3, 2021)".
     const text = cells.map((c) => c.s).join('  ');
     const inv = /\b(?:invoice|inv)\s*(?:#|no\.?|number)\s*:?\s*([A-Z0-9][A-Z0-9\-/]{2,24})\b/i.exec(text);
     if (inv) take('number', 2, numberIn(inv[1]), 'text');

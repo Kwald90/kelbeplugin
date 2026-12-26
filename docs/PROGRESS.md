@@ -19,6 +19,11 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **A backup sheet no longer hides purchases that are nowhere else** ([parts](modules/parts.md)). Importing a workbook turned
+  off a sheet that repeats another one, and said nothing when that sheet also held newer invoices. Those invoices are now
+  found, shown with their count, dates and total, and brought in unless someone says no. Lines that disagree with the main
+  sheet, or have no invoice number, are left out with a warning. A backup that is mostly new was also counted twice where
+  the two overlap; now it is not. v0.32.4.
 - **Parts & prices matches projects by line ID when they are on a sheet of their own** ([parts](modules/parts.md)). Some
   people keep a list of purchases and, on another sheet, the project of each one. The import now joins the two by the line's
   ID and says how many lines show another project beside them (a formula that copies "the same row" goes wrong as soon as

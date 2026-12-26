@@ -5,6 +5,7 @@
 //   readHistorySheets(sheets, layouts)      every sheet with a list in it, with its lines
 //   linkProjects(sheets, read)            projects kept on a sheet of their own, matched by line ID
 //   sameLists(sheets)                       which sheets repeat another one (a backup tab, a price list)
+//   onlyHere(sheets, same)                 what a repeated sheet holds that the fuller one doesn't
 //   historyRows(lines, { ... })             lines -> rows to store, and why others were left out
 //   newJobTitle(name)                       a project's name in the sheet -> the title of its job
 import { headerCandidates, headKey, readPurchaseList, roleOf, sheetRows, signatureOf } from './invoice-table.js';
@@ -95,20 +96,60 @@ function linkProjects(sheets, read) {
 
 const key = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 
+/** "WP 0123456", "0123456" and "123456" are one invoice. Used only to decide that a line is NOT new. */
+const invoiceKey = (n) => { const k = key(n), d = /(\d+)$/.exec(k)?.[1].replace(/^0+/, ''); return d && d.length >= 4 ? d : k; };
+const hasRole = (s, r) => (s.columns || []).some((c) => c.role === r);
+/** A list of purchases, not a price list worked out from one. */
+const hasMoney = (s) => hasRole(s, 'amount') || hasRole(s, 'qty');
+const isList = (s) => hasRole(s, 'invoiceNumber') && hasMoney(s);
+const lineKey = (l) => `${normPart(l.partNo) || key(l.description)}|${l.amountCents ?? ''}`;
+
 /**
  * A workbook often holds the same purchases twice: a backup tab, or a price list worked out from the
  * purchases. Bringing both in would double every total. Returns Map(sheet index -> the index it repeats),
- * for sheets where most lines (same part, same day) are in a fuller sheet.
+ * for sheets where most lines (same part, same day) are in a fuller sheet, or where a tenth of them are the very
+ * same line of the same invoice: a backup that has gone its own way. onlyHere() says what such a sheet adds.
  */
 export function sameLists(sheets) {
-  const lists = (sheets || []).map((s, i) => ({ i, s, keys: new Set((s.lines || []).map((l) => `${String(l.date ?? '').trim()}|${normPart(l.partNo) || key(l.description)}`)) })).filter((x) => x.keys.size);
-  const has = (s, r) => (s.columns || []).some((c) => c.role === r);
-  const worth = ({ s }) => (/back ?_?up|\bcopy\b|\bold\b/i.test(s.name || '') ? 0 : 8) + (has(s, 'job') ? 4 : 0) + (has(s, 'amount') || has(s, 'qty') ? 2 : 0) + (has(s, 'invoiceNumber') ? 1 : 0);
+  const lists = (sheets || []).map((s, i) => ({ i, s, keys: new Set((s.lines || []).map((l) => `${String(l.date ?? '').trim()}|${normPart(l.partNo) || key(l.description)}`)), exact: new Set(isList(s) ? (s.lines || []).filter((l) => l.invoiceNumber).map((l) => `${invoiceKey(l.invoiceNumber)}|${lineKey(l)}`) : []) })).filter((x) => x.keys.size);
+  const worth = ({ s }) => (/back ?_?up|\bcopy\b|\bold\b/i.test(s.name || '') ? 0 : 8) + (hasRole(s, 'job') ? 4 : 0) + (hasRole(s, 'amount') || hasRole(s, 'qty') ? 2 : 0) + (hasRole(s, 'invoiceNumber') ? 1 : 0);
   const order = [...lists].sort((a, b) => worth(b) - worth(a) || b.s.lines.length - a.s.lines.length || a.i - b.i);
   const out = new Map(), kept = [];
   for (const x of order) {
-    const same = kept.find((k) => { let n = 0; for (const v of x.keys) if (k.keys.has(v)) n++; return n >= x.keys.size * 0.6; });
+    const same = kept.find((k) => { let n = 0; for (const v of x.keys) if (k.keys.has(v)) n++; if (n >= x.keys.size * 0.6) return true; let m = 0; for (const v of x.exact) if (k.exact.has(v)) m++; return m > 0 && m >= x.exact.size * 0.1; });
     if (same) out.set(x.i, same.i); else kept.push(x);
+  }
+  return out;
+}
+
+/**
+ * A backup tab is off because it repeats another sheet, but it can hold purchases that are nowhere else: someone
+ * restored the main list, or imported into the wrong one. Returns Map(sheet index -> { lines, invoices, differ, loose })
+ * for the sheets in `same`.
+ * `lines`: those on invoices no other sheet has, so adding them can't count anything twice.
+ * `differ`: lines on an invoice both have, with another part or amount. A person has to say which is right.
+ * `loose`: lines with no invoice number that no other sheet has either, so nobody can tell if they are new.
+ * A price list (no quantities or amounts) is worked out from the purchases, so it never counts.
+ */
+export function onlyHere(sheets, same) {
+  const out = new Map(), seen = new Map(), days = new Set(), day = (l) => `${String(l.date ?? '').trim()}|${lineKey(l)}`;
+  const count = (ls) => { const m = new Map(); for (const l of ls) m.set(lineKey(l), (m.get(lineKey(l)) || 0) + 1); return m; };
+  const byInvoice = (ls) => { const m = new Map(); for (const l of ls) { const k = invoiceKey(l.invoiceNumber); if (k) { if (!m.has(k)) m.set(k, []); m.get(k).push(l); } } return m; };
+  const keep = (ls) => { for (const [k, v] of byInvoice(ls)) seen.set(k, [...(seen.get(k) || []), ...v]); for (const l of ls) days.add(day(l)); };
+  (sheets || []).forEach((s, i) => { if (!same.has(i)) keep(s.lines || []); });
+  for (const [i, of] of same) {
+    const s = sheets[i];
+    if (!hasMoney(s) || !hasMoney(sheets[of])) continue;
+    const lines = [], invoices = new Set();
+    let differ = 0;
+    for (const [k, mine] of byInvoice(s.lines)) {
+      if (!seen.has(k)) { lines.push(...mine); invoices.add(k); continue; }
+      const there = count(seen.get(k));
+      for (const l of mine) { const n = there.get(lineKey(l)) || 0; if (n) there.set(lineKey(l), n - 1); else differ++; }
+    }
+    const loose = s.lines.filter((l) => !invoiceKey(l.invoiceNumber) && !days.has(day(l))).length;
+    if (lines.length || differ || loose) out.set(i, { lines, invoices: invoices.size, differ, loose });
+    keep(lines); // a second backup with the same invoice adds nothing
   }
   return out;
 }

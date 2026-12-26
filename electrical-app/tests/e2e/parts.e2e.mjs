@@ -574,7 +574,7 @@ try {
     await own.evaluate(`kelbe.store.saveSettings({ company: { ...kelbe.store.settings().company, name: 'Sample Electric', logo: ${J(PNG)} } }); true`);
   });
 
-  await step('someone’s own workbook: projects on a sheet of their own become jobs, a backup tab doesn’t count twice', async () => {
+  await step('someone’s own workbook: projects on a sheet of their own become jobs, a backup tab doesn’t count twice but gives what only it has', async () => {
     const heads = ['PartNumber', 'Description', 'Quantity', 'UnitPrice', 'PricingUnit', 'LineTotal', 'InvoiceDate', 'PO', 'InvoiceNumber', 'Vendor', 'Project'];
     const stuff = [['LB-10', '1 IN PVC LB CONDULET', 6.4, 'E'], ['NMD14-2', 'NMD90 14/2 WHITE', 1050, 'KM'], ['BR-20', 'BREAKER 20A 1P', 14.2, 'E'], ['STRAP-1', 'STRAP PVC 1 IN', 62, 'C'], ['PNL-40', 'PANEL 40 CCT 200A MAIN', 398, 'E']];
     const per = { E: 1, C: 100, KM: 1000 }, projects = ['Barn reno', 'Service upgrade', 'Shop', 'Cement shed', 'House 2026', 'General repair', 'Tools', 'Yard lights', 'Well pump', 'Garage', ''], out = [];
@@ -583,20 +583,27 @@ try {
     // The project of each line is on a sheet of its own, sorted another way; the list copies it by position, so it shows the wrong ones.
     const lineId = (r, i) => `${r[9]}|${r[8]}|${i}|${r[0]}`, given = out.map((r, i) => [lineId(r, i), r[10], r[7]]).reverse();
     const list = out.map((r, i) => [...r.slice(0, 10), '', lineId(r, i), given[i][1] || 0]);
-    const book = put('My parts.xlsx', buildXlsx({ sheets: [tab('PurchaseHistory_Backup', [heads, ...out.slice(0, 120)]), tab('Purchase History', [[...heads, 'PurchaseLineID', 'Project2'], ...list]), tab('Project Assignment', [['PurchaseLineID', 'Project', 'PO'], ...given])] }));
+    // Two newer invoices that only made it to the backup tab.
+    const newer = [['LB-10', '1 IN PVC LB CONDULET', 4, 7, 'E', 28, '2026-08-11', 'SHOP', 'WP 9001', 'Prairie Supply', ''], ['STRAP-1', 'STRAP PVC 1 IN', 200, 70, 'C', 140, '2026-09-11', 'SHOP', 'WP 9002', 'Prairie Supply', '']];
+    const book = put('My parts.xlsx', buildXlsx({ sheets: [tab('PurchaseHistory_Backup', [heads, ...newer, ...out.slice(0, 120)]), tab('Purchase History', [[...heads, 'PurchaseLineID', 'Project2'], ...list]), tab('Project Assignment', [['PurchaseLineID', 'Project', 'PO'], ...given])] }));
     await go(own, '#/parts/import');
     await choose(own, 'Choose file', [book]);
     await has(own, /Projects in the file/, 'the projects');
-    await has(own, /The same purchases as/, 'the backup tab is off');
+    await has(own, /Mostly the same purchases as/, 'the backup tab is off');
     await has(own, /matched each line by its ID and used “Project Assignment”/, 'the sheet that disagrees with itself');
+    await has(own, /Bring in 2 more purchases/, 'the purchases only the backup has');
+    await has(own, /2 invoices.*\$168\.00/, 'what they come to');
     await own.shot('60-workbook'); await own.evaluate('document.querySelector("[data-add-jobs]")?.scrollIntoView({ block: "center" }); true'); await own.shot('61-workbook-projects');
-    await tap(own, 'Bring in 132 purchases');
+    const flip = () => own.evaluate('(document.querySelector("[data-only-here] input, [data-only-here] [role=switch]") || document.querySelector("[data-only-here]")).click(); true');
+    await flip(); await has(own, /Bring in 132 purchases/, 'without them');
+    await flip(); await has(own, /Bring in 134 purchases/, 'with them');
+    await tap(own, 'Bring in 134 purchases');
     await own.waitFor('location.hash === "#/parts/overview"', 'the overview');
     await synced(own);
     const made = await row("SELECT data->>'title' AS t FROM jobs WHERE tenant_id = $1 AND data->>'notes' LIKE 'From My parts%'", [tg]);
     const sup = await row("SELECT count(*)::int AS n FROM vendors WHERE tenant_id = $1 AND data->>'name' IN ('Prairie Supply', 'Lakehead Electrical')", [tg]);
     const [{ total }] = await row("SELECT sum((r->>'amountCents')::int)::int AS total FROM price_history, jsonb_array_elements(data->'rows') r WHERE tenant_id = $1 AND data->>'file' = 'My parts.xlsx'", [tg]);
-    const want = Math.round(out.reduce((s, r) => s + r[5] * 100, 0));
+    const want = Math.round([...out, ...newer].reduce((s, r) => s + r[5] * 100, 0));
     const [barn] = await row("SELECT sum((r->>'amountCents')::int)::int AS cents FROM price_history h, jsonb_array_elements(h.data->'rows') r, jobs j WHERE h.tenant_id = $1 AND j.tenant_id = $1 AND j.data->>'title' = 'Barn reno' AND r->>'jobId' = j.id::text", [tg]);
     const barnWant = Math.round(out.filter((r) => r[10] === 'Barn reno').reduce((s, r) => s + r[5] * 100, 0));
     if (barn.cents !== barnWant) throw new Error(`Barn reno: ${barn.cents}, not ${barnWant}`);

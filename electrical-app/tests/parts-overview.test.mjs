@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chartBuckets, overview, periodRange, spendLines, topOf } from '../js/lib/parts-overview.js';
 import { chargeInvoice, chargeLine, chargeRows, lineTotal, partLine, sellCents, toMarkup } from '../js/lib/parts-charge.js';
-import { historyRows, newJobTitle, readHistorySheets, sameLists } from '../js/lib/parts-history.js';
+import { historyRows, newJobTitle, onlyHere, readHistorySheets, sameLists } from '../js/lib/parts-history.js';
 import { letterhead } from '../js/lib/invoice-fields.js';
 import { roleOf, sheetRows } from '../js/lib/invoice-table.js';
 import { restoreConflicts, unbilledTm } from '../js/lib/tm.js';
@@ -118,6 +118,29 @@ test('someone’s own workbook: headings written as one word, a backup tab, proj
   // Once it is a job, its lines find it.
   const again = historyRows(sheets[at].lines, { vendors, jobs: [{ id: 'j9', title: 'Shop' }, { id: 'j10', title: 'Barn reno' }] });
   assert.deepEqual([again.unknownJobs.length, again.rows.filter((x) => x.jobId === 'j10').length], [0, 2]);
+});
+
+test('a backup tab can hold purchases that are nowhere else: they are found, and nothing counts twice', () => {
+  const read = (...tabs) => { const s = readHistorySheets(tabs.map(([name, rows]) => ({ name, rows: [HEAD, ...rows] }))); return [s, onlyHere(s, sameLists(s))]; };
+  const newer = [buy('F1', 5, 2, 'E', 10, '2026-08-11', '2000101'), buy('F9', 1, 7, 'E', 7, '2026-08-11', '2000101'), buy('F2', 100, 150, 'C', 150, '2026-09-11', '2000202')];
+  let [s, x] = read(['Purchase History', mine], ['PurchaseHistory_Backup', [...newer, ...mine]]);
+  assert.deepEqual([...x].map(([i, e]) => [s[i].name, e.lines.map((l) => l.partNo), e.invoices, e.differ]), [['PurchaseHistory_Backup', ['F1', 'F9', 'F2'], 2, 0]]);
+  // A true copy has nothing of its own, whatever way its numbers are written.
+  const long = (n, how) => mine.map((r, i) => r.map((c, k) => (k === 8 ? how(`12345${i}`) : c)));
+  [, x] = read(['Purchase History', long(0, (n) => `WP 0${n}`)], ['Backup', long(0, (n) => n)]);
+  assert.equal(x.size, 0);
+  // The same invoice with another amount is a question for a person, never a purchase to add.
+  [, x] = read(['Purchase History', mine], ['Backup', [...mine.slice(0, 2), buy('F3', 25, 30000, 'KM', 750, '2025-02-01', 'WP 3')]]);
+  assert.deepEqual([...x.values()].map((e) => [e.lines.length, e.differ]), [[0, 1]]);
+  // No invoice number, and on no other sheet: said, not added.
+  [, x] = read(['Purchase History', mine], ['Backup', [...mine, buy('F7', 1, 5, 'E', 5, '2026-03-01', '')]]);
+  assert.deepEqual([...x.values()].map((e) => [e.lines.length, e.differ, e.loose]), [[0, 0, 1]]);
+  // Two backups with the same newer invoices: once.
+  [s, x] = read(['Purchase History', mine], ['Backup', [...mine, ...newer]], ['Old backup', [...mine, ...newer]]);
+  assert.equal([...x.values()].reduce((n, e) => n + e.lines.length, 0), 3);
+  // A price list worked out from the purchases is not a list of purchases.
+  s = readHistorySheets([{ name: 'Purchase History', rows: [HEAD, ...mine] }, { name: 'PriceHistory', rows: [['PartNumber', 'UnitPrice', 'InvoiceDate'], ['F1', '2', '2025-01-05'], ['F2', '150', '2025-01-06'], ['F3', '9', '2026-02-01']] }]);
+  assert.equal(onlyHere(s, sameLists(s)).size, 0);
 });
 
 test('two sheets of different purchases are both kept; a job number beats a name', () => {

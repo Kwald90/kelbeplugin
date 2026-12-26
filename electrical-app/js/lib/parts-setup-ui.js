@@ -7,12 +7,13 @@ import { parseCSV, decodeText, looksLikeXlsx, readWorkbook } from './csv.js';
 import { COLUMN_ROLES, headKey } from './invoice-table.js';
 import { card, details, note, plural } from './money-ui.js';
 import { historyRecords, fmtUnitPrice } from './parts.js';
-import { historyRows, importsOf, readHistorySheets, sameLists } from './parts-history.js';
+import { historyRows, importsOf, onlyHere, readHistorySheets, sameLists } from './parts-history.js';
 import { SCRIPT_NAME, allowFolder, canWatch, folderScript, folderStatus, onFolder, pickFolder, stopFolder } from './parts-folder.js';
 import { BOOK, allowCopy, canCopy, copyNow, copyStatus, onCopy, pickCopy, stopCopy } from './parts-copy.js';
 import { chooseFiles } from './parts-inbox-ui.js';
 import { SI, SM, canEdit, forgetSetup, online, dateRange, planHas, qtyText, searchSheet, setup, shortDate, vendorNames } from './parts-ui.js';
 import { vendorChoices, vendorName } from './purchasing.js';
+import { parseDate } from './supplier-mail.js';
 import { openAddressSheet } from './supplier-mail-ui.js';
 
 export const AI_NAMES = { anthropic: 'Claude', openai: 'ChatGPT', gemini: 'Gemini' };
@@ -207,7 +208,7 @@ export function renderImport(root, ctx) {
   const { h } = ui;
   const host = h('div');
   root.append(ui.page({ title: 'Bring in past purchases', subtitle: 'A supplier’s purchase history, or your own workbook', back: { href: '#/parts/setup', label: 'Setup' }, className: 'is-reading' }, host));
-  let file = null, raw = null, sheets = null, vendorId = null, busy = false, off = new Set(), same = new Map(), addJobs = true, addVendors = true;
+  let file = null, raw = null, sheets = null, vendorId = null, busy = false, off = new Set(), same = new Map(), extra = new Map(), noExtra = new Set(), addJobs = true, addVendors = true;
   const canJobs = () => ctx.on('jobs') && planHas(ctx, 'jobs') && ctx.auth.can('jobs');
   const layouts = {};
   const open = async (f) => {
@@ -219,15 +220,30 @@ export function renderImport(root, ctx) {
       file = f; read();
     } catch (e) { ui.toast(e.message || 'Couldn’t read that file', 'error', 5000); }
   };
-  const read = () => { sheets = readHistorySheets(raw, layouts); same = sameLists(sheets); off = new Set(same.keys()); draw(); };
-  const lines = () => (sheets || []).flatMap((s, i) => (off.has(i) ? [] : s.lines));
+  const read = () => { sheets = readHistorySheets(raw, layouts); same = sameLists(sheets); extra = onlyHere(sheets, same); off = new Set(same.keys()); noExtra = new Set(); draw(); };
+  /** What a repeated sheet adds while it is off and the sheet it repeats is on. */
+  const extraOf = (i) => (off.has(i) && !off.has(same.get(i)) && extra.get(i)) || null;
+  const lines = () => (sheets || []).flatMap((s, i) => (!off.has(i) ? s.lines : noExtra.has(i) ? [] : extraOf(i)?.lines || []));
   const matched = () => historyRows(lines(), { vendors: store.list('vendors'), jobs: store.list('jobs'), bills: store.list('bills', null, { omit: ['receipt'] }), history: store.list('priceHistory'), vendorId, near: ui.today() });
   /** The tabs with purchases in them, when there is more than one: which to bring in. */
   const sheetsGroup = () => {
     const lists = sheets.map((s, i) => ({ s, i })).filter(({ s }) => s.lines.length);
     if (lists.length < 2) return null;
-    return ui.listGroup({ header: 'Sheets with purchases', footer: same.size ? 'A sheet that repeats another one is off, so nothing counts twice.' : null }, lists.map(({ s, i }) => switchRow(ui, { title: s.name, subtitle: same.has(i) ? `The same purchases as “${sheets[same.get(i)].name}”` : plural(s.lines.length, 'line'), checked: !off.has(i), onChange: (on) => { if (on) off.delete(i); else off.add(i); draw(); }, dataset: { sheet: s.name } })));
+    return ui.listGroup({ header: 'Sheets with purchases', footer: same.size ? 'A sheet that repeats another one is off, so nothing counts twice.' : null }, lists.map(({ s, i }) => switchRow(ui, { title: s.name, subtitle: same.has(i) ? `${extra.has(i) ? 'Mostly the' : 'The'} same purchases as “${sheets[same.get(i)].name}”` : plural(s.lines.length, 'line'), checked: !off.has(i), onChange: (on) => { if (on) off.delete(i); else off.add(i); draw(); }, dataset: { sheet: s.name } })));
   };
+
+  /** Purchases that are only on a sheet that is otherwise a repeat: brought in unless someone says no. */
+  const extraGroups = () => sheets.map((s, i) => {
+    const x = extraOf(i), main = sheets[same.get(i)]?.name;
+    if (!x) return null;
+    const dates = x.lines.map((l) => parseDate(l.date, { near: ui.today() })).filter(Boolean).sort(), one = x.lines.length === 1;
+    return h('div', null,
+      x.lines.length ? ui.listGroup({ header: `Only on “${s.name}”`, footer: `${one ? 'This purchase is' : 'These purchases are'} not on “${main}”.` }, switchRow(ui, {
+        title: `Bring in ${plural(x.lines.length, 'more purchase')}`, subtitle: [plural(x.invoices, 'invoice'), dates.length ? dateRange(ui, dates[0], dates.at(-1)) : null, ui.fmtMoney(x.lines.reduce((n, l) => n + (l.amountCents || 0), 0))].filter(Boolean).join(', '),
+        checked: !noExtra.has(i), onChange: (on) => { if (on) noExtra.delete(i); else noExtra.add(i); draw(); }, dataset: { onlyHere: s.name } })) : null,
+      x.differ ? note(ui, `${plural(x.differ, 'line')} on “${s.name}” ${x.differ === 1 ? 'has' : 'have'} the same invoice number as “${main}” but another part or amount. ${x.differ === 1 ? 'It was' : 'They were'} left out. Check which sheet is right.`, { tone: 'warning' }) : null,
+      x.loose ? note(ui, `${plural(x.loose, 'line')} on “${s.name}” ${x.loose === 1 ? 'has' : 'have'} no invoice number and ${x.loose === 1 ? 'isn’t' : 'aren’t'} on “${main}”. ${x.loose === 1 ? 'It was' : 'They were'} left out. To bring ${x.loose === 1 ? 'it' : 'them'} in, add ${x.loose === 1 ? 'it' : 'them'} to “${main}”.`, { tone: 'warning' }) : null);
+  }).filter(Boolean);
 
   function columnsCard(s) {
     const c = s.candidates[0];
@@ -269,6 +285,7 @@ export function renderImport(root, ctx) {
         r.noSupplier || vendorId ? ui.listRow({ title: 'Bought from', value: vendorId ? names.get(vendorId) : 'Pick the supplier', onClick: pickVendor, dataset: { importVendor: '1' } }) : null,
         r.jobIds.length ? ui.listRow({ title: 'Matched to jobs', value: plural(r.jobIds.length, 'job') }) : null),
       sheetsGroup(),
+      ...extraGroups(),
       ...used.filter((s) => s.projects?.differ).map((s) => note(ui, `In “${s.name}”, ${plural(s.projects.differ, 'line')} ${s.projects.differ === 1 ? 'shows' : 'show'} a different project in “${s.projects.column}” than “${s.projects.from}” gives ${s.projects.differ === 1 ? 'it' : 'them'}. Fishtape matched each line by its ID and used “${s.projects.from}”.`, { tone: 'warning' })),
       projects.length ? ui.listGroup({ header: `Projects in the file (${projects.length})`, footer: canJobs() ? (addJobs ? 'Each becomes a job with this name, with its purchases on it.' : 'Their purchases come in without a job.') : 'Jobs aren’t part of your plan, so these purchases come in without one.' },
         canJobs() ? switchRow(ui, { title: 'Add them as jobs', checked: addJobs, onChange: (on) => { addJobs = on; draw(); }, dataset: { addJobs: '1' } }) : null,
