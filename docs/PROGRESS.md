@@ -23,6 +23,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   HQ had the sender saved as a bare address since 2026-11-02, which overrode the name in the server settings, so mail apps showed
   "no-reply" on every invite, sign-in and alert email. A sender without a name now always gets one: Fishtape HQ for our own mail, the
   company's name for a company that saved only its address. No migration. v0.34.3.
+  Live in production 2026-12-26 (`bc4e1e4dc`), exposure gate passed on every host. Server only, so no new TestFlight build.
 - **Emails to customers look like they come from the company** ([email](modules/email.md), [tickets](modules/tickets.md), [invoices](modules/invoices.md)).
   They were plain text on a bare page. Ticket copies, written notices, statements, invoices, estimates and reminders now carry the
   company's logo, the number that matters in large type, tables for the work and the account, a Pay online button when an invoice
