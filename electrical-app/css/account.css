@@ -150,3 +150,5 @@
 .sec-avatar { flex: none; width: 32px; height: 32px; font-size: var(--fs-footnote); color: var(--on-tile); }
 .sec-log .badge { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sec-page .ios-row-value { max-width: 55%; font-size: var(--fs-subhead); }
+.gate-legal { margin: 0; text-align: center; font-size: var(--fs-xs); }
+.gate-legal .privacy-link { color: var(--text-muted); padding: var(--s2); }

@@ -53,7 +53,7 @@ export default {
       body.append(ui.empty({
         icon: demo ? 'info' : 'alert',
         title: demo ? 'Help needs your Fishtape account' : 'Help is not available right now',
-        text: demo ? 'Sign in to read the help center and contact support. In the demo, email support@fishtapehq.com.' : `${e?.message || 'No connection.'} Try again when you are back online.`,
+        text: demo ? 'Sign in to read the help center and contact support. In the demo, email support@inbox.fishtapehq.com.' : `${e?.message || 'No connection.'} Try again when you are back online.`,
         action: demo ? ui.button('Sign in', { variant: 'primary', onClick: () => nav('account') }) : ui.button('Try again', { onClick: () => { cache = null; nav(location.hash.slice(2) || 'help'); } }),
       }));
     };
@@ -141,7 +141,7 @@ export default {
 
     // ---- contact --------------------------------------------------------------------
     function contact() {
-      const supportEmail = cache?.support?.email || 'support@fishtapehq.com';
+      const supportEmail = cache?.support?.email || 'support@inbox.fishtapehq.com';
       if (!signedIn) { offline(); return; }
       let shot = null;
       const status = h('div', { role: 'status', 'aria-live': 'polite' });

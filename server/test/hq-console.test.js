@@ -220,7 +220,7 @@ describe('settings and legal', { skip }, () => {
     assert.equal(env.BRAND.value, 'Fishtape');
     assert.match(env.TRIAL_DAYS.value, /days/);
     assert.ok(env.HQ_PUBLIC_URL.value.endsWith('/hq/'));
-    assert.equal(r.body.settings.support.email, 'support@fishtapehq.com');
+    assert.equal(r.body.settings.support.email, 'support@inbox.fishtapehq.com');
   });
 
   test('admin saves support and legal settings; audited; bad values refused', async () => {

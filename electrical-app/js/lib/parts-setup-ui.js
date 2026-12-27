@@ -3,6 +3,7 @@
 // remembered from "which column is which", spreadsheets brought in, and invoices taken off the list.
 import { api, request } from '../session.js';
 import { switchRow } from './admin-ui.js';
+import { askAi } from './ai-consent.js';
 import { parseCSV, decodeText, looksLikeXlsx, readWorkbook } from './csv.js';
 import { COLUMN_ROLES, headKey } from './invoice-table.js';
 import { card, details, note, plural } from './money-ui.js';
@@ -149,7 +150,7 @@ export function renderSetup(root, ctx) {
     const connected = AI.filter((p) => s.ai.connected.includes(p.id)), admin = isAdmin(ctx);
     return ui.listGroup({ header: 'Reading scans and photos', footer: 'PDFs from a supplier’s computer and spreadsheets are read without AI. Scans and photos need your own AI account, billed to you by them.' },
       connected.map((p) => ui.listRow({ icon: 'zap', tone: 'amber', title: p.name, badge: s.ai.provider === p.id ? ui.badge('In use', 'success') : null, accessory: s.ai.provider !== p.id && ctx.auth.can('settings') ? ui.button('Use this', { size: 'sm', onClick: async () => { await savePartsSettings(ctx, { aiProvider: p.id }); load(); } }) : null, chevron: false })),
-      connected.length ? switchRow(ui, { title: 'Read scans by itself', subtitle: 'Off: you tap Read with AI on each one', checked: s.ai.auto, disabled: !ctx.auth.can('settings'), onChange: async (on) => { await savePartsSettings(ctx, { aiAuto: on }); load(); } }) : null,
+      connected.length ? switchRow(ui, { title: 'Read scans by itself', subtitle: 'Off: you tap Read with AI on each one', checked: s.ai.auto, disabled: !ctx.auth.can('settings'), onChange: async (on) => { if (!on || await askAi(ui, s.ai.provider)) await savePartsSettings(ctx, { aiAuto: on }); load(); } }) : null,
       admin ? ui.listRow({ icon: connected.length ? 'plus' : 'zap', tone: connected.length ? 'gray' : 'amber', title: connected.length ? 'Connect another' : 'Connect Claude, ChatGPT or Gemini', onClick: () => aiAccountsSheet(ctx, { onConnected: load }), dataset: { ai: 'connect' } }) : connected.length ? null : ui.listRow({ title: 'Not connected', subtitle: 'An owner or admin can connect one' }),
       admin && connected.length ? ui.listRow({ title: 'Keys, limit and disconnect', subtitle: 'In Integrations', href: '#/integrations' }) : null);
   };

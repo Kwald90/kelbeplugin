@@ -9,6 +9,7 @@ import { getUnits } from '../lib/units.js';
 import * as kit from '../ui.js';
 import { switchRow } from '../lib/admin-ui.js';
 import { sellsPlans } from '../lib/native.js';
+import { askAi } from '../lib/ai-consent.js';
 
 const SPARK = '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>';
 const TABS = [
@@ -119,7 +120,7 @@ export function chatPanel(ui, { mode = 'assistant', status, screen = null, nav }
   const el = h('div', { class: ['ai-chat', mode === 'cec' ? 'cec' : null] });
   const log = h('div', { class: 'ai-log', 'aria-live': 'polite' });
   let convId = recall(convKey(mode, screen));
-  let busy = null;
+  let busy = null, asking = false;
   let photos = [];
 
   const problem = problemFor(status, mode);
@@ -211,7 +212,12 @@ export function chatPanel(ui, { mode = 'assistant', status, screen = null, nav }
 
   async function send() {
     const text = input.value.trim();
-    if (busy || (!text && !photos.length)) return;
+    if (busy || asking || (!text && !photos.length)) return;
+    asking = true;
+    try {
+      const now = await loadStatus(); // the company may have switched to another AI since this opened
+      if (!(await askAi(ui, now.provider || status.provider))) return;
+    } finally { asking = false; }
     const images = photos.map(({ mediaType, data }) => ({ mediaType, data }));
     userBubble(text, images.length);
     input.value = '';
@@ -481,16 +487,17 @@ function settingsCard(ui, ctx, status) {
   const bg = switchRow(ui, { title: 'Run the daily background checks', checked: status.settings.backgroundEnabled, multiline: false });
   const bgAi = switchRow(ui, { title: 'Let the assistant word overdue-invoice reminders', subtitle: 'Counts toward the cap', checked: status.settings.backgroundAiDrafts });
   const save = async () => {
+    if (bgAi.input.checked && !status.settings.backgroundAiDrafts && !(await askAi(ui, status.provider))) { bgAi.input.checked = false; return; }
     try {
       await api('/api/v1/ai/settings', { method: 'PUT', body: { monthlyCapCents: Math.max(0, Math.round(Number(cap.value) * 100) || 0), backgroundEnabled: bg.input.checked, backgroundAiDrafts: bgAi.input.checked } });
       statusCache = null;
       ui.toast('AI settings saved', 'success');
     } catch (e) { ui.toast(e.message, 'error'); }
   };
-  const billedBy = status.provider === 'gemini' ? 'Google' : 'Anthropic';
+  const billedBy = 'Anthropic';
   return h('div', { class: 'ai-settings' }, provider,
     ui.listGroup({ header: 'AI spending', className: 'adm-form-group',
-      footer: `Calls use your company's own key and are billed by ${billedBy} in US dollars. Fishtape estimates the cost of each call and stops AI features for the rest of the month at your cap. This month so far: about ${usd(status.usage.costCents)} over ${status.usage.calls} calls.` },
+      footer: `${status.provider === 'gemini' ? 'Gemini runs on Fishtape’s own Google account' : `Calls use your company's own key and are billed by ${billedBy} in US dollars`}. Fishtape estimates the cost of each call and stops AI features for the rest of the month at your cap. This month so far: about ${usd(status.usage.costCents)} over ${status.usage.calls} calls.` },
     h('div', { class: 'adm-form' }, h('label', { class: 'field' }, h('span', null, 'Monthly cap (US$)'), cap))),
     ui.listGroup({ header: 'Background checks' }, bg, bgAi),
     ui.listGroup({}, ui.listRow({ icon: 'save', tone: 'amber', title: 'Save AI settings', chevron: false, onClick: save })));

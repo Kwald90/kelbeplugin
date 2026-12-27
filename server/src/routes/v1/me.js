@@ -27,6 +27,10 @@ export const PREFS = {
   threeFingerTap: GESTURE_ACTIONS,
   longPress: GESTURE_ACTIONS,
   usage: ['on', 'off'], // Help from Fishtape (docs/modules/activity.md)
+  // May what this person sends go to that AI company? (electrical-app/js/lib/ai-consent.js)
+  aiAnthropic: ['on', 'off'],
+  aiOpenai: ['on', 'off'],
+  aiGemini: ['on', 'off'],
 };
 
 /** Keep only known keys with allowed values. */

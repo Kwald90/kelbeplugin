@@ -12,8 +12,10 @@ import { renderSVG } from '../vendor/qr.js';
 import { PLANS, planFor } from '../plans.js';
 import { BRAND } from '../brand.js';
 import { getUnits } from '../lib/units.js';
-import { formGroup, infoNote } from '../lib/admin-ui.js';
+import { formGroup, infoNote, switchRow } from '../lib/admin-ui.js';
 import { sellsPlans } from '../lib/native.js';
+import { AI_COMPANIES, aiChoice, saveAiChoice } from '../lib/ai-consent.js';
+import { openPrivacy, privacyLink } from '../lib/privacy.js';
 import { chooseUsage, usageAllowed, usageChoice } from '../lib/usage-log.js';
 
 const { h } = ui;
@@ -154,7 +156,8 @@ function signInView(go, ctx, o) {
     device ? ui.button(`Crew sign-in on ${device.name}`, { variant: 'secondary', icon: ICON.tablet, onClick: () => go('crew') }) : null,
     h('div', { class: 'gate-demo' },
       demoBtn,
-      h('p', { class: 'muted' }, 'Demo mode: sample data that stays on this device and never syncs. No account needed.')));
+      h('p', { class: 'muted' }, 'Demo mode: sample data that stays on this device and never syncs. No account needed.')),
+    h('p', { class: 'gate-legal' }, privacyLink(ui)));
 }
 
 function oidcButton(provider, label, svg, connect) {
@@ -652,7 +655,16 @@ export default {
         formGroup(ui, { header: 'Theme', footer: 'Saved to your profile, so they follow you to other devices.' },
           ui.segmented([{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'Match device' }], theme, (t) => set('theme', t), { label: 'Theme' })),
         usageAllowed() && !offline ? formGroup(ui, { header: 'Help from Fishtape', footer: 'Lets our support team see which screens you open, which buttons you press and the errors you run into, so they can help. Never what you type. It is kept for 90 days. Turning it off deletes it.' },
-          ui.segmented([{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }], usageChoice() === 'off' ? 'off' : 'on', async (v) => { try { await chooseUsage(v); ui.toast(v === 'off' ? 'Turned off and deleted' : 'Turned on', 'success'); } catch (e) { ui.toast(e.message, 'error'); } drawPrefs(); }, { label: 'Help from Fishtape' })) : null);
+          ui.segmented([{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }], usageChoice() === 'off' ? 'off' : 'on', async (v) => { try { await chooseUsage(v); ui.toast(v === 'off' ? 'Turned off and deleted' : 'Turned on', 'success'); } catch (e) { ui.toast(e.message, 'error'); } drawPrefs(); }, { label: 'Help from Fishtape' })) : null,
+        aiRows());
+    };
+    // one switch for each AI company this person has answered about
+    const aiRows = () => {
+      const asked = Object.entries(AI_COMPANIES).filter(([id]) => aiChoice(id));
+      if (!asked.length || offline || acct.crew) return null;
+      return ui.listGroup({ header: 'AI you allow', footer: 'Off means nothing you do is sent there. You are asked again the next time you use it.' },
+        asked.map(([id, c]) => switchRow(ui, { title: `${c.name} by ${c.by}`, checked: aiChoice(id) === 'on', dataset: { aiAllow: id }, multiline: false,
+          onChange: async (on) => { try { await saveAiChoice(id, on); ui.toast(on ? 'Allowed' : 'Turned off', 'success'); } catch (e) { ui.toast(e.message, 'error'); } drawPrefs(); } })));
     };
     drawPrefs();
 
@@ -733,6 +745,7 @@ export default {
       prefsHost,
       securityHost,
       auth.isManager() && !acct.crew ? (offline ? ui.listGroup({ header: 'Shared iPad' }, ui.listRow({ title: 'Needs a connection.' })) : sharedDeviceSection(app, auth)) : null,
+      ui.listGroup({}, ui.listRow({ icon: 'shield-check', tone: 'gray', title: 'Privacy policy', dataset: { privacy: '1' }, onClick: () => openPrivacy().catch((e) => ui.toast(e.message, 'error')) })),
       acct.crew
         ? ui.actionBar({ label: 'Done: hand back the iPad', icon: 'log-out', onClick: () => app.signOut() })
         : ui.listGroup({ className: 'acct-signout' }, ui.listRow({ title: 'Sign out', danger: true, onClick: () => app.signOut() }))));

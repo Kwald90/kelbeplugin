@@ -50,6 +50,7 @@ All in `server/src/routes/v1/ai.js`, sessions only (API keys use `/api/mcp`):
 - Worker jobs (`server/src/ai/jobs.js`): `ai_background_dispatch`, `ai_background_scan`, `ai_purge`.
 
 ## Permissions
+- Before anything is sent to an AI company the person is asked (`electrical-app/js/lib/ai-consent.js`, `askAi(ui, provider)`): one answer per company, saved in `users.prefs` (`aiAnthropic`, `aiOpenai`, `aiGemini`), changed in Account; a crew PIN is asked every visit. Any new AI feature must call it first. Tests: `ai-consent.test.mjs`, `parts.e2e.mjs ai`.
 - Module `perm`: `dashboard`. Switch `assistant` in `electrical-app/js/lib/modules.js` (not core).
 - Plan: `assistant`, `ai.assistant`, `ai.cec` and `ai.background` are `business`; `mcp` is on every plan ([connectors](connectors.md)) (`electrical-app/js/plans.js`).
 - Server: chat routes need the `assistant` module on (`requireModule`, `ai.js:112`) and the plan

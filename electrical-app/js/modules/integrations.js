@@ -21,7 +21,7 @@ const PLUG = '<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 01-12 0z"/><path
 const ICONS = { stripe: 'dollar', resend: 'mail', sendgrid: 'send', twilio: 'phone', facebook: 'funnel', anthropic: 'zap', openai: 'zap', gemini: 'zap' };
 const GUIDE_LABEL = { stripe: 'Stripe', resend: 'Resend (email)', sendgrid: 'SendGrid (email)', twilio: 'Twilio (texts)', facebook: 'Facebook Lead Ads', anthropic: 'Anthropic (Claude)', openai: 'OpenAI (ChatGPT)', gemini: 'Google Gemini', quickbooks: 'QuickBooks Online' };
 // VERIFY with Kelvin: where "Ask us to set this up" requests should go.
-export const SETUP_EMAIL = 'setup@fishtapehq.com';
+export const SETUP_EMAIL = 'support@inbox.fishtapehq.com';
 
 const WEBHOOK_HINT = {
   stripe: 'Stripe > Developers > Webhooks > Add destination. Events: checkout.session.completed, checkout.session.async_payment_succeeded. For recurring service plans also add customer.subscription.updated, customer.subscription.deleted, invoice.paid and invoice.payment_failed.',

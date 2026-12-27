@@ -28,7 +28,7 @@ export async function savedSenderName(q) {
 /** Defaults until HQ saves a value. */
 export function settingDefaults(env = process.env) {
   return {
-    support: { email: env.SUPPORT_EMAIL || 'support@fishtapehq.com', senderName: parseFrom(env.EMAIL_FROM).name || SYSTEM_SENDER },
+    support: { email: env.SUPPORT_EMAIL || 'support@inbox.fishtapehq.com', senderName: parseFrom(env.EMAIL_FROM).name || SYSTEM_SENDER },
     legal: {
       terms: { version: TERMS_VERSION, url: '/site/terms.html', requireReacceptance: false, updatedAt: null },
       privacy: { version: TERMS_VERSION, url: '/site/privacy.html', requireReacceptance: false, updatedAt: null },

@@ -83,3 +83,9 @@
 .ai-ask[hidden] { display: none; }
 @media (max-width: 760px) { .ai-ask { right: var(--s4); bottom: calc(88px + 68px); } }
 @media print { .ai-ask { display: none !important; } }
+
+/* ---- "Send this to Google?" (js/lib/ai-consent.js) ---- */
+.ai-ask-sheet p, .ai-ask-sheet ul { margin: 0; }
+.ai-ask-sheet ul { padding-left: 1.2em; display: grid; gap: var(--s2); }
+.ai-ask-problem:empty { display: none; }
+.ai-ask-problem { color: var(--danger); }

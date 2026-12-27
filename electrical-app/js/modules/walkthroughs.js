@@ -17,6 +17,7 @@ import { pickImages, downscaleImage } from '../lib/safety-capture.js';
 import { recordingSupported, startRecording, fmtClock, MAX_UPLOAD_BYTES } from '../lib/walkthrough-recorder.js';
 import { putBlob, getBlob, blobUrl, deleteBlob } from '../lib/local-blobs.js';
 import { uploadWalkthroughVideo, fetchWalkthroughMedia, deleteWalkthroughMedia, transcribeWalkthroughVideo, mediaUrl, keepMediaFresh } from '../lib/walkthrough-upload.js';
+import { askAi } from '../lib/ai-consent.js';
 import { liveDictationSupported, startLiveDictation, appendPhrase, aiTranscriptionAvailable, setAiTranscription } from '../lib/transcribe.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
@@ -405,6 +406,7 @@ function detailView(root, ctx, id) {
   async function runAiTranscribe() {
     const mid = w.recording?.mediaId;
     if (!mid || transcribing) return;
+    if (!(await askAi(ui, 'gemini'))) return;
     if (w.transcript && !(await ui.confirmDialog('Replace the current transcript with the AI transcription?', { title: 'Transcribe with AI', okLabel: 'Replace', danger: false }))) return;
     transcribing = true; drawTrans();
     try {

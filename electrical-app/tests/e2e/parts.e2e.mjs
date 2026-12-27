@@ -8,7 +8,7 @@
 //   activity (docs/modules/activity.md): people are told once, HQ sees screens and sticking points, never typing.
 //
 //   cd server && npm ci
-//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects|shelf|activity]   (one part, to run them at once)
+//   node electrical-app/tests/e2e/parts.e2e.mjs [scratch dir] [invoices|projects|shelf|activity|emails|ai]   (one part, to run them at once)
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as netServer } from 'node:net';
@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
-const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails'].includes(process.argv[3]) ? process.argv[3] : 'all';
+const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails', 'ai'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -483,7 +483,8 @@ try {
   await step('a scan: connect Claude, have it read, check what it says', async () => {
     const answer = { is_invoice: true, supplier: 'Nedco', branch: null, account_number: null, invoice_number: 'N-5501', order_number: null, po: null, job_reference: null, invoice_date: '2026-12-12', is_credit: false, is_paid: false,
       lines: [{ part_number: 'QO120', manufacturer_number: null, description: 'BREAKER 1P 20A', quantity: 5, unit: 'EA', price: 12.8, price_per: 1, discount_percent: null, amount: 64 }], subtotal: 64, charges: [], taxes: [{ kind: 'GST', amount: 3.2 }], total: 67.2 };
-    setAnthropicClientFactory(() => ({ models: { list: async () => ({ data: [] }) }, beta: { messages: { stream: () => ({ finalMessage: async () => ({ stop_reason: 'end_turn', model: 'claude-opus-5-6', content: [{ type: 'text', text: J(answer) }], usage: { input_tokens: 2000, output_tokens: 300 } }) }) } } }));
+    let sentToAi = 0;
+    setAnthropicClientFactory(() => ({ models: { list: async () => ({ data: [] }) }, beta: { messages: { stream: () => ({ finalMessage: async () => { sentToAi++; return { stop_reason: 'end_turn', model: 'claude-opus-5-6', content: [{ type: 'text', text: J(answer) }], usage: { input_tokens: 2000, output_tokens: 300 } }; } }) } } }));
     // The key check would call Anthropic: a stand-in says yes.
     (await mod('src/integrations/http.js')).setFetch(async () => new Response(J({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
     await go(own, '#/parts');
@@ -499,6 +500,9 @@ try {
     await own.shot('19-ai-key');
     await own.fill('.sheet input[name=key]', `sk-ant-api03-${randomBytes(16).toString('hex')}`);
     await own.click('Connect', TOP);
+    await own.waitFor('!!document.querySelector("[data-ai-ask=anthropic]")', 'asked before anything is sent', 15000); await sleep(400); await own.shot('19-ai-allow');
+    if (sentToAi) throw new Error('sent before it was allowed');
+    await own.click('Allow', '.dialog');
     await has(own, /N-5501|Reading/i, 'read or reading', 30000);
     await own.waitFor('document.querySelectorAll(".pt-line").length === 1', 'its line', 20000);
     await has(own, /Down|since/i, 'the price against last time');
@@ -889,6 +893,43 @@ try {
     await press(); await own.click('Send', '.dialog, .sheet'); await own.waitFor('/Statement queued to accounts@sample.test/.test(document.body.innerText)', 'it says where', 10000); await own.shot('131-sent');
     const q = await queued(); if (q.length !== 1 || q[0].data.to !== 'accounts@sample.test' || !/1,850\.00/.test(q[0].data.body)) throw new Error(J(q));
   });
+  }
+  if (PART === 'ai') {
+  const toGoogle = [];
+  process.env.GEMINI_API_KEY = 'stand-in';
+  (await mod('src/ai/gemini-client.js')).setGeminiFetch(async (url) => { toGoogle.push(String(url)); return new Response(J({ candidates: [{ content: { role: 'model', parts: [{ text: 'Twelve pot lights it is.' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200, headers: { 'content-type': 'application/json' } }); });
+  await superDb.query("UPDATE tenants SET plan = 'business' WHERE id = $1", [tg]);
+  const say = async (p, text) => { await p.waitFor('!!document.querySelector(".ai-input")', 'the assistant'); await p.fill('.ai-input', text); await p.click('Send', '.ai-composer'); };
+  const asked = (p) => p.waitFor('!!document.querySelector("[data-ai-ask=gemini]")', 'the question');
+  const prefs = async () => (await row('SELECT prefs FROM users WHERE email = $1', [people.owner.email]))[0].prefs;
+  await step('sign-in links to the privacy policy', async () => {
+    await own.goto('/'); await own.waitFor('!!document.querySelector(".gate-legal a[href=\\"https://fishtapehq.com/privacy\\"]")', 'the link'); await own.shot('140-sign-in');
+  });
+  await step('the assistant asks before anything goes to Google, and Not now sends nothing', async () => {
+    await signInOwner(own, people.owner);
+    await own.evaluate('(() => { const s = kelbe.store; s.saveSettings({ modules: { ...(s.settings().modules || {}), assistant: true } }); return true; })()'); await synced(own); await go(own, '#/assistant');
+    await say(own, 'Draft an estimate for 12 pot lights'); await asked(own); await sleep(400); await own.shot('141-ask');
+    const t = await own.evaluate('document.querySelector(".dialog").innerText'); for (const w of [/Google/, /customers, jobs, prices/, /Privacy policy/, /Not now/]) if (!w.test(t)) throw new Error(`the question does not say ${w}: ${t}`);
+    await own.click('Not now', '.dialog'); await sleep(700);
+    if (toGoogle.length || (await row('SELECT 1 FROM ai_conversations WHERE tenant_id = $1', [tg])).length) throw new Error('something was sent after Not now');
+    if (await own.evaluate('document.querySelector(".ai-input").value') !== 'Draft an estimate for 12 pot lights') throw new Error('what was typed was lost');
+  });
+  await step('Allow sends it, is remembered, and is not asked twice', async () => {
+    await own.click('Send', '.ai-composer'); await asked(own); await sleep(300); await own.click('Allow', '.dialog');
+    await has(own, /Twelve pot lights it is/, 'the answer', 20000); if (!toGoogle.length) throw new Error('nothing went out');
+    if ((await prefs()).aiGemini !== 'on') throw new Error('not saved');
+    await say(own, 'And 3 switches'); await sleep(1200); if (await own.evaluate('!!document.querySelector("[data-ai-ask]")')) throw new Error('asked twice'); await own.shot('142-answer');
+  });
+  await step('Account turns it off again, shows the privacy policy, and then it asks once more', async () => {
+    await go(own, '#/account'); await own.waitFor('!!document.querySelector("[data-ai-allow=gemini] input")', 'the switch'); await own.evaluate('document.querySelector("[data-ai-allow=gemini]").scrollIntoView({ block: "center" }); true'); await sleep(300); await own.shot('143-account');
+    if (!(await own.evaluate('!!document.querySelector("[data-privacy]")'))) throw new Error('no privacy policy in Account');
+    await own.evaluate('document.querySelector("[data-ai-allow=gemini] input").click(); true'); await sleep(900); if ((await prefs()).aiGemini !== 'off') throw new Error('still allowed');
+    const before = toGoogle.length; await go(own, '#/assistant'); await say(own, 'One more'); await asked(own); if (toGoogle.length !== before) throw new Error('sent while off');
+    await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(500); await own.shot('144-ask-phone');
+    const o = await own.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth'); if (o > 0) throw new Error(`the page scrolls sideways by ${o}`);
+    await own.click('Not now', '.dialog');
+  });
+  delete process.env.GEMINI_API_KEY;
   }
   if (PART === 'activity' || PART === 'all') {
   const TYPED = 'zebra crossing 9';

@@ -19,6 +19,15 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-26
 
+- **The app asks before anything goes to an AI company, and links to the privacy policy** ([assistant](modules/assistant.md),
+  [mobile](modules/mobile.md)). Without a key of its own, a company's assistant runs on Fishtape's Google Gemini key, and walkthrough
+  transcription always does; nobody was told. Each person is now asked once per AI company (Google, Anthropic, OpenAI) before the
+  assistant, a transcription or a scanned invoice sends anything, with who gets it and what is sent; Account has a switch for each.
+  Apple requires this (guideline 5.1.2) and a policy link inside the app (5.1.1): it is on the sign-in screen and in Account. The app
+  gave support@ and setup@fishtapehq.com, which cannot receive mail (the domain has no mail server); it now gives
+  support@inbox.fishtapehq.com, which does. The full privacy policy is written and checked against the code
+  ([docs/legal/privacy-page.html](legal/privacy-page.html)) but NOT published: it needs the company's legal name, address and
+  Kelvin's yes. No migration. v0.35.0.
 - **Fishtape's emails arrive from "Fishtape HQ", not "no-reply"** ([email](modules/email.md)).
   HQ had the sender saved as a bare address since 2026-11-02, which overrode the name in the server settings, so mail apps showed
   "no-reply" on every invite, sign-in and alert email. A sender without a name now always gets one: Fishtape HQ for our own mail, the

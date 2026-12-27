@@ -13,6 +13,7 @@ import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, u
 import { sureJob } from './parts-inbox-ui.js';
 import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
+import { askAi } from './ai-consent.js';
 import { stockPo } from './supplier-mail.js';
 import { billShelfGroup, billToolsRow, shelfOn, shelfSwitch } from './parts-shelf-ui.js';
 import { shelfable } from './shelf.js';
@@ -323,6 +324,7 @@ export function renderInvoice(root, ctx, id) {
     let s;
     try { s = await setup(true); } catch (e) { ui.toast(e.message, 'error'); return; }
     if (!s.ai.provider) { aiAccountsSheet(ctx, { onConnected: readAi }); return; }
+    if (!(await askAi(ui, s.ai.provider))) return;
     if (inv.corrected && inv.readBy === 'person' && !(await ui.confirmDialog('What you typed on this invoice will be replaced by what the AI reads.', { title: 'Read it with AI?', okLabel: 'Read it', danger: false }))) return;
     clearTimeout(timer); dirty = false; if (saving) await saving;
     aiBusy = true; drawHead();
