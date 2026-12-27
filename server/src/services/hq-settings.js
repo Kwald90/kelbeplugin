@@ -10,7 +10,7 @@ import { readAiConfig } from '../ai/config.js';
 import { SYSTEM_SENDER, ensureSenderName, parseFrom, withSenderName } from '../email/sender.js';
 import { testResend } from '../integrations/resend.js';
 import { PRICE_KEYS, SELF_SERVE_PLANS } from './billing.js';
-import { DEPOSIT_CENTS, DEPOSIT_LOOKUP_KEY, TERMS_VERSION } from './signup.js';
+import { DEPOSIT_CENTS, DEPOSIT_LOOKUP_KEY, PRIVACY_VERSION, TERMS_VERSION } from './signup.js';
 import { trialDays } from './tenants.js';
 import { billingSettings, hqUrl, iso } from './hq-common.js';
 import { qboBudgets } from '../qbo/alerts.js';
@@ -31,7 +31,7 @@ export function settingDefaults(env = process.env) {
     support: { email: env.SUPPORT_EMAIL || 'support@inbox.fishtapehq.com', senderName: parseFrom(env.EMAIL_FROM).name || SYSTEM_SENDER },
     legal: {
       terms: { version: TERMS_VERSION, url: '/site/terms.html', requireReacceptance: false, updatedAt: null },
-      privacy: { version: TERMS_VERSION, url: '/site/privacy.html', requireReacceptance: false, updatedAt: null },
+      privacy: { version: PRIVACY_VERSION, url: '/site/privacy.html', requireReacceptance: false, updatedAt: null },
     },
   };
 }

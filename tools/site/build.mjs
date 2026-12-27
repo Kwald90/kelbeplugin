@@ -33,7 +33,7 @@ export const HAND_WRITTEN = [
   { file: 'signup.html', path: '/signup' },
   { file: 'status.html', path: '/status' },
   { file: 'terms.html', path: '/terms', noindex: true },
-  { file: 'privacy.html', path: '/privacy', noindex: true },
+  { file: 'privacy.html', path: '/privacy' },
 ];
 
 const money = (cents) => (cents / 100).toLocaleString('en-CA', { style: 'currency', currency: plans.CURRENCY, maximumFractionDigits: cents % 100 ? 2 : 0 });

@@ -54,8 +54,9 @@ import { EMAIL_RE, PROVINCES, insertTenantWithOwner, normaliseEmail, trialDays }
 export const DEPOSIT_CENTS = 100;
 export const DEPOSIT_LOOKUP_KEY = 'fishtape_signup_deposit_cad';
 export const DEPOSIT_PRODUCT_ID = 'fishtape_signup_deposit';
-/** Bump when the terms or privacy text changes; stored with each sign-up. */
+/** Bump each one when its text changes; stored with each sign-up. The terms are still a draft. */
 export const TERMS_VERSION = '2026-10-19-draft';
+export const PRIVACY_VERSION = '2026-12-27';
 export const WELCOME_TTL_S = 7 * 24 * 3600;
 export const MAX_USERS = 500;
 const WELCOME_PREFIX = 'ftw_';
@@ -192,15 +193,15 @@ export function createSignups({ config, db, email, billing = createBilling({ con
 
   /**
    * The terms and privacy versions people accept now: what HQ set in Settings (platform_settings),
-   * else TERMS_VERSION. Loaded lazily: hq-settings.js imports constants from this file.
+   * else TERMS_VERSION and PRIVACY_VERSION. Loaded lazily: hq-settings.js imports constants from this file.
    */
   async function legalVersions(q = db) {
     try {
       const { readPlatformSettings } = await import('./hq-settings.js');
       const { legal } = await readPlatformSettings(q);
-      return { terms: legal.terms.version || TERMS_VERSION, privacy: legal.privacy.version || TERMS_VERSION };
+      return { terms: legal.terms.version || TERMS_VERSION, privacy: legal.privacy.version || PRIVACY_VERSION };
     } catch {
-      return { terms: TERMS_VERSION, privacy: TERMS_VERSION };
+      return { terms: TERMS_VERSION, privacy: PRIVACY_VERSION };
     }
   }
 

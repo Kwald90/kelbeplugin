@@ -55,7 +55,7 @@ None of its own. The app talks to the same API as the web; session-starting call
 - Sibling areas: [auth](auth.md), [deploy](deploy.md)
 
 ## Known gaps / next upgrades
-- Public App Store release: the listing is filled in and waits for the owner's legal details, the public privacy policy and a reviewer sign-in (PROGRESS 2026-12-26).
+- Public App Store release: the listing is filled in and the public privacy policy is `site/privacy.html` (PROGRESS 2026-12-26). Reviewers use the built-in demo, so Apple may still ask for a sign-in. Approval does not release it: that is a separate button.
 - App Store screenshots: 1206 x 2622 (required), 1320 x 2868 and iPad 2064 x 2752, made with the demo data under a made-up company name.
 - Google/Microsoft sign-in is hidden in the iOS app; needs native OIDC with PKCE (docs/BACKLOG.md:140).
 - The sign-up welcome link is web-only in the app (docs/BACKLOG.md:139).
