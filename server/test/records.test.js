@@ -1,6 +1,7 @@
 // REST CRUD, sync push/pull semantics, health endpoints, OpenAPI and the job queue.
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { skip, createTestDatabase } from './support/db.js';
 import { call, ownerTenant, startApp } from './support/app.js';
 import { enqueue, runOnce, scheduleRecurring } from '../src/services/queue.js';
@@ -305,5 +306,35 @@ describe('job queue', { skip }, () => {
     assert.equal(r.outcome, 'done');
     const left = await t.superPool.query("SELECT count(*)::int AS n FROM sessions WHERE expires_at < now() - interval '1 day'");
     assert.equal(left.rows[0].n, 0);
+  });
+});
+
+describe('the company currency', { skip }, () => {
+  test('a settings row made without one is in Canadian dollars; a saved one stays', async () => {
+    const C = await ownerTenant(t, app, 'No Currency Co');
+    const c = await call(app, { method: 'POST', url: '/api/v1/settings', token: C.token, body: { id: 'settings', nextNumbers: { job: 1002 } } });
+    assert.equal(c.status, 201, JSON.stringify(c.body));
+    assert.equal(c.body.currency, 'CAD');
+    const u = await call(app, { method: 'PATCH', url: '/api/v1/settings/settings', token: C.token, body: { currency: 'USD' } });
+    assert.equal(u.body.currency, 'USD');
+    const again = await call(app, { method: 'PATCH', url: '/api/v1/settings/settings', token: C.token, body: { markupPct: 25 } });
+    assert.equal(again.body.currency, 'USD');
+    const cleared = await call(app, { method: 'PATCH', url: '/api/v1/settings/settings', token: C.token, body: { currency: null } });
+    assert.equal(cleared.body.currency, 'CAD');
+  });
+
+  test('0198 fills in rows from before, and leaves the others alone', async () => {
+    const [old, us] = [await ownerTenant(t, app, 'Old Row Co'), await ownerTenant(t, app, 'US Row Co')];
+    const q = (sql, v) => t.superPool.query(sql, v);
+    await q('ALTER TABLE settings DISABLE TRIGGER settings_currency');
+    await q("INSERT INTO settings (tenant_id, id, data) VALUES ($1, 'settings', '{\"id\":\"settings\"}'), ($2, 'settings', '{\"id\":\"settings\",\"currency\":\"USD\"}')", [old.tenantId, us.tenantId]);
+    await q('ALTER TABLE settings ENABLE TRIGGER settings_currency');
+    const sql = readFileSync(new URL('../migrations/0198_settings_currency.sql', import.meta.url), 'utf8');
+    const c = await t.ownerPool.connect(); // the role that runs migrations: row security applies to it
+    try { await c.query('BEGIN'); await c.query(sql.slice(sql.indexOf('DO $$'))); await c.query('COMMIT'); } finally { c.release(); }
+    const { rows } = await q("SELECT tenant_id, data->>'currency' AS cur, version FROM settings WHERE tenant_id = ANY($1)", [[old.tenantId, us.tenantId]]);
+    const by = Object.fromEntries(rows.map((r) => [r.tenant_id, [r.cur, Number(r.version)]]));
+    assert.deepEqual(by[old.tenantId], ['CAD', 2]);
+    assert.deepEqual(by[us.tenantId], ['USD', 1]);
   });
 });

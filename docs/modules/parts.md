@@ -51,6 +51,8 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/modules/parts.js` : routes and tabs
 - `electrical-app/js/lib/parts.js` : pure logic: part identity, unit prices, purchases, changes, savings, job totals, splitting
 - `electrical-app/js/lib/invoice-table.js` : reads any item table from its headings; `solveLine()` checks quantity x price = amount
+- US invoices: the bill is kept in Canadian dollars with `source.currency`, `source.rate` and `source.originalCents`; `usTotal()` in
+  `parts-ui.js` writes the US amount on the filed list and the invoice.
 - `electrical-app/js/lib/invoice-fields.js` : supplier, number, date, PO, currency, totals, letterhead; tells an order
   confirmation from an invoice; `splitPages()` finds several invoices in one PDF
 - `electrical-app/js/lib/parts-overview.js`, `parts-overview-ui.js` : totals and charts for the overview

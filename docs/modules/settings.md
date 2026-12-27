@@ -52,6 +52,7 @@ which keys (see Permissions).
   `billing`, `nextNumbers`, `modules`, `pipeline`, `notifications`, `codeBook`, `units`,
   `materialRequests`, `placement`, `panelPrint`, `panelCircuitNames`.
 - Schema: `electrical-app/js/schema/settings.json`. Server table `settings` (one row per company).
+- `currency` is never empty: a database trigger fills in CAD (`server/migrations/0198_settings_currency.sql`), and the app's own fallback is CAD (`ui.setCurrency`).
 - Theme is kept in `localStorage` (`kc.theme`); drawing gestures are per-person prefs (`savePref`).
 - Reads `sequences` (pipeline screen) and counts several collections on the Data screen.
 

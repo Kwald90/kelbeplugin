@@ -259,3 +259,14 @@ describe('years of invoices', () => {
     assert.equal(partsOf(ctx).length, 0, 'nothing stays behind after signing out');
   });
 });
+
+test('money is in Canadian dollars until a company picks another; a US invoice says its US amount', async () => {
+  const ui = await import('../js/ui.js'), { usTotal } = await import('../js/lib/parts-ui.js');
+  assert.equal(ui.fmtMoney(159716), '$1,597.16');
+  assert.equal(ui.setCurrency(undefined), false, 'nothing saved: still Canadian');
+  assert.equal(ui.fmtMoney(159716), '$1,597.16');
+  assert.equal(ui.setCurrency('USD'), true); assert.equal(ui.fmtMoney(159716), 'US$1,597.16');
+  assert.equal(ui.setCurrency(null), true); assert.equal(ui.fmtMoney(159716), '$1,597.16');
+  assert.equal(usTotal({ source: { currency: 'USD', rate: 1.3184, originalCents: 293668 } }), 'US $2,936.68');
+  assert.equal(usTotal({ source: { kind: 'upload' } }), null); assert.equal(usTotal(null), null);
+});

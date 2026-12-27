@@ -4,7 +4,7 @@ import { loadApex, seriesColors, token } from './apex.js';
 import { toCSV } from './csv.js';
 import { card, plural, summary } from './money-ui.js';
 import { fmtUnitPrice, mergeItems, partCsvRow, PART_CSV, partMatches, priceChanges, PURCHASE_CSV, purchaseCsvRow, savings, supplierFamily, unitLabel } from './parts.js';
-import { addItemSheet, billHref, canEdit, changeBadge, jobNames, linkNumber, pagedList, partHref, partsOf, pctText, pickItem, priceText, qtyText, qtyUnit, searchSheet, shortDate, updateCost, vendorNames } from './parts-ui.js';
+import { addItemSheet, billHref, canEdit, changeBadge, jobNames, linkNumber, pagedList, partHref, partsOf, pctText, pickItem, priceText, qtyText, qtyUnit, searchSheet, shortDate, updateCost, usTotal, vendorNames } from './parts-ui.js';
 
 /** The same day `months` ago, YYYY-MM-DD. */
 export function monthsAgo(today, months) {
@@ -109,6 +109,7 @@ export function renderItem(root, ctx, key) {
     const csv = () => ui.download(`${p.name.replace(/[^\w .-]+/g, ' ').trim().slice(0, 60)} purchases.csv`, `﻿${toCSV([PURCHASE_CSV, ...p.purchases.map((x) => purchaseCsvRow(x, { vendorNames: names, jobNames: jobs }))])}`, 'text/csv');
     const lineOf = { partNo: p.partNos[0] || null, description: p.name, ...(last ? { qty: last.qty, uom: last.uom, per: last.per, amountCents: last.amountCents } : {}), family: last && !last.vendorId && last.supplier ? supplierFamily({ id: `name:${String(last.supplier).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 40)}`, name: last.supplier }) : undefined };
     const linkAll = (id) => { for (const s of p.suppliers) for (const no of new Set(p.purchases.filter((x) => (x.vendorId || null) === (s.vendorId || null) && (x.supplier || null) === s.supplier).map((x) => x.partNo).filter(Boolean))) linkNumber(ctx, id, { vendorId: s.vendorId, supplier: s.supplier, partNo: no }); };
+    const usRate = (x) => { const b = x.billId ? store.get('bills', x.billId) : null; return usTotal(b) ? `paid in US dollars, at ${b.source.rate}` : null; };
     const bookDiff = p.item && last && p.item.costCents != null ? Math.round(last.price * 100) - p.item.costCents : 0;
     host.replaceChildren(...[
       summary(ui, [
@@ -123,7 +124,7 @@ export function renderItem(root, ctx, key) {
       p.priced.length > 1 ? card(ui, { header: 'Price over time', className: 'pt-chart-card' }, h('div', { class: 'pt-chart', dataset: { chart: 'price' } })) : null,
       p.suppliers.length ? ui.listGroup({ header: p.suppliers.length > 1 ? 'Suppliers, cheapest first' : 'Supplier' }, p.suppliers.map((s, i) => ui.listRow({ icon: 'truck', tone: i === 0 && p.suppliers.length > 1 ? 'green' : 'gray', title: supplierName(names, s), subtitle: [s.partNo, `${plural(s.count, 'purchase')}, last ${shortDate(ui, s.date)}`].filter(Boolean).join(' · '), value: priceText(s.price, p.unit), badge: i === 0 && p.suppliers.length > 1 && s.price < p.suppliers[1].price ? ui.badge('Lowest', 'success') : null }))) : null,
       p.purchases.length ? pagedList(ui, [...p.purchases].reverse(), (x) => ui.listRow({
-        title: h('span', { class: 'pt-buy' }, shortDate(ui, x.date), h('span', null, supplierName(names, x))), subtitle: [`${qtyUnit(x.qty, x.unit)} at ${fmtUnitPrice(x.dollars)}`, x.number ? `invoice ${x.number}` : null, x.jobId ? jobs.get(x.jobId) : null, x.source === 'history' ? 'from a spreadsheet' : null].filter(Boolean).join(' · '),
+        title: h('span', { class: 'pt-buy' }, shortDate(ui, x.date), h('span', null, supplierName(names, x))), subtitle: [`${qtyUnit(x.qty, x.unit)} at ${fmtUnitPrice(x.dollars)}`, x.number ? `invoice ${x.number}` : null, x.jobId ? jobs.get(x.jobId) : null, x.source === 'history' ? 'from a spreadsheet' : null, usRate(x)].filter(Boolean).join(' · '),
         value: ui.fmtMoney(x.amountCents), multiline: true, ...(x.billId ? { href: billHref(x.billId) } : {}) }), { step: 30, header: 'Every purchase' }) : ui.empty({ compact: true, icon: 'receipt', title: 'Not bought yet', text: 'It is in your price book, and no filed invoice has it.' }),
       p.item && edit ? ui.listGroup({ header: 'Price book' },
         ui.listRow({ icon: 'box', tone: 'blue', title: p.item.sku || p.item.name, subtitle: [p.item.category, `cost ${ui.fmtMoney(p.item.costCents || 0)}`, `sells for ${ui.fmtMoney(p.item.priceCents || 0)}`].filter(Boolean).join(' · ') }),

@@ -7,11 +7,14 @@ import { FEATURE_PLAN } from '../plans.js';
 import { vendorName } from './purchasing.js';
 import { newItemFromLine, perItemUnit } from './shelf.js';
 import { STOCK, withPoMemory } from './parts-review.js';
+import { formatMoney } from './money.js';
 import { buildParts, convertPrice, fmtUnitPrice, normPart, suggestItems, supplierFamily, unitCost, unitLabel, withSupplierPart } from './parts.js';
 
 export const SI = '/api/v1/supplier-invoices';
 export const SM = '/api/v1/supplier-mail';
 export const partHref = (key) => `#/parts/item/${encodeURIComponent(key)}`;
+/** 'US $2,936.68' for an invoice that came in US dollars; the bill itself is kept in Canadian dollars. */
+export const usTotal = (b) => (b?.source?.currency === 'USD' && b.source.originalCents != null ? `US ${formatMoney(b.source.originalCents)}` : null);
 export const billHref = (id) => `#/parts/bills/${encodeURIComponent(id)}`;
 export const jobHref = (id) => `#/parts/jobs/${encodeURIComponent(id || 'none')}`;
 

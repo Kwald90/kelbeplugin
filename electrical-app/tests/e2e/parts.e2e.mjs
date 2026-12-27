@@ -24,6 +24,7 @@ mkdirSync(SCRATCH, { recursive: true });
 const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails', 'ai'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
+const SLOW = Number(process.env.E2E_SLOW) || 1; // E2E_SLOW=4 waits four times as long, for a busy computer
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const mod = (p) => import(pathToFileURL(join(SERVER, p)).href);
 const ESM = { 'embedded-postgres': 'dist/index.js', otplib: 'dist/index.js', pg: 'esm/index.mjs' };
@@ -191,7 +192,7 @@ async function openPage(name, { width, height, mobile, touch = mobile }) {
     return r.result.value;
   };
   const waitFor = async (expression, what, ms = 10000) => {
-    const end = Date.now() + ms;
+    const end = Date.now() + ms * SLOW;
     let last;
     while (Date.now() < end) {
       try { const v = await evaluate(expression); if (v) return v; } catch (e) { last = e.message; }
@@ -730,6 +731,23 @@ try {
     const files = await own.evaluate(`(async () => { const out = []; const walk = async (d, at) => { for await (const e of d.values()) { if (e.kind === 'directory') await walk(e, at + e.name + '/'); else out.push(at + e.name + ' ' + (await e.getFile()).size); } }; await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('My SSD'), ''); return out.sort(); })()`);
     if (!files.some((f) => /^Parts and prices\.xlsx \d{4,}/.test(f)) || !files.some((f) => /^Invoices\/\d{4}\/[^/]+\/\d{4}-\d\d-\d\d .+\.pdf \d{3,}/.test(f))) throw new Error(J(files));
     return `${files.length} files, such as ${files[0]}`;
+  });
+  await step('a company that never picked a currency sees Canadian dollars; a US invoice also shows its US amount', async () => {
+    const id = await own.evaluate(`(() => { const s = kelbe.store; const v = s.add('vendors', { name: 'Desert Controls' });
+      const b = s.add('bills', { vendorId: v.id, number: 'US-77', date: '2023-07-25', status: 'open', totalCents: 387172, lines: [{ description: 'PLC base, 6 slot', partNo: 'DC-06B', qty: 1, uom: 'EA', amountCents: 387172 }], source: { kind: 'upload', currency: 'USD', rate: 1.3184, originalCents: 293668 } });
+      s.saveSettings({ currency: null }); return b.id; })()`);
+    await synced(own); if ((await serverSettings()).currency !== 'CAD') throw new Error('the server left the currency empty');
+    await own.evaluate('location.reload(); true'); await sleep(800); await own.waitFor('!!window.kelbe?.store', 'the app', 15000);
+    const noUs = async (what) => { const t = await own.evaluate('document.querySelector("main, #main, body").innerText'); if (/US\$/.test(t)) throw new Error(`US$ on ${what}: ${t.match(/.{0,40}US\$.{0,20}/)[0]}`); return t; };
+    await go(own, '#/parts'); await own.waitFor(`!!document.querySelector('[data-filed="${id}"]')`, 'the filed invoice', 15000);
+    const row = await own.evaluate(`document.querySelector('[data-filed="${id}"]').innerText`); await noUs('the filed list'); await own.shot('75-currency');
+    if (!/\$3,871\.72/.test(row) || !/US \$2,936\.68/.test(row)) throw new Error(row);
+    await go(own, `#/parts/bills/${id}`); await has(own, /US \$2,936\.68 on the invoice, at 1\.3184/, 'the US total'); await has(own, /items and totals here are in Canadian dollars/, 'what the items are in'); await noUs('the invoice'); await own.shot('76-currency-invoice');
+    await go(own, '#/parts/prices'); await has(own, /PLC base, 6 slot/, 'the item in the list');
+    const key = await own.evaluate('[...document.querySelectorAll(\'a[href^="#/parts/item/"]\')].find((a) => /PLC base, 6 slot/.test(a.innerText))?.getAttribute("href") || null');
+    if (!key) throw new Error('no link to the item'); await go(own, key); await has(own, /paid in US dollars, at 1\.3184/, 'the purchase'); await noUs('the item'); await own.shot('77-currency-item');
+    for (const tab of ['overview', 'prices', 'changes', 'jobs']) { await go(own, `#/parts/${tab}`); await sleep(400); await noUs(tab); }
+    return row.replace(/\n/g, ' | ');
   });
   await step('the iPhone app shows the plan and sells nothing (App Store guideline 3.1)', async () => {
     await go(own, '#/parts');

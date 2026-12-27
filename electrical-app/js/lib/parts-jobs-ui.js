@@ -8,7 +8,7 @@ import { canCharge } from './parts-charge-ui.js';
 import { plural, summary } from './money-ui.js';
 import { fmtUnitPrice, jobParts, jobShelfRows, jobTotals, jobsWithParts, unitLabel } from './parts.js';
 import { itemPath } from './shelf.js';
-import { NO_JOB, billHref, jobHref, pagedList, partHref, qtyText, qtyUnit, shortDate, sources, vendorNames } from './parts-ui.js';
+import { NO_JOB, billHref, jobHref, pagedList, partHref, qtyText, qtyUnit, shortDate, sources, usTotal, vendorNames } from './parts-ui.js';
 
 const jobName = (store, id) => (id ? jobLabel(store.get('jobs', id)) || 'A deleted job' : NO_JOB);
 
@@ -82,7 +82,7 @@ export function renderJob(root, ctx, param) {
       d.shelf.length ? ui.listGroup({ header: 'From the shelf', footer: 'Taken off your shelf stock for this job, at what it cost, before tax.' }, d.shelf.map((p) => ui.listRow({ icon: 'layers', tone: 'green', title: p.name, multiline: true, subtitle: `${qtyUnit(p.qty, p.unit)} · ${shortDate(ui, p.lastDate)}`, value: ui.fmtMoney(p.costCents), href: ctx.on('shelf') && store.get('items', p.itemId) ? itemPath(p.itemId) : null, dataset: { shelfUse: p.itemId } }))) : null,
       d.other.length ? ui.listGroup({ header: 'Freight and other' }, d.other.map((o) => ui.listRow({ icon: 'truck', tone: 'gray', title: o.name, subtitle: o.supplier, value: ui.fmtMoney(o.cents), href: billHref(o.bill.id) }))) : null,
       d.suppliers.length ? ui.listGroup({ header: 'By supplier', footer: 'Before tax.' }, d.suppliers.map((s) => ui.listRow({ title: s.name, value: ui.fmtMoney(s.cents) }))) : null,
-      d.bills.length ? ui.listGroup({ header: `Invoices (${d.bills.length})`, footer: 'This job’s share of each, before tax.' }, d.bills.map((b) => ui.listRow({ icon: 'file-text', tone: 'blue', title: [b.name, b.bill.number].filter(Boolean).join(' '), subtitle: [shortDate(ui, b.bill.date), b.part].filter(Boolean).join(' · '), value: ui.fmtMoney(b.cents), href: billHref(b.bill.id) }))) : null,
+      d.bills.length ? ui.listGroup({ header: `Invoices (${d.bills.length})`, footer: 'This job’s share of each, before tax.' }, d.bills.map((b) => ui.listRow({ icon: 'file-text', tone: 'blue', title: [b.name, b.bill.number].filter(Boolean).join(' '), subtitle: [shortDate(ui, b.bill.date), b.part, usTotal(b.bill) && 'paid in US dollars'].filter(Boolean).join(' · '), value: ui.fmtMoney(b.cents), href: billHref(b.bill.id) }))) : null,
       job && auth.can('jobs') ? ui.listGroup({}, ui.listRow({ icon: 'briefcase', tone: 'orange', title: 'Open the job', href: `#/jobs/${job.id}` })) : null));
   };
   draw();

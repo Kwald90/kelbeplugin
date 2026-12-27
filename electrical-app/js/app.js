@@ -798,11 +798,12 @@ async function startShell() {
     const btn = rail?.querySelector('[aria-label="Toggle dark mode"]');
     btn?.firstChild?.replaceWith(icon(isDark() ? 'sun' : 'moon', 20));
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  store.on('*', (e) => { if (e.type === 'reset') { switchCache = null; rebuild(); } });
+  store.on('*', (e) => { if (e.type === 'reset') { switchCache = null; ui.setCurrency(store.settings().currency); rebuild(); } });
   // Most-used ordering: every record this person files counts toward its job, client and vendor.
   store.on('*', (e) => { for (const [list, id] of usageFromChange(e)) noteUse(list, id); });
   // A module turned on or off (here or on another device): redraw the rail, wheel and screen.
-  store.on('settings', () => { switchCache = null; if (currentModulesKey() !== modulesKey || wheelEnabled() !== wheelShown) rebuild(); });
+  // So does another currency.
+  store.on('settings', () => { switchCache = null; const money = ui.setCurrency(store.settings().currency); if (money || currentModulesKey() !== modulesKey || wheelEnabled() !== wheelShown) rebuild(); });
   // Settings changed this person's + wheel shortcuts (scope 'wheel'): rebuild so the live wheel follows.
   // The home's Quick actions (scope 'home') are a separate list — ignore those.
   addEventListener('ft:wheel-changed', (e) => { if ((e.detail?.scope || 'wheel') === 'wheel') refreshWheel(); });

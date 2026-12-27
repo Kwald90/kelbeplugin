@@ -17,6 +17,15 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-27
+
+- **Money shows in Canadian dollars unless the company picks another currency** ([parts](modules/parts.md), [settings](modules/settings.md)).
+  A company that had never saved its Defaults page saw "US$" on every amount: the app's own fallback was US dollars since the first
+  version. Only the label was wrong; saved amounts were right, and US supplier invoices were converted at the day's rate. The app now falls
+  back to Canadian dollars and redraws when the currency changes on another device. The server gives every settings row a currency
+  (migration 0198, which also fills in older rows), so iPhone builds already installed or in review show it right too. An invoice that came
+  in US dollars shows its US amount on the filed list, and its items say so in their price history. v0.35.2.
+
 ## 2026-12-26
 
 - **The privacy policy is published** ([mobile](modules/mobile.md)): https://fishtapehq.com/privacy replaces the draft with the full policy,

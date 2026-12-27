@@ -59,8 +59,10 @@ function append(el, children) {
 export function clear(el) { while (el.firstChild) el.firstChild.remove(); return el; }
 
 // ---------- formatting ----------
-let currency = 'USD';
-export function setCurrency(c) { currency = c || 'USD'; }
+// Canadian until the company picks another; the same default as lib/money.js.
+let currency = 'CAD';
+/** Returns true when the currency changed, so the caller can redraw. */
+export function setCurrency(c) { const next = c || 'CAD', changed = next !== currency; currency = next; return changed; }
 export function fmtMoney(cents, opts = {}) {
   const v = (Number(cents) || 0) / 100;
   return v.toLocaleString('en-CA', { style: 'currency', currency, maximumFractionDigits: opts.whole ? 0 : 2, minimumFractionDigits: opts.whole ? 0 : 2 });

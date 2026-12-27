@@ -11,7 +11,7 @@ import { COLUMN_ROLES, headKey, headerCandidates, signatureOf, unpackRows } from
 import { KIND_TEXT, PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, toCadRate } from './parts-review.js';
 import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, unitCost } from './parts.js';
 import { sureJob } from './parts-inbox-ui.js';
-import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, vendorNames } from './parts-ui.js';
+import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, usTotal, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
 import { askAi } from './ai-consent.js';
 import { stockPo } from './supplier-mail.js';
@@ -614,7 +614,7 @@ export function renderBill(root, ctx, id) {
     ui.clear(host).append(...[
       b.status === 'void' ? ui.statusCard({ tone: 'neutral', icon: 'x', eyebrow: 'Void', title: 'This invoice doesn’t count', meta: 'Its prices and job costs are left out.', action: mailId ? ui.button('Put it back on the list', { onClick: putBack }) : null }) : null,
       locked ? ui.statusCard({ tone: 'neutral', icon: 'lock', eyebrow: 'Month closed', title: 'Read only', meta: 'It is in a closed period, so jobs and amounts can’t change here.' }) : null,
-      ui.listGroup({ header: 'Invoice' },
+      ui.listGroup({ header: 'Invoice', footer: usTotal(b) ? 'It came in US dollars. The items and totals here are in Canadian dollars.' : null },
         ui.listRow({ title: 'Total', value: money(b.totalCents ?? sum + tax), subtitle: b.source?.currency === 'USD' ? `${usd(money, b.source.originalCents)} on the invoice, at ${b.source.rate}` : null }), ui.listRow({ title: 'Before tax', value: money(sum) }), (b.taxes || []).map((t) => ui.listRow({ title: t.label || t.id, value: money(t.cents) })),
         ui.listRow({ title: 'Status', value: { open: 'To pay', paid: 'Paid', draft: 'Draft', void: 'Void' }[b.status] || b.status }),
         ui.listRow({ title: used.length > 1 ? 'Job for the rest' : 'Job', value: jobLabel(store.get('jobs', b.jobId)) || NO_JOB, onClick: ro ? null : async () => { const j = await pickJob(ctx, { current: b.jobId || '' }); if (j !== null) store.update('bills', id, { jobId: j || null, lines: (b.lines || []).map((l) => ({ ...l, billable: Boolean(l.jobId || j) })) }, { summary: `${b.number || 'Invoice'}: job` }); } })),

@@ -19,7 +19,7 @@ import { copyPicked, resumeCopy } from '../lib/parts-copy.js';
 import { overviewView } from '../lib/parts-overview-ui.js';
 import { folderPicked, folderStatus, onFolder, resumeFolder } from '../lib/parts-folder.js';
 import { renderImport, renderSetup } from '../lib/parts-setup-ui.js';
-import { NO_JOB, billHref, ensurePartsStyles, online, shortDate, vendorNames } from '../lib/parts-ui.js';
+import { NO_JOB, billHref, ensurePartsStyles, online, shortDate, usTotal, vendorNames } from '../lib/parts-ui.js';
 
 const TABS = [{ id: 'inbox', label: 'Invoices', href: '#/parts' }, { id: 'overview', label: 'Overview', href: '#/parts/overview' }, { id: 'prices', label: 'Prices', href: '#/parts/prices' }, { id: 'changes', label: 'Changes', href: '#/parts/changes' }, { id: 'jobs', label: 'Jobs', href: '#/parts/jobs' }];
 
@@ -74,7 +74,7 @@ function inboxView(ctx) {
     filed.append(ui.listGroup({ header: 'Latest filed' }, bills.map((b) => {
       const jobs = [...new Set(b.lines.map((l) => l.jobId || b.jobId || null))];
       const where = jobs.length > 1 ? `${jobs.length} jobs` : jobs[0] ? jobLabel(store.get('jobs', jobs[0])) : NO_JOB;
-      return ui.listRow({ icon: 'file-text', tone: b.status === 'void' ? 'gray' : 'blue', title: [names.get(b.vendorId) || 'Supplier', b.number].filter(Boolean).join(' '), subtitle: `${where} · ${shortDate(ui, b.date)}`, value: ui.fmtMoney(b.totalCents), badge: b.status === 'void' ? ui.badge('Void') : null, href: billHref(b.id), dataset: { filed: b.id } });
+      return ui.listRow({ icon: 'file-text', tone: b.status === 'void' ? 'gray' : 'blue', title: [names.get(b.vendorId) || 'Supplier', b.number].filter(Boolean).join(' '), subtitle: [where, shortDate(ui, b.date), usTotal(b)].filter(Boolean).join(' · '), multiline: true, value: ui.fmtMoney(b.totalCents), badge: b.status === 'void' ? ui.badge('Void') : null, href: billHref(b.id), dataset: { filed: b.id } });
     })));
   };
   const drawFolder = () => {
