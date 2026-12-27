@@ -28,6 +28,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   support@inbox.fishtapehq.com, which does. The full privacy policy is written and checked against the code
   ([docs/legal/privacy-page.html](legal/privacy-page.html)) but NOT published: it needs the company's legal name, address and
   Kelvin's yes. No migration. v0.35.0.
+  Live in production 2026-12-26 (`a2f9c806a`), exposure gate passed on every host. TestFlight 1.0 (20261227.450), attached to the
+  App Store draft. Not submitted: the listing still needs the review contact, copyright, policy URL and privacy answers.
 - **Fishtape's emails arrive from "Fishtape HQ", not "no-reply"** ([email](modules/email.md)).
   HQ had the sender saved as a bare address since 2026-11-02, which overrode the name in the server settings, so mail apps showed
   "no-reply" on every invite, sign-in and alert email. A sender without a name now always gets one: Fishtape HQ for our own mail, the
