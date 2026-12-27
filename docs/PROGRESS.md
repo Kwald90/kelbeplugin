@@ -25,6 +25,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   back to Canadian dollars and redraws when the currency changes on another device. The server gives every settings row a currency
   (migration 0198, which also fills in older rows), so iPhone builds already installed or in review show it right too. An invoice that came
   in US dollars shows its US amount on the filed list, and its items say so in their price history. v0.35.2.
+  Live in production 2026-12-27 (`a60763598`), exposure gate passed on every host. TestFlight 1.0 (20261227.1448); the App Store review
+  keeps build 20261227.450.
 
 ## 2026-12-26
 
