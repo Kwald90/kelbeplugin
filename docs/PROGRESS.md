@@ -23,6 +23,10 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   written from what the code does, with Kelvin's yes. Run by True Collar Built, privacy officer Kelvin Waldner,
   support@inbox.fishtapehq.com. It is now in the sitemap and open to search engines. New sign-ups store the privacy version 2026-12-27
   (`PRIVACY_VERSION` in `signup.js`), apart from the terms, which are still a draft. No migration. v0.35.1.
+  Live in production 2026-12-26 (`a2a6e68a5`), exposure gate passed on every host. Site and server only, so no new TestFlight build.
+- **Fishtape 1.0 is with Apple** ([mobile](modules/mobile.md)): build 20261227.450 submitted for review 2026-12-26, status Waiting for
+  Review, Canada only. Privacy answers published (15 data types, none used for tracking). Release is manual: after approval somebody
+  has to press Release. Open: the terms page is still a draft.
 - **The app asks before anything goes to an AI company, and links to the privacy policy** ([assistant](modules/assistant.md),
   [mobile](modules/mobile.md)). Without a key of its own, a company's assistant runs on Fishtape's Google Gemini key, and walkthrough
   transcription always does; nobody was told. Each person is now asked once per AI company (Google, Anthropic, OpenAI) before the
