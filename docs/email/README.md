@@ -37,7 +37,7 @@ state onto HQ's sent messages, and runs retention once an hour.
 | `EMAIL_PROVIDER` | `sendgrid` or `resend`. Default: `sendgrid` when `SENDGRID_API_KEY` is set. |
 | `SENDGRID_API_KEY` | Fishtape's SendGrid key, Mail Send permission only. |
 | `RESEND_API_KEY` | Only with `EMAIL_PROVIDER=resend`. |
-| `EMAIL_FROM` | Sender of system email, e.g. `Fishtape <no-reply@fishtapehq.com>`. |
+| `EMAIL_FROM` | Sender of system email, e.g. `Fishtape <no-reply@fishtapehq.com>`. The Sender address saved in HQ overrides it. A bare address goes out as "Fishtape HQ" (`src/email/sender.js`). |
 | `SENDGRID_EVENT_PUBLIC_KEY` | Verification key of the Signed Event Webhook (base64 as SendGrid shows it, or PEM). Without it every event post is refused. |
 | `SENDGRID_EVENT_MAX_AGE_S` | Oldest signed request accepted, default 300 s (either direction). |
 | `SENDGRID_TRACK_OPENS` | `on` to ask SendGrid for open events. Click tracking is always off (it would rewrite reset links). |

@@ -240,6 +240,18 @@ describe('settings and legal', { skip }, () => {
     assert.ok(sent.every((f) => f === 'Fishtape help <noreply@fishtapehq.test>'), JSON.stringify(sent));
   });
 
+  test('with no name saved anywhere, system email comes from Fishtape HQ and not from "no-reply"', async () => {
+    const { rows: [saved] } = await t.superPool.query("DELETE FROM platform_settings WHERE key = 'support' RETURNING *");
+    try {
+      await t.superPool.query("INSERT INTO email_outbox (to_address, subject, text_body, template) VALUES ('someone@example.test', 'Hi', 'Body', 'test')");
+      const sent = [];
+      await drainPlatformEmail(t.db, { send: async (m) => { sent.push(m.from); return { id: 'x' }; }, cfg: { provider: 'sendgrid', apiKey: 'test-key', from: 'no-reply@fishtapehq.test' } });
+      assert.deepEqual([...new Set(sent)], ['Fishtape HQ <no-reply@fishtapehq.test>']);
+    } finally {
+      await t.superPool.query('INSERT INTO platform_settings SELECT * FROM jsonb_populate_record(NULL::platform_settings, $1::jsonb)', [JSON.stringify(saved)]);
+    }
+  });
+
   test('Stripe check names the account and finds price and webhook problems', async () => {
     const r = await hq(staff.token, '/api/hq/settings/stripe');
     assert.equal(r.body.account.name, 'True Collar Built');

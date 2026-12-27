@@ -8,6 +8,7 @@ import { matchesAudience, isLive } from '../src/routes/hq-announcements.js';
 import { aiFeatureOf, sseTap } from '../src/routes/hq-ai.js';
 import { createErrorRing } from '../src/routes/hq-developer.js';
 import { parseFrom, settingsProblems, stripeMode, withSenderName } from '../src/services/hq-settings.js';
+import { SYSTEM_SENDER, ensureSenderName } from '../src/email/sender.js';
 import { plainSnippet, slugify } from '../src/services/hq-help.js';
 import { hqUrl } from '../src/services/hq-common.js';
 import { invoice, sub, subItem } from './support/fake-stripe-finance.js';
@@ -216,4 +217,13 @@ test('sender name goes in front of the EMAIL_FROM address, safely', () => {
   assert.equal(withSenderName('noreply@fishtapehq.com', 'Kelbe & Co'), '"Kelbe & Co" <noreply@fishtapehq.com>');
   assert.equal(withSenderName('Fishtape <noreply@fishtapehq.com>', 'Evil\r\nBcc: x@y.z <a@b>'), '"EvilBcc: x@y.z a@b" <noreply@fishtapehq.com>', 'no header injection; the address stays');
   assert.equal(withSenderName('not an address', 'Name'), 'not an address');
+});
+
+test('a sender saved without a name still gets one, so nobody sees "no-reply"', () => {
+  assert.equal(SYSTEM_SENDER, 'Fishtape HQ');
+  assert.equal(ensureSenderName('no-reply@fishtapehq.com', SYSTEM_SENDER), 'Fishtape HQ <no-reply@fishtapehq.com>');
+  assert.equal(ensureSenderName('<no-reply@fishtapehq.com>', SYSTEM_SENDER), 'Fishtape HQ <no-reply@fishtapehq.com>');
+  assert.equal(ensureSenderName('Fishtape <no-reply@fishtapehq.com>', SYSTEM_SENDER), 'Fishtape <no-reply@fishtapehq.com>', 'a saved name wins');
+  assert.equal(ensureSenderName('office@alpha.test', 'Alpha & Sons Electric'), '"Alpha & Sons Electric" <office@alpha.test>');
+  assert.equal(ensureSenderName('office@alpha.test', undefined), 'office@alpha.test');
 });

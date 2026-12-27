@@ -61,7 +61,7 @@ describe('emails the office sends a customer', { skip }, () => {
       const r = await post(office.token, url, body);
       assert.equal(r.status, 409); assert.equal(r.body.error.code, 'not_connected');
     }
-    const c = await call(app, { method: 'PUT', url: '/api/v1/integrations/resend', token: A.token, body: { secrets: { 'resend.api_key': `re_${randomBytes(12).toString('hex')}`, 'resend.from': 'Example Electric <office@example-electric.test>' } } });
+    const c = await call(app, { method: 'PUT', url: '/api/v1/integrations/resend', token: A.token, body: { secrets: { 'resend.api_key': `re_${randomBytes(12).toString('hex')}`, 'resend.from': 'office@example-electric.test' } } });
     assert.equal(c.status, 200);
   });
 
@@ -87,7 +87,7 @@ describe('emails the office sends a customer', { skip }, () => {
     assert.deepEqual([copy, notice, statement].map((m) => [m.to].flat()), [['pat@prairie.test'], ['accounts@prairie.test'], ['accounts@prairie.test']]);
     assert.match(copy.text, /^Hi Pat,/); assert.match(copy.text, /Move two pot lights/); assert.match(copy.text, /Signed by Pat Example, /); assert.match(copy.text, /call 204-555-0100/); assert.match(notice.text, /Clinic fit-up|J-1042/);
     assert.match(statement.text, /INV-3010/); assert.match(statement.text, /Balance: \$1,250\.00/);
-    for (const m of sent) { assert.ok(!m.html.includes('<b>'), 'a name is never markup'); assert.match(m.from, /Example Electric/); assert.ok(m.html.includes(`cid:${LOGO_CID}`)); assert.deepEqual(m.attachments.map((a) => [a.content_id, a.content_type, a.content]), [[LOGO_CID, 'image/png', LOGO.split(',')[1]]]); }
+    for (const m of sent) { assert.ok(!m.html.includes('<b>'), 'a name is never markup'); assert.equal(m.from, 'Example Electric <office@example-electric.test>', 'a bare address gets the company name'); assert.ok(m.html.includes(`cid:${LOGO_CID}`)); assert.deepEqual(m.attachments.map((a) => [a.content_id, a.content_type, a.content]), [[LOGO_CID, 'image/png', LOGO.split(',')[1]]]); }
     assert.match(copy.html, /Signed by<\/div>\s*<div[^>]*>Pat Example</); assert.match(copy.html, /What was agreed/); assert.match(statement.html, /\$1,250\.00 is past due/);
     for (const s of [notice.html, notice.text]) assert.match(s, /Agreement on the ticket, not signed/, 'an unsigned agreement never reads as signed');
     if (process.env.CUSTOMER_EMAILS_OUT) writeFileSync(process.env.CUSTOMER_EMAILS_OUT, JSON.stringify([copy, notice, statement].map(({ subject, text, html }) => ({ subject, text, html })), null, 1));

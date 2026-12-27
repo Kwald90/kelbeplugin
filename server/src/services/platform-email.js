@@ -14,7 +14,8 @@ import { sendEmail as resendSend } from '../integrations/resend.js';
 import { sendMail as sendgridSend } from '../integrations/sendgrid.js';
 import { mailSettings } from '../email/config.js';
 import { createMailStore } from '../email/storage.js';
-import { savedSenderName, withSenderName } from './hq-settings.js';
+import { SYSTEM_SENDER, ensureSenderName, withSenderName } from '../email/sender.js';
+import { savedSenderName } from './hq-settings.js';
 import { overlayPlatformSecrets } from './platform-secrets.js';
 
 const BATCH = 20;
@@ -73,11 +74,12 @@ export async function recoverStuckEmail(db) {
  */
 export async function drainPlatformEmail(db, { send, cfg = platformEmailConfig() } = {}) {
   if (!cfg.apiKey || !cfg.from) return { skipped: 'not_configured' };
-  // The From name HQ set in Settings (platform_settings), on EMAIL_FROM's address. Messages with
-  // their own from_address (HQ Mail) keep it.
+  // The From name HQ set in Settings (platform_settings), on EMAIL_FROM's address; without one,
+  // EMAIL_FROM's own name, or "Fishtape HQ" when it is a bare address. Messages with their own
+  // from_address (HQ Mail) keep it.
   let senderName = null;
   try { senderName = await savedSenderName(db); } catch { /* table missing on an old database: EMAIL_FROM as is */ }
-  if (senderName) cfg = { ...cfg, from: withSenderName(cfg.from, senderName) };
+  cfg = { ...cfg, from: senderName ? withSenderName(cfg.from, senderName) : ensureSenderName(cfg.from, SYSTEM_SENDER) };
   const doSend = send || ((m) => providerSend(m, cfg));
   const out = { sent: 0, failed: 0, retrying: 0 };
   await recoverStuckEmail(db);

@@ -7,6 +7,7 @@
 import { BRAND } from '../brand.js';
 import { CURRENCY, PLANS, EXTRA_USER_CENTS } from '../../../electrical-app/js/plans.js';
 import { readAiConfig } from '../ai/config.js';
+import { SYSTEM_SENDER, ensureSenderName, parseFrom, withSenderName } from '../email/sender.js';
 import { testResend } from '../integrations/resend.js';
 import { PRICE_KEYS, SELF_SERVE_PLANS } from './billing.js';
 import { DEPOSIT_CENTS, DEPOSIT_LOOKUP_KEY, TERMS_VERSION } from './signup.js';
@@ -16,23 +17,9 @@ import { qboBudgets } from '../qbo/alerts.js';
 
 export const LEGAL_DOCS = ['terms', 'privacy'];
 
-/** "Fishtape <noreply@x>" -> { name: 'Fishtape', address: 'noreply@x' }. */
-export function parseFrom(from) {
-  const s = String(from || '').trim();
-  const m = /^\s*"?([^"<]*?)"?\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(s);
-  if (m) return { name: m[1].trim(), address: m[2] };
-  return { name: '', address: /^[^\s<>"]+@[^\s<>"]+$/.test(s) ? s : '' };
-}
+export { parseFrom, withSenderName };
 
-/** EMAIL_FROM with HQ's sender name in front of the same address (the address never changes). */
-export function withSenderName(from, name) {
-  const { address } = parseFrom(from);
-  const clean = String(name || '').replace(/[\r\n"<>\\]/g, '').trim().slice(0, 80);
-  if (!address || !clean) return from;
-  return /^[A-Za-z0-9 .'-]+$/.test(clean) ? `${clean} <${address}>` : `"${clean}" <${address}>`;
-}
-
-/** The sender name HQ saved in Settings, or null while the EMAIL_FROM name is used as is. */
+/** The sender name HQ saved in Settings, or null while the EMAIL_FROM name is used. */
 export async function savedSenderName(q) {
   const { rows } = await q.query("SELECT value->>'senderName' AS name FROM platform_settings WHERE key = 'support'");
   return rows[0]?.name || null;
@@ -41,7 +28,7 @@ export async function savedSenderName(q) {
 /** Defaults until HQ saves a value. */
 export function settingDefaults(env = process.env) {
   return {
-    support: { email: env.SUPPORT_EMAIL || 'support@fishtapehq.com', senderName: parseFrom(env.EMAIL_FROM).name || BRAND.name },
+    support: { email: env.SUPPORT_EMAIL || 'support@fishtapehq.com', senderName: parseFrom(env.EMAIL_FROM).name || SYSTEM_SENDER },
     legal: {
       terms: { version: TERMS_VERSION, url: '/site/terms.html', requireReacceptance: false, updatedAt: null },
       privacy: { version: TERMS_VERSION, url: '/site/privacy.html', requireReacceptance: false, updatedAt: null },
@@ -100,7 +87,7 @@ export function envSettings(config, env = process.env) {
     { key: 'BILLING_GRACE_DAYS', label: 'Grace after a failed payment', value: `${billingSettings(config, env).graceDays} days`, where: envFile },
     { key: 'TENANT_DELETE_GRACE_DAYS', label: 'Deleted-company grace', value: `${Number.parseInt(env.TENANT_DELETE_GRACE_DAYS || '30', 10)} days`, where: envFile },
     { key: 'HQ_NOTIFY_EMAIL', label: 'HQ alerts go to', value: env.HQ_NOTIFY_EMAIL || 'not set', where: envFile },
-    { key: 'EMAIL_FROM', label: 'System email sender', value: env.EMAIL_FROM || 'not set', where: envFile },
+    { key: 'EMAIL_FROM', label: 'System email sender', value: env.EMAIL_FROM ? ensureSenderName(env.EMAIL_FROM, SYSTEM_SENDER) : 'not set', where: envFile },
     { key: 'RESEND_API_KEY', label: 'Resend key (system email)', value: set(env.RESEND_API_KEY), secret: true, where: envFile },
     { key: 'STRIPE_SECRET_KEY', label: 'Stripe key (subscriptions)', value: stripeKey ? `set (${stripeMode(stripeKey)} mode)` : 'not set', secret: true, where: envFile },
     { key: 'STRIPE_WEBHOOK_SECRET', label: 'Stripe webhook signing secret', value: set(env.STRIPE_WEBHOOK_SECRET), secret: true, where: envFile },
