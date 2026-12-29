@@ -26,6 +26,8 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   has a red mark, the total is in red, and the Today tab shows the same number. A row goes when it is done or read, and nothing is listed
   twice. The bell is in the title bar on phones and at the top of the sidebar. A follow-up opens its lead. The crew no longer sees each
   other's expiring tickets. No migration. v0.37.0.
+  Live in production 2026-12-29 (`dc183c9c7`), exposure gate passed on every host. The first deploy try stopped before the migrations on a
+  busy Docker mount; the second went through. TestFlight 1.0 (20261229.1803).
 - **Take a file of supplier invoices out again, whole or in part** ([parts](modules/parts.md)). Someone added the same invoices as Excel and
   as PDF and had no way back. **Files** on Parts & prices lists every file added; open one to remove all of it or only the ticked invoices,
   and to put them back. **Select** does the same on the list. Filed ones have their bill voided; paid, billed on or closed-month ones stay,
