@@ -26,6 +26,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   that one is removed. EECOL's Excel export reads right: the "pay before" box beside the totals was taken for items (124 of 134 real invoices
   did not add up; now all lines check and 127 add up, the other 7 leave a battery fee out of the total in the Excel file itself).
   No migration. v0.36.0.
+  Live in production 2026-12-29 (`d9eccb496`), exposure gate passed on every host. TestFlight 1.0 (20261229.1622).
 - **Anixter and EECOL invoices read whole** ([parts](modules/parts.md)). On Anixter the description, the unit price and the unit were
   missed and the total was the one before tax; on EECOL every bold item line was missed or doubled, because the PDF prints bold text twice
   at the same place. Both now read from headings to amount due. Reel charges and other extras after the sales total are read as charges
