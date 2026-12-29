@@ -358,13 +358,31 @@ export function uploadNote(a, texts = [], attachments = []) {
   return `${s[0].toUpperCase()}${s.slice(1)}.`;
 }
 
+const dupNote = (dup) => (dup.billId ? 'Already filed: the same supplier invoice came in before.' : 'The same invoice is on the list already, from another file.');
+
+/** What a waiting copy still needs, for picking the better one of two: fewer open questions, then the PDF over a sheet. */
+const roughness = (open, attachments) => (open?.length || 0) * 2 + ((attachments || []).some((x) => x.contentType === 'application/pdf') ? 0 : 1);
+
+/**
+ * findDuplicate, but the same invoice waiting twice (a PDF and an Excel file of it) keeps the copy that reads
+ * better: the other one becomes the duplicate. A copy a person corrected, or one that is filed, stays.
+ */
+async function duplicateOf(tx, row, a, key) {
+  const dup = await findDuplicate(tx, row, a, key);
+  if (!dup?.mailId || dup.billId) return dup;
+  const other = (await tx.query("SELECT id, match, attachments FROM supplier_emails WHERE tenant_id = $1 AND id = $2 AND status = 'needs_job' AND draft IS NULL FOR UPDATE", [tx.tenantId, dup.mailId])).rows[0];
+  if (!other || roughness(openQuestions(a), row.attachments) >= roughness(other.match?.open, other.attachments)) return dup;
+  await tx.query("UPDATE supplier_emails SET status = 'duplicate', dedupe_key = NULL, note = 'The same invoice came in again and reads better there, so that one is on the list.', updated_at = now() WHERE tenant_id = $1 AND id = $2", [tx.tenantId, other.id]);
+  return findDuplicate(tx, row, a, key);
+}
+
 async function findDuplicate(tx, row, a, key) {
   if (key) {
     // A filed one whose bill was voided or deleted since no longer holds the number (the index is unique).
     await tx.query(`UPDATE supplier_emails e SET dedupe_key = NULL WHERE e.tenant_id = $1 AND e.dedupe_key = $2 AND e.status = 'filed' AND e.id <> $3
         AND NOT EXISTS (SELECT 1 FROM bills b WHERE b.tenant_id = e.tenant_id AND b.id = e.bill_id AND b.deleted_at IS NULL AND b.status IS DISTINCT FROM 'void')`, [tx.tenantId, key, row.id]);
     const d = await tx.query("SELECT id, bill_id FROM supplier_emails WHERE tenant_id = $1 AND dedupe_key = $2 AND status IN ('filed', 'needs_job') AND id <> $3 LIMIT 1", [tx.tenantId, key, row.id]);
-    if (d.rows[0]) return { billId: d.rows[0].bill_id || null };
+    if (d.rows[0]) return { billId: d.rows[0].bill_id || null, mailId: d.rows[0].id };
   }
   const number = String(a.parsed.number || a.parsed.orderNumber || '').trim().toLowerCase();
   if (number && a.vendor.vendorIds.length) {
@@ -506,14 +524,14 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
     const a = { ...(await analyse(tx, { ...cur, texts, tables })), store };
     const key = dedupeKey(a.parsed, a.vendor.vendorId);
     const match = matchView(a);
-    const dup = await findDuplicate(tx, cur, a, key);
+    const dup = await duplicateOf(tx, cur, a, key);
     const save = (fields) => tx.query(
       `UPDATE supplier_emails SET texts = $3, parsed = $4, match = $5, status = $6, dedupe_key = $7, bill_id = $8, job_id = $9, note = $10, stop_link = $11,
               tables = $12, read_by = $13, filed_at = CASE WHEN $6 = 'filed' THEN now() ELSE filed_at END, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
       [tenantId, id, JSON.stringify(texts), JSON.stringify(parsedView(a.parsed)), JSON.stringify(match), fields.status, fields.status === 'duplicate' ? null : key,
         fields.billId || null, fields.jobId || null, fields.note || null, fields.stopLink ? JSON.stringify(fields.stopLink) : null, JSON.stringify(tables), readBy(cur, a.parsed)]);
     if (dup) {
-      await save({ status: 'duplicate', billId: dup.billId, note: 'Already filed: the same supplier invoice came in before.' });
+      await save({ status: 'duplicate', billId: dup.billId, note: dupNote(dup) });
       return { status: 'duplicate', billId: dup.billId };
     }
     // A dropped, scanned or watched-folder invoice always waits for a person.
@@ -587,9 +605,9 @@ export async function rereadInvoice(tx, id, { row = null } = {}) {
   if (!cur || !['received', 'needs_job', 'unreadable', 'duplicate'].includes(cur.status)) return null;
   const a = await analyse(tx, cur);
   const key = dedupeKey(a.parsed, a.vendor.vendorId);
-  const dup = await findDuplicate(tx, cur, a, key);
+  const dup = await duplicateOf(tx, cur, a, key);
   const status = dup ? 'duplicate' : a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job';
-  const note = dup ? 'Already filed: the same supplier invoice came in before.' : cur.source === 'email' ? holdReason(a) || 'Ready to file.' : uploadNote(a, cur.texts || [], cur.attachments);
+  const note = dup ? dupNote(dup) : cur.source === 'email' ? holdReason(a) || 'Ready to file.' : uploadNote(a, cur.texts || [], cur.attachments);
   const { rows } = await tx.query(
     `UPDATE supplier_emails SET parsed = $3, match = $4, status = $5, dedupe_key = $6, bill_id = $7, note = $8, read_by = $9, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *`,
     [tx.tenantId, cur.id, JSON.stringify(parsedView(a.parsed)), JSON.stringify(matchView(a)), status, dup ? null : key, dup?.billId || null, note, readBy(cur, a.parsed)]);

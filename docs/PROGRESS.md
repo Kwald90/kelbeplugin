@@ -19,6 +19,13 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-29
 
+- **Take a file of supplier invoices out again, whole or in part** ([parts](modules/parts.md)). Someone added the same invoices as Excel and
+  as PDF and had no way back. **Files** on Parts & prices lists every file added; open one to remove all of it or only the ticked invoices,
+  and to put them back. **Select** does the same on the list. Filed ones have their bill voided; paid, billed on or closed-month ones stay,
+  with the reason. The same invoice in two files now counts once: the copy that adds up is kept, then the PDF, and the other comes back if
+  that one is removed. EECOL's Excel export reads right: the "pay before" box beside the totals was taken for items (124 of 134 real invoices
+  did not add up; now all lines check and 127 add up, the other 7 leave a battery fee out of the total in the Excel file itself).
+  No migration. v0.36.0.
 - **Anixter and EECOL invoices read whole** ([parts](modules/parts.md)). On Anixter the description, the unit price and the unit were
   missed and the total was the one before tax; on EECOL every bold item line was missed or doubled, because the PDF prints bold text twice
   at the same place. Both now read from headings to amount due. Reel charges and other extras after the sales total are read as charges
@@ -27,6 +34,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   are printed a few cents off). Of the 93 read before, none added up. Bills already filed are not changed.
   A PDF was read to page 80 and the rest left out without a word; now 400 pages are read and anything beyond is shown on the list. Dropping
   a file with several invoices in it again brings in the ones that are missing or were taken off the list. No migration. v0.35.3.
+  Live in production 2026-12-29 (`8a00f025f`), exposure gate passed on every host. TestFlight 1.0 (20261229.1528).
 
 ## 2026-12-27
 

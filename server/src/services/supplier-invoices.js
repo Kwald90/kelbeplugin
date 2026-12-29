@@ -97,6 +97,97 @@ async function againIfMissing(tx, id) {
   return (await tx.query("UPDATE supplier_emails SET status = 'received', updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *", [tx.tenantId, id])).rows[0];
 }
 
+// ---- the files people added, and taking invoices out again ---------------------------------------------
+
+/** Where one invoice stands: `gone` is taken off the list, or filed and voided since. */
+const STATE = `CASE WHEN e.status = 'filed' THEN CASE WHEN b.id IS NOT NULL THEN 'filed' ELSE 'gone' END WHEN e.status = 'dismissed' THEN 'gone' WHEN e.status = 'duplicate' THEN 'duplicate' ELSE 'waiting' END`;
+const LIVE_BILL = "LEFT JOIN bills b ON b.tenant_id = e.tenant_id AND b.id = e.bill_id AND b.deleted_at IS NULL AND b.status IS DISTINCT FROM 'void'";
+export const MAX_REMOVE = 500;
+
+/** Every file that was dropped, scanned or came from a folder, newest first, with how many invoices of it stand where. */
+export async function listFiles(tx, { id = null } = {}) {
+  const { rows } = await tx.query(
+    `SELECT p.id, p.subject, p.source, p.received_at, p.attachments->0->>'contentType' AS type, c.n, c.waiting, c.filed, c.duplicate, c.gone
+       FROM supplier_emails p JOIN LATERAL (
+         SELECT count(*)::int AS n, count(*) FILTER (WHERE s = 'waiting')::int AS waiting, count(*) FILTER (WHERE s = 'filed')::int AS filed,
+                count(*) FILTER (WHERE s = 'duplicate')::int AS duplicate, count(*) FILTER (WHERE s = 'gone')::int AS gone
+           FROM (SELECT ${STATE} AS s FROM supplier_emails e ${LIVE_BILL} WHERE e.tenant_id = $1 AND (e.part_of = p.id OR (e.id = p.id AND NOT EXISTS (SELECT 1 FROM supplier_emails k WHERE k.tenant_id = $1 AND k.part_of = p.id)))) x) c ON true
+      WHERE p.tenant_id = $1 AND p.part_of IS NULL AND p.source <> 'email' AND ($2::uuid IS NULL OR p.id = $2)
+        AND NOT (p.status = 'dismissed' AND EXISTS (SELECT 1 FROM supplier_emails q WHERE q.tenant_id = $1 AND q.file_sha256 = p.file_sha256 AND q.status <> 'dismissed'))
+      ORDER BY p.received_at DESC LIMIT 200`, [tx.tenantId, id]);
+  return rows.map((r) => ({ id: r.id, name: r.subject || 'Invoice', source: r.source, addedAt: new Date(r.received_at).toISOString(), kind: r.type === 'application/pdf' ? 'pdf' : /^image\//.test(r.type || '') ? 'photo' : 'sheet', count: r.n, waiting: r.waiting, filed: r.filed, duplicate: r.duplicate, gone: r.gone }));
+}
+
+/** The invoices of one file, each with where it stands. */
+export async function fileInvoices(tx, id) {
+  const [file] = await listFiles(tx, { id });
+  if (!file) throw notFound('No such file.');
+  const { rows } = await tx.query(
+    `SELECT e.*, ${STATE} AS state, b.status AS bill_status FROM supplier_emails e ${LIVE_BILL}
+      WHERE e.tenant_id = $1 AND (e.part_of = $2 OR (e.id = $2 AND e.status <> 'split')) ORDER BY e.part_no NULLS FIRST LIMIT 1000`, [tx.tenantId, id]);
+  return { file, rows };
+}
+
+/** Read again by the worker, a moment from now; it shows as being read until then. */
+async function readAgain(tx, ids) {
+  await tx.query("UPDATE supplier_emails SET status = 'received', dedupe_key = NULL, bill_id = NULL, job_id = NULL, note = NULL, updated_at = now() WHERE tenant_id = $1 AND id = ANY($2::uuid[])", [tx.tenantId, ids]);
+  for (const id of ids) await enqueue(tx, { kind: 'supplier_invoice_reread', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id }, dedupeKey: `supplier_invoice_reread:${id}`, maxAttempts: 4 });
+}
+
+/** The copies that stood aside for invoices with these numbers are read again, so one of them takes the place. How many. */
+export async function doublesBack(tx, numbers) {
+  const list = [...new Set(numbers.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean))];
+  if (!list.length) return 0;
+  const ids = (await tx.query("SELECT id FROM supplier_emails WHERE tenant_id = $1 AND status = 'duplicate' AND lower(trim(COALESCE(parsed->>'number', parsed->>'orderNumber'))) = ANY($2) LIMIT 1000", [tx.tenantId, list])).rows.map((r) => r.id);
+  if (ids.length) await readAgain(tx, ids);
+  return ids.length;
+}
+
+/**
+ * Take invoices out: a whole file, or the ones picked. One that waits leaves the list. A filed one has its bill
+ * voided, so its prices and job costs stop counting; it is left alone (and named in `kept`) when it is marked
+ * paid, billed on to a customer, or in a closed month. A copy that only stood aside as a duplicate of one that
+ * goes comes back on the list by itself. Nothing is erased: putBack undoes it.
+ * @returns {Promise<{ removed: number, voided: number, back: number, kept: { id: string, number: string|null, reason: string }[] }>}
+ */
+export async function removeInvoices(tx, records, p, { ids = null, fileId = null }, who) {
+  if (fileId) ids = (await fileInvoices(tx, fileId)).rows.map((r) => r.id);
+  const { rows } = await tx.query(`SELECT e.id, e.status, e.parsed, e.bill_id, ${STATE} AS state, b.status AS bill_status, b.data->'lines' AS lines
+      FROM supplier_emails e ${LIVE_BILL} WHERE e.tenant_id = $1 AND e.id = ANY($2::uuid[]) AND e.status <> 'split' ORDER BY e.id FOR UPDATE OF e`, [tx.tenantId, ids]);
+  const kept = [], gone = [];
+  let voided = 0;
+  const numberOf = (r) => r.parsed?.number || r.parsed?.orderNumber || null;
+  const billed = rows.some((r) => r.state === 'filed') ? new Set((await tx.query(
+    "SELECT jsonb_array_elements_text(data->'tm'->'billLineIds') AS id FROM invoices WHERE tenant_id = $1 AND deleted_at IS NULL AND status IS DISTINCT FROM 'void' AND jsonb_typeof(data->'tm'->'billLineIds') = 'array'", [tx.tenantId])).rows.map((r) => r.id)) : null;
+  for (const r of rows) {
+    if (r.state === 'gone') continue;
+    if (r.state === 'filed') {
+      const keep = (reason) => kept.push({ id: r.id, number: numberOf(r), reason });
+      if (r.bill_status === 'paid') { keep('It is marked paid.'); continue; }
+      if ([...billed].some((x) => x === r.bill_id || x.startsWith(`${r.bill_id}#`))) { keep('It was billed to a customer.'); continue; }
+      try { await tx.savepoint(() => records.patchRecord(tx, p, 'bills', r.bill_id, { status: 'void' }, {}, who)); voided++; } catch (e) { if (!(e instanceof ApiError)) throw e; keep(e.message); continue; }
+    }
+    gone.push(r);
+  }
+  const out = gone.map((r) => r.id);
+  if (out.length) await tx.query("UPDATE supplier_emails SET status = 'dismissed', dedupe_key = NULL, updated_at = now() WHERE tenant_id = $1 AND id = ANY($2::uuid[])", [tx.tenantId, out]);
+  const back = await doublesBack(tx, gone.filter((r) => r.state !== 'duplicate').map(numberOf));
+  if (out.length) await appendAudit(tx, tx.tenantId, { ...who, action: 'supplier_invoice.removed', collection: null, recordId: fileId || out[0], summary: `${out.length} supplier invoice${out.length === 1 ? '' : 's'} removed${voided ? `, ${voided} filed bill${voided === 1 ? '' : 's'} voided` : ''}` });
+  return { removed: out.length, voided, back, kept };
+}
+
+/** Undo that: every invoice of a file that was taken out goes back on the list, to check and file again. */
+export async function putBack(tx, { fileId, ids = null }, who) {
+  const { rows } = await fileInvoices(tx, fileId);
+  const parent = (await tx.query('SELECT id, status, file_sha256 FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, fileId])).rows[0];
+  const list = rows.filter((r) => r.state === 'gone' && (!ids || ids.includes(r.id))).map((r) => r.id);
+  if (!list.length) return { back: 0 };
+  if (parent.status === 'dismissed' && !list.includes(parent.id)) await tx.query("UPDATE supplier_emails SET status = 'split', updated_at = now() WHERE tenant_id = $1 AND id = $2", [tx.tenantId, parent.id]);
+  await readAgain(tx, list);
+  await appendAudit(tx, tx.tenantId, { ...who, action: 'supplier_invoice.put_back', collection: null, recordId: fileId, summary: `${list.length} supplier invoice${list.length === 1 ? '' : 's'} put back on the list` });
+  return { back: list.length };
+}
+
 async function waitingRow(tx, id) {
   const row = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tx.tenantId, id])).rows[0];
   if (!row) throw notFound('No such invoice.');

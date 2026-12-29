@@ -191,3 +191,13 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 
 /* A long part name in the bar must not squeeze the way back out of it. */
 @media (max-width: 760px) { :is(.pt-item, .pt-job, .pt-bill, .pt-review) > .navbar .navbar-title { max-width: 32vw; } }
+
+/* ---- picking several, and the files ---- */
+.pt-listtools { display: flex; justify-content: flex-end; gap: var(--s2); margin: var(--s4) 0 calc(-1 * var(--s2)); }
+.pt-pickrow { display: flex; align-items: stretch; background: var(--surface); }
+.pt-pickrow .pt-tick { height: auto; margin-left: 4px; }
+.pt-pickrow > .ios-row-wrap { flex: 1; min-width: 0; }
+.pt-pickrow .ios-row { padding-left: var(--s1); }
+.pt-pickrow.is-gone .ios-row-title { color: var(--text-muted); text-decoration: line-through; }
+.pt-pickrow:last-child .ios-row-body { border-bottom: 0; }
+.pt-pickrow:not(:last-child) .ios-row-body { border-bottom: .5px solid var(--separator); }

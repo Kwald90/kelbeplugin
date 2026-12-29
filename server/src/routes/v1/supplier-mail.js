@@ -14,6 +14,7 @@ import { mailSettings } from '../../email/config.js';
 import { createMailStore } from '../../email/storage.js';
 import { downloadHeaders } from '../hq-mail.js';
 import { appendAudit } from '../../services/audit.js';
+import { doublesBack } from '../../services/supplier-invoices.js';
 import { addressFor, ensureAddress, fileSupplierEmail, rotateAddress } from '../../services/supplier-mail.js';
 import { errorResponses, tenantCtx, who } from '../util.js';
 
@@ -133,8 +134,12 @@ export default async function supplierMailRoutes(app, { db, records, config }) {
 
   app.post('/api/v1/supplier-mail/:id/dismiss', opts('Take a supplier email off the list', { params: idParams }), async (req) => {
     requireOffice(req);
-    const ok = await db.withTenant(tenantCtx(req.principal), async (tx) => (await tx.query(
-      "UPDATE supplier_emails SET status = 'dismissed', updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status NOT IN ('filed', 'dismissed') RETURNING id", [tx.tenantId, req.params.id])).rows.length > 0, { write: true });
+    const ok = await db.withTenant(tenantCtx(req.principal), async (tx) => {
+      const [r] = (await tx.query("UPDATE supplier_emails SET status = 'dismissed', updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status NOT IN ('filed', 'dismissed') RETURNING parsed", [tx.tenantId, req.params.id])).rows;
+      // The same invoice from another file takes its place.
+      if (r) await doublesBack(tx, [r.parsed?.number || r.parsed?.orderNumber]);
+      return Boolean(r);
+    }, { write: true });
     if (!ok) throw new ApiError(409, 'not_dismissable', 'That email is filed, or no longer exists.');
     return { dismissed: true };
   });

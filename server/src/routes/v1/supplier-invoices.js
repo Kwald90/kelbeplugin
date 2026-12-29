@@ -8,6 +8,10 @@
 //   POST   /api/v1/supplier-invoices/:id/read-ai        read it with the company's own AI account
 //   POST   /api/v1/supplier-invoices/:id/file           { jobId?, vendorId?, force? }: file it as a bill
 //   POST   /api/v1/supplier-invoices/:id/restore        put one that was taken off the list back
+//   GET    /api/v1/supplier-invoices/files[/:id]        the files people added; the invoices of one
+//   POST   /api/v1/supplier-invoices/files/:id/remove   take a whole file out (filed ones are voided)
+//   POST   /api/v1/supplier-invoices/files/:id/restore  put what was taken out of it back on the list
+//   POST   /api/v1/supplier-invoices/remove             { ids }: take these out
 //   GET    /api/v1/supplier-invoices/setup              AI accounts connected, folder keys, remembered layouts
 //   GET    /api/v1/supplier-invoices/rate?date=         the Bank of Canada's US dollar rate for a day
 //   DELETE /api/v1/supplier-invoices/layouts            { signature }: forget one
@@ -27,7 +31,7 @@ import { assertModuleOn, requireModule } from '../../services/modules.js';
 import { headerName } from '../../services/files.js';
 import { invoiceAi, readInvoiceWithAi } from '../../services/invoice-ai.js';
 import {
-  MAX_FILE_BYTES, createFolderKey, folderKeyOwner, listFolderKeys, receiveInvoice, resetReading, revokeFolderKey, saveLayout, saveReading, touchFolderKey,
+  MAX_FILE_BYTES, MAX_REMOVE, createFolderKey, fileInvoices, folderKeyOwner, listFiles, listFolderKeys, putBack, receiveInvoice, removeInvoices, resetReading, revokeFolderKey, saveLayout, saveReading, touchFolderKey,
 } from '../../services/supplier-invoices.js';
 import { fileSupplierEmail, rereadInvoice } from '../../services/supplier-mail.js';
 import { usdRate } from '../../services/fx.js';
@@ -145,6 +149,18 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
     await rereadInvoice(tx, r.id);
     return one(tx, r.id);
   }, { write: true }));
+
+  // ---- files, and taking invoices out again ---------------------------------------------------------
+
+  const idList = { type: 'array', minItems: 1, maxItems: MAX_REMOVE, uniqueItems: true, items: { type: 'string', pattern: UUID } };
+  app.get('/api/v1/supplier-invoices/files', opts('The files people added'), async (req) => inTenant(req, async (tx) => ({ items: await listFiles(tx) })));
+  app.get('/api/v1/supplier-invoices/files/:id', opts('The invoices of one file', { params: idParams }), async (req) => inTenant(req, async (tx) => {
+    const { file, rows } = await fileInvoices(tx, req.params.id);
+    return { file, items: rows.map((r) => ({ ...summary(r), state: r.state, billStatus: r.bill_status || null })) };
+  }));
+  app.post('/api/v1/supplier-invoices/remove', opts('Take invoices off the list; filed ones are voided', { body: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: idList } } }, { max: 60 }), async (req) => inTenant(req, (tx) => removeInvoices(tx, records, req.principal, { ids: req.body.ids }, who(req)), { write: true }));
+  app.post('/api/v1/supplier-invoices/files/:id/remove', opts('Take every invoice of a file out; filed ones are voided', { params: idParams }, { max: 60 }), async (req) => inTenant(req, (tx) => removeInvoices(tx, records, req.principal, { fileId: req.params.id }, who(req)), { write: true }));
+  app.post('/api/v1/supplier-invoices/files/:id/restore', opts('Put what was taken out of a file back on the list', { params: idParams, body: { type: 'object', additionalProperties: false, properties: { ids: idList } } }, { max: 60 }), async (req) => inTenant(req, (tx) => putBack(tx, { fileId: req.params.id, ids: req.body?.ids || null }, who(req)), { write: true }));
 
   app.get('/api/v1/supplier-invoices/rate', opts('The Bank of Canada’s US dollar rate for a day', { querystring: { type: 'object', additionalProperties: false, required: ['date'], properties: { date: { type: 'string', format: 'date' } } } }, { max: 60 }), async (req) => {
     let r;

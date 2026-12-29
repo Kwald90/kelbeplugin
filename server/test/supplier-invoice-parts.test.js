@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { skip, createTestDatabase } from './support/db.js';
 import { call, logCapture, ownerTenant, addMember, testConfig } from './support/app.js';
-import { INVOICES, letterheadPdf, listCsv, monthPdf, orderPdf, usPdf, yearPdf, yearWorkbook } from './support/supplier-invoices.js';
+import { INVOICES, boldTwicePdf, boxedWorkbook, letterheadPdf, listCsv, monthPdf, orderPdf, usPdf, yearPdf, yearWorkbook } from './support/supplier-invoices.js';
 import { buildApp } from '../src/app.js';
 import { createRecords } from '../src/services/records.js';
 import { createValidator } from '../src/schemas.js';
@@ -201,5 +201,69 @@ describe('invoices as they really arrive', { skip }, () => {
 
   test('one invoice stays one invoice, long or short', async () => {
     for (const k of ['longInvoice', 'westburneStyle', 'creditMemo']) assert.equal((await take(INVOICES[k].pdf(), `${k}.pdf`, B)).parts.length, 1, k);
+  });
+
+  test('the same invoices as Excel and as PDF: the better copy waits, and a file comes out again whole or in part', async () => {
+    const reread = async () => { for (const r of await rows("SELECT id FROM supplier_emails WHERE status = 'received'")) await t.db.withTenant({ tenantId: A.tenantId }, (tx) => rereadInvoice(tx, r.id), { write: true }); };
+    const file = async (id) => (await call(app, { url: `${URL0}/files/${id}`, token: A.token })).body;
+    const counts = async (id) => { const { file: f } = await file(id); return [f.count, f.waiting, f.filed, f.duplicate, f.gone]; };
+    const x = await take(boxedWorkbook(), '2026.xlsx');
+    const [good, rough] = x.parts;
+    // The box beside the totals is not an item, 10 at 13.01252 was billed as 10 x 13.01, and the fee is for 24.
+    assert.deepEqual([good.number, good.totalCents, good.subtotalCents, good.open], ['ZZ 0400300', 16346, 14594, []]);
+    assert.deepEqual(good.lines.map((l) => [l.qty, l.price, l.amountCents, l.checked]), [[10, 13.01, 13010, true], [24, 0.6, 1440, true], [24, 0.06, 144, true]]);
+    assert.deepEqual([rough.number, rough.status, rough.open], ['ZZ 0400123', 'needs_job', ['totals']]);
+
+    const p = await take(boldTwicePdf(), 'one.pdf');
+    assert.deepEqual([p.parts[0].status, p.parts[0].open], ['needs_job', []], 'it adds up, so it is the one to file');
+    assert.equal((await get(rough.id)).status, 'duplicate');
+    assert.deepEqual(await counts(x.id), [2, 1, 0, 1, 0]);
+
+    // Filed, then the whole file is taken out: the bill is void and the Excel copy is on the list again.
+    const billId = (await post(`${URL0}/${p.id}/file`, {})).body.billId;
+    assert.deepEqual(await counts(p.id), [1, 0, 1, 0, 0]);
+    await t.superPool.query("UPDATE bills SET data = jsonb_set(data, '{status}', '\"paid\"') WHERE id = $1", [billId]);
+    const paid = await post(`${URL0}/files/${p.id}/remove`, {});
+    assert.deepEqual([paid.status, paid.body.removed, paid.body.kept.map((k) => [k.number, k.reason])], [200, 0, [['ZZ 0400123', 'It is marked paid.']]]);
+    await t.superPool.query("UPDATE bills SET data = jsonb_set(data, '{status}', '\"open\"') WHERE id = $1", [billId]);
+    assert.deepEqual((await post(`${URL0}/files/${p.id}/remove`, {})).body, { removed: 1, voided: 1, back: 1, kept: [] });
+    assert.equal((await bill(billId)).status, 'void');
+    await reread();
+    assert.equal((await get(rough.id)).status, 'needs_job');
+    assert.deepEqual(await counts(p.id), [1, 0, 0, 0, 1]);
+
+    // Put back: it is read again, and is the better one once more.
+    assert.deepEqual((await post(`${URL0}/files/${p.id}/restore`, {})).body, { back: 1 });
+    await reread();
+    assert.deepEqual([(await get(p.id)).status, (await get(rough.id)).status], ['needs_job', 'duplicate']);
+
+    // Swiped off the list one at a time: its double takes the place just the same.
+    assert.equal((await post(`/api/v1/supplier-mail/${p.id}/dismiss`, {})).status, 200);
+    await reread();
+    assert.equal((await get(rough.id)).status, 'needs_job');
+    assert.equal((await post(`${URL0}/files/${p.id}/restore`, {})).body.back, 1);
+    await reread();
+    assert.deepEqual([(await get(p.id)).status, (await get(rough.id)).status], ['needs_job', 'duplicate']);
+
+    // Only one of a file, then the rest of it, then all of it back.
+    assert.deepEqual((await post(`${URL0}/remove`, { ids: [good.id] })).body, { removed: 1, voided: 0, back: 0, kept: [] });
+    assert.deepEqual(await counts(x.id), [2, 0, 0, 1, 1]);
+    assert.equal((await post(`${URL0}/files/${x.id}/remove`, {})).body.removed, 1);
+    assert.equal((await post(`${URL0}/files/${x.id}/restore`, {})).body.back, 2);
+    await reread();
+    assert.deepEqual(await counts(x.id), [2, 1, 0, 1, 0]);
+
+    // Office only, this company only, and never more than a list of ids.
+    for (const [method, url, body] of [['GET', `${URL0}/files`], ['GET', `${URL0}/files/${x.id}`], ['POST', `${URL0}/remove`, { ids: [good.id] }], ['POST', `${URL0}/files/${x.id}/remove`, {}], ['POST', `${URL0}/files/${x.id}/restore`, {}]]) {
+      assert.equal((await call(app, { method, url, body })).status, 401, url);
+      assert.equal((await call(app, { method, url, body, token: crew.token })).status, 403, url);
+    }
+    assert.equal((await post(`${URL0}/files/${x.id}/remove`, {}, B.token)).status, 404);
+    assert.equal((await post(`${URL0}/files/${x.id}/restore`, {}, B.token)).status, 404);
+    assert.equal((await post(`${URL0}/remove`, { ids: [good.id] }, B.token)).body.removed, 0);
+    assert.ok(!(await call(app, { url: `${URL0}/files`, token: B.token })).body.items.some((f) => f.id === x.id || f.id === p.id));
+    assert.equal((await post(`${URL0}/remove`, { ids: [] })).status, 400);
+    assert.deepEqual(await counts(x.id), [2, 1, 0, 1, 0], 'nobody else changed anything');
+    assert.equal((await rows("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'supplier_invoice.%' AND action <> 'supplier_invoice.added'"))[0].n, 6);
   });
 });

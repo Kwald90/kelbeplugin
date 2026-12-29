@@ -6,6 +6,7 @@ import { createPdf } from './pdf.js';
 import { moneyFormatter } from './money.js';
 import { jobLabel } from './job-focus.js';
 import { SI, SM, online, pickJob, pull, shortDate, suggestionsFor } from './parts-ui.js';
+import { removeInvoices } from './parts-files-ui.js';
 import { shelfOn } from './parts-shelf-ui.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -210,6 +211,23 @@ export function inbox(ctx, { onCount } = {}) {
   const money = moneyFormatter(store.settings());
   let items = null, error = null, timer = null, gone = false, loading = null;
 
+  // Ticking several to take them off together.
+  let picking = false;
+  const ticked = new Set(), bar = h('div');
+  el.append(bar);
+  const stop = () => { picking = false; ticked.clear(); draw(); };
+  const tickable = (i) => h('div', { class: 'pt-pickrow' }, h('label', { class: 'pt-tick' }, h('input', { type: 'checkbox', checked: ticked.has(i.id), 'aria-label': `Select ${i.number || i.subject || 'invoice'}`, onChange: (e) => { if (e.target.checked) ticked.add(i.id); else ticked.delete(i.id); drawBar(); } })), row(i));
+  const show = (list) => list.map(picking ? tickable : row);
+  function drawBar() {
+    ui.clear(bar);
+    if (!picking) return;
+    const n = ticked.size;
+    bar.append(h('div', { class: 'pt-bar' }, n ? ui.actionBar({ label: `Remove ${n}`, icon: 'trash', variant: 'danger solid', onClick: async () => { if (await removeInvoices(ctx, { ids: [...ticked] }, { count: n })) { picking = false; ticked.clear(); await load(); } } }, { label: 'Cancel', onClick: stop }) : ui.actionBar({ label: 'Cancel', variant: 'secondary', onClick: stop })));
+  }
+  const tools = () => h('div', { class: 'pt-listtools' },
+    picking ? ui.button(items.length && items.every((i) => ticked.has(i.id)) ? 'Select none' : `Select all ${items.length}`, { size: 'sm', onClick: () => { if (items.every((i) => ticked.has(i.id))) ticked.clear(); else items.forEach((i) => ticked.add(i.id)); draw(); } }) : items.length > 1 ? ui.button('Select', { size: 'sm', icon: 'check', onClick: () => { picking = true; draw(); } }) : null,
+    ui.button('Files', { size: 'sm', icon: 'folder', href: '#/parts/files', title: 'The files you added, and taking one out again' }));
+
   const row = (i) => {
     const picked = i.pickedJob ? store.get('jobs', i.pickedJob) : null, top = picked || (i.suggestions[0] && !i.pickedJob ? store.get('jobs', i.suggestions[0].jobId) : null);
     const ready = isReady(i);
@@ -218,8 +236,8 @@ export function inbox(ctx, { onCount } = {}) {
       title: [i.supplier || i.from.name || (i.source === 'email' ? 'Supplier email' : i.subject), i.number].filter(Boolean).join(' '),
       subtitle: i.reading ? i.subject : [ready ? (picked ? `For ${picked.number || picked.title}` : top ? `Looks like ${top.number || top.title}` : `${i.lineCount} item${i.lineCount === 1 ? '' : 's'}`) : i.note, i.date ? shortDate(ui, i.date) : null, SOURCE[i.source]].filter(Boolean).join(' · '),
       value: i.totalCents == null ? null : `${i.currency === 'USD' ? 'US ' : ''}${money(i.totalCents)}`, badge: i.reading ? ui.badge('Reading', 'info') : ready ? ui.badge('Ready', 'success') : ui.badge('Check', 'warning'),
-      href: `#/parts/invoices/${i.id}`, dataset: { invoice: i.id },
-      swipe: [{ label: 'Remove', icon: 'trash', tone: 'danger', onClick: () => remove(i) }],
+      href: `#/parts/invoices/${i.id}`, dataset: { invoice: i.id }, multiline: picking,
+      swipe: picking ? [] : [{ label: 'Remove', icon: 'trash', tone: 'danger', onClick: () => remove(i) }],
     });
   };
   async function remove(i) {
@@ -230,10 +248,14 @@ export function inbox(ctx, { onCount } = {}) {
     ui.clear(host);
     if (error && !items) { host.append(ui.empty({ compact: true, icon: 'alert', title: 'Can’t load the invoices', text: error, action: ui.button('Try again', { onClick: load }) })); return; }
     if (!items) { host.append(h('div', { class: 'pt-skeleton', 'aria-label': 'Loading' }, h('span'), h('span'), h('span'))); return; }
+    for (const id of ticked) if (!items.some((i) => i.id === id)) ticked.delete(id);
+    if (items.length < 1) picking = false;
+    host.append(tools());
     const reading = items.filter((i) => i.reading), ready = items.filter(isReady), check = items.filter((i) => !i.reading && !isReady(i));
-    if (reading.length) host.append(ui.listGroup({ header: `Being read (${reading.length})` }, reading.map(row)));
-    if (check.length) host.append(ui.listGroup({ header: `Need a look (${check.length})` }, check.map(row)));
-    if (ready.length) host.append(ui.listGroup({ header: `Ready to file (${ready.length})`, footer: 'The amounts add up on these. Open one to look, or file them together.', action: ready.length > 1 ? ui.button(`File all ${ready.length}`, { size: 'sm', onClick: () => fileAllSheet(ctx, ready, load) }) : null }, ready.map(row)));
+    if (reading.length) host.append(ui.listGroup({ header: `Being read (${reading.length})` }, show(reading)));
+    if (check.length) host.append(ui.listGroup({ header: `Need a look (${check.length})` }, show(check)));
+    if (ready.length) host.append(ui.listGroup({ header: `Ready to file (${ready.length})`, footer: 'The amounts add up on these. Open one to look, or file them together.', action: ready.length > 1 && !picking ? ui.button(`File all ${ready.length}`, { size: 'sm', onClick: () => fileAllSheet(ctx, ready, load) }) : null }, show(ready)));
+    drawBar();
     if (!items.length) host.append(ui.empty({ compact: true, icon: 'check', title: 'Nothing to check', text: 'New invoices show here until you file them.' }));
   }
   async function load() {

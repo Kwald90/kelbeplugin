@@ -124,11 +124,18 @@ export const unpackRows = (packed) => (Array.isArray(packed) ? packed : []).slic
   .filter((r) => r.cells.length);
 
 const TOTAL_WORDS = /\b(?:sub ?-?total|total|gst|hst|pst|rst|qst|tps|tvq|tax(?:es)?|amount due|balance due|freight|shipping)\b/i;
+/**
+ * On a sheet, a totals label in a cell of its own with its amount in the last one, whatever stands to the left:
+ * "01/10/26 | 182.28 | 3.31 | MUST BE MADE WITHIN 30 DAYS. | GST | 8.29". The items end here.
+ */
+const TOTAL_CELL = /^(?:total goods|sub ?-?total|(?:gst|hst|pst|rst|qst)(?: ?\/ ?(?:gst|hst|pst))?|(?:invoice |grand )?total)\s*:?$/i;
+const totalsBeside = (r) => r.y == null && r.cells.length >= 2 && TOTAL_CELL.test(r.cells.at(-2).s) && /^-?\$?[\d,]+(?:\.\d+)?$/.test(r.cells.at(-1).s);
+
 /** Rows as text, one line per row with tabs. A bare number beside "Total" gets its cents ("240" -> "240.00"). */
 export function rowsText(rows) {
   return rows.map((r) => {
-    const total = r.cells.some((c) => TOTAL_WORDS.test(c.s) && !/^\d/.test(c.s)) && r.cells.length <= 6;
-    return r.cells.map((c) => (total && /^-?\$?[\d,]+(?:\.\d+)?$/.test(c.s) ? Number(c.s.replace(/[$,]/g, '')).toFixed(2) : c.s)).join('\t');
+    const beside = totalsBeside(r), total = beside || (r.cells.some((c) => TOTAL_WORDS.test(c.s) && !/^\d/.test(c.s)) && r.cells.length <= 6);
+    return r.cells.map((c, i) => (total && (!beside || i === r.cells.length - 1) && /^-?\$?[\d,]+(?:\.\d+)?$/.test(c.s) ? Number(c.s.replace(/[$,]/g, '')).toFixed(2) : c.s)).join('\t');
   }).join('\n');
 }
 
@@ -180,6 +187,16 @@ export function solveLine(raw) {
   }
   const q0 = qtys[0] ?? null;
   const per = hint || 1;
+  // A net price with more decimals than were charged: 10 at 13.01252 is billed as 10 x 13.01.
+  if (price != null && cents != null && decimals > 2) {
+    const q = qtys.find((n) => Math.round(Math.abs(n) * Math.round(price * 100) / per) === Math.abs(cents));
+    if (q != null) return { qty: Math.abs(q) * (cents < 0 || q < 0 ? -1 : 1), price: Math.round(price * 100) / 100, per, amountCents: q < 0 && cents > 0 ? -cents : cents, checked: true, flags };
+  }
+  // A fee with its price and its amount and no quantity: 0.06 and 1.44 can only be 24 of them.
+  if (price > 0 && cents != null && q0 == null && per === 1) {
+    const n = Math.abs(cents) / (price * 100), whole = Math.round(n);
+    if (whole > 1 && Math.abs(n - whole) < 1e-6) return { qty: cents < 0 ? -whole : whole, price, per, amountCents: cents, checked: true, flags };
+  }
   if (cents != null) {
     if (q0 == null) flags.push('qty');
     if (price != null && q0 != null) flags.push('math');
@@ -501,6 +518,7 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
     // The same headings again at the top of page 2: the table goes on.
     if (row.cells.filter((c) => headText.has(headKey(c.s))).length >= Math.max(2, Math.ceil(row.cells.length * 0.6))) { done = false; last = null; out.used.add(at); continue; }
     if (done) continue;
+    if (totalsBeside(row)) { if (out.lines.length) done = true; last = null; continue; }
     if (stacked && last && row.cells.length <= 2 && !row.cells.slice(1).some((c) => /\d\.\d\d\b/.test(c.s)) && row.cells[0].x >= from && row.cells[0].x <= to && !(STOP.test(text) && /\d\.\d\d\b/.test(text))) {
       out.used.add(at);
       if (FILLER.test(text)) continue;

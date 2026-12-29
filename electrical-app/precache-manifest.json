@@ -197,6 +197,7 @@
   "./js/lib/parts-charge-ui.js",
   "./js/lib/parts-charge.js",
   "./js/lib/parts-copy.js",
+  "./js/lib/parts-files-ui.js",
   "./js/lib/parts-folder.js",
   "./js/lib/parts-history.js",
   "./js/lib/parts-inbox-ui.js",

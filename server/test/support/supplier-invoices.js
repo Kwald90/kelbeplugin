@@ -204,3 +204,15 @@ export const makerApartPdf = () => pdfFromPages([[
 ]]);
 /** A year saved as one PDF: `n` invoices of one page each. */
 export const yearPdf = (n) => pdfFromPages(Array.from({ length: n }, (_, i) => invoicePages(usInvoice({ number: String(7200001 + i), rows: [['PLC-CPU-1', 'CONTROLLER CPU 8 IN 6 OUT', '1', '52.50', '52.50']] }))).flat());
+/** A sheet per invoice as the wholesaler exports it: a box about paying early stands left of the totals, net prices keep more decimals than were charged, a fee has no quantity. */
+const boxedSheet = ({ number, lines, goods, gst, pst, total }) => ({ name: number, rows: [
+  ['EECOL ELECTRIC ULC', null, null, null, null, 'INVOICE NUMBER'], [null, null, null, null, null, number], [null, null, null, null, null, 'INVOICE DATE'], [null, null, null, null, null, '2026-03-14'],
+  ['QTY.ORDERED', 'PART NUMBER', 'DESCRIPTION', 'BACK ORDERED', 'SHIPPED', 'UNIT PRICE', 'PER', 'DISCOUNT', 'EXTENSION', 'ALT. PART NUMBER', 'UPC CODE', 'COMMENT'], ...lines,
+  ['PAY BEFORE', 'REMIT ONLY', 'SAVE', 'CLAIMS AGAINST THIS INVOICE', null, null, null, 'TOTAL GOODS', goods], ['04/10/26', 160.5, 2.92, 'MUST BE MADE WITHIN 30 DAYS.', null, null, null, 'GST', gst],
+  ['APPLICABLE TO CURRENT ACCOUNTS ONLY', null, null, null, null, null, null, 'PST', pst], [null, null, null, 'ON ALL GOODS AS ORDERED.', null, null, null, 'INVOICE TOTAL', total],
+].map((r) => ({ cells: r.map(cell) })) });
+export const boxedWorkbook = () => buildXlsx({ sheets: [
+  boxedSheet({ number: 'ZZ 0400300', goods: 145.94, gst: 7.3, pst: 10.22, total: 163.46, lines: [[10, 'QQE RX-7', 'RELAY 120V', 0, 10, 13.01252, 'E', '46.67 %', 130.1, null, '100200300400'], [24, 'QQF EN-3', 'BATTERY C', 0, 24, 0.6, 'E', null, 14.399999999999999], [null, null, 'E.H.C. FOR QQF EN-3', null, null, 0.06, null, null, 1.44]] }),
+  // The same invoice as boldTwicePdf, with a total that leaves something out.
+  boxedSheet({ number: 'ZZ 0400123', goods: 678.02, gst: 33.9, pst: 47.46, total: 751.38, lines: [[20, 'QQA RIG COND 1-1/2', 'GALV RIGID CONDUIT', 0, 20, 940.1, 'C', null, 188.02], [5, 'QQB 4410', '1" PVC BUSHING', 2, 3, 10, 'E', null, 30], [40, 'QQD M9X312', 'BUSBAR 3P 12', 0, 40, 11.5, 'E', null, 460]] }),
+] });

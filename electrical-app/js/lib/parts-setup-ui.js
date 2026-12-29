@@ -171,6 +171,7 @@ export function renderSetup(root, ctx) {
       list.map((b) => ui.listRow({ icon: 'grid', tone: 'green', title: b.file, subtitle: `${plural(b.count, 'purchase')}, ${dateRange(ui, b.from, b.to)}`, accessory: canEdit(ctx) ? ui.button('Undo', { size: 'sm', onClick: () => undoImport(ctx, b) }) : null, chevron: false })),
       canEdit(ctx) ? ui.listRow({ icon: 'upload', tone: 'blue', title: 'Bring in a spreadsheet', subtitle: 'A supplier’s purchase history, or your own list', href: '#/parts/import', dataset: { importHistory: '1' } }) : null);
   };
+  const filesGroup = () => ui.listGroup({ header: 'Files you added', footer: 'Take a whole file out again, or only some of its invoices.' }, ui.listRow({ icon: 'folder', tone: 'blue', title: 'All files', subtitle: 'PDFs, Excel files and scans, with what came out of each', href: '#/parts/files' }));
   const removedGroup = () => {
     if (!removed?.length) return null;
     return ui.listGroup({ header: `Taken off the list (${removed.length})` }, removed.slice(0, 30).map((i) => ui.listRow({ icon: 'trash', tone: 'gray', title: [i.supplier || i.subject || 'Invoice', i.number].filter(Boolean).join(' '), subtitle: `Came in ${ui.fmtDate(i.receivedAt.slice(0, 10))}`, accessory: ui.button('Put back', { size: 'sm', onClick: async () => { try { await api.post(`${SI}/${i.id}/restore`); nav(`#/parts/invoices/${i.id}`); } catch (e) { ui.toast(e.message, 'error', 4000); } } }), chevron: false })));
@@ -186,7 +187,7 @@ export function renderSetup(root, ctx) {
       ui.listGroup({ header: 'By email', footer: 'Ask each supplier to email your invoices here, or forward them yourself.' }, ui.listRow({ icon: 'mail', tone: 'teal', title: 'Your invoice address', onClick: () => openAddressSheet(ctx), dataset: { supplierMail: 'address' } })),
       folderGroup(), copyGroup(), aiGroup());
     kids.push(jobsGroup(), importsGroup());
-    if (s) kids.push(layoutsGroup(), removedGroup());
+    if (s) kids.push(filesGroup(), layoutsGroup(), removedGroup());
     ui.clear(host).append(...kids.filter(Boolean));
   };
   async function load() {

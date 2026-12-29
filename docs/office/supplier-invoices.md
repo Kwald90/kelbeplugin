@@ -23,6 +23,9 @@ The same file twice is noticed and not added again. If it held several invoices 
 (you took them off, or it was too long for an older version), dropping it in again brings in just those. Files are only read and copied: nothing in your
 folder is moved, changed or deleted.
 
+The same invoice as Excel and as PDF counts once. Fishtape keeps the copy that adds up, and the PDF when both do. The other is
+shown as a **double** under **Files** and comes back by itself if you remove the first. If you have both, use the PDF.
+
 ## Checking an invoice
 
 Open one from the list. The original is on the left and what Fishtape read is on the right.
@@ -117,6 +120,11 @@ Fishtape; the program itself does not run from the drive.
 
 - Wrong job or part on a filed invoice: open it and change it there, one item or several at once. Prices and job costs follow.
 - Filed by mistake: **Void**, then **Put it back on the list**.
+- Added the wrong file, or the same invoices twice: on **Parts & prices**, tap **Files** and open the file. **Remove all** takes the
+  whole file out, or tick some invoices and tap **Remove**. **Put back** undoes it.
+- A few invoices from the list: tap **Select**, tick them, then **Remove**.
+- Removing a filed invoice voids its bill, so its prices and job costs stop counting. One that is marked paid, was billed to a
+  customer or is in a closed month stays, and Fishtape says why.
 - Not an invoice: **More**, **Not a supplier invoice**. Setup lists what was removed, and you can bring it back.
 
 ## Limits

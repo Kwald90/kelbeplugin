@@ -7,12 +7,14 @@
 //   #/parts/jobs[/:id|none]    what each job bought; one job's breakdown
 //   #/parts/charge/:jobId      bill the customer for a project's parts, at cost plus a markup
 //   #/parts/invoices/:id       check one invoice before filing        #/parts/bills/:id   one that is filed
+//   #/parts/files[/:id]       the files that were added; take one out again, or some of its invoices
 //   #/parts/item/:key          one part                               #/parts/setup, #/parts/import
 // Office only (the invoices permission): electricians never receive a cost.
 import { jobLabel } from '../lib/job-focus.js';
 import { renderCharge } from '../lib/parts-charge-ui.js';
 import { changesView, pricesView, renderItem } from '../lib/parts-item-ui.js';
 import { dropZone, inbox } from '../lib/parts-inbox-ui.js';
+import { renderFile, renderFiles } from '../lib/parts-files-ui.js';
 import { renderBill, renderInvoice } from '../lib/parts-invoice-ui.js';
 import { jobsView, renderJob } from '../lib/parts-jobs-ui.js';
 import { copyPicked, resumeCopy } from '../lib/parts-copy.js';
@@ -41,6 +43,7 @@ export default {
     if (section === 'item' && id) return renderItem(root, ctx, key);
     if (section === 'jobs' && id) return renderJob(root, ctx, key);
     if (section === 'charge' && id) return renderCharge(root, ctx, key);
+    if (section === 'files') return id ? renderFile(root, ctx, key) : renderFiles(root, ctx);
     if (section === 'setup') return renderSetup(root, ctx);
     if (section === 'import') return renderImport(root, ctx);
     return renderHome(root, ctx, TABS.some((t) => t.id === section) ? section : 'inbox');

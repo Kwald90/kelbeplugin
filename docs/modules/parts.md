@@ -16,7 +16,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `#/parts/overview` : what was spent, on which jobs, with which suppliers, by month; what is on no job and what is still
   to pay; biggest price changes. Filters for period, supplier and job
 - `#/parts/charge/:jobId` : bill the customer for a job's parts at cost plus a markup, whole or one line, never twice
-- `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; the latest filed
+- `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; **Select** to take several off; the latest filed
+- `#/parts/files` : every file added, with how many of its invoices are on the list, filed, doubles or removed
+- `#/parts/files/:id` : the invoices of one file: remove all of it or the ticked ones, and put them back
 - `#/parts/invoices/:id` : one invoice before filing. The original beside what was read: supplier, number,
   date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total. **One job** or
   **Choose per item** on top: per item, every line has a full-size job button, and each job's share shows as it grows
@@ -40,6 +42,10 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `POST /api/v1/supplier-invoices/:id/read-ai` : read with the company's own AI account (20 a minute, under its monthly cap)
 - `POST /api/v1/supplier-invoices/:id/file` : file as a bill; `force` when something is still open
 - `POST /api/v1/supplier-invoices/:id/restore` : put back one taken off the list, or one whose bill is void
+- `GET /api/v1/supplier-invoices/files`, `GET .../files/:id` : the files added and the invoices of one
+- `POST .../files/:id/remove`, `POST .../remove` (`{ ids }`, up to 500) : take them out. One on the list comes off it, a filed one has its bill
+  voided; one that is paid, billed to a customer or in a closed month stays, and the answer says why (`kept`). Nothing is erased. Audited
+- `POST .../files/:id/restore` (`{ ids }` or all) : back on the list and read again
 - `GET /api/v1/supplier-invoices/setup`, `DELETE .../layouts` : what Setup shows; forget a layout
 - `POST` and `DELETE /api/v1/supplier-invoices/folder-keys[/:id]` : Windows helper keys, owner or admin, audited
 - `POST /api/v1/supplier-invoices/folder` : the Windows helper. `Authorization: Bearer ftf_...`, checked before the
@@ -49,6 +55,10 @@ A filed invoice never changes the price book by itself. The part page offers **U
 
 ## Code
 - `electrical-app/js/modules/parts.js` : routes and tabs
+- `electrical-app/js/lib/parts-files-ui.js` : the files, one file, and the remove dialog the list also uses
+- The same invoice twice on the list (Excel and PDF): `duplicateOf()` in `supplier-mail.js` keeps the copy with fewer open questions, then the PDF;
+  one a person corrected or filed always stays. The other is a double, and comes back when the kept one is removed
+- EECOL's Excel export: `totalsBeside()` in `invoice-table.js` ends the items at the first total standing beside the "pay before" box
 - `electrical-app/js/lib/parts.js` : pure logic: part identity, unit prices, purchases, changes, savings, job totals, splitting
 - `electrical-app/js/lib/invoice-table.js` : reads any item table from its headings; `solveLine()` checks quantity x price = amount
 - Hard layouts `invoice-table.js` handles: headings stacked over 3 to 5 rows and in two languages (Anixter), a description

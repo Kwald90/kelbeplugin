@@ -44,7 +44,7 @@ const { createValidator } = await mod('src/schemas.js');
 const { createMailStore } = await mod('src/email/storage.js');
 const { importSupplierEmail } = await mod('src/services/supplier-mail.js');
 const { setAnthropicClientFactory } = await mod('src/ai/client.js');
-const { INVOICES, bilingualPdf, monthPdf, scanPdf, usPdf } = await mod('test/support/supplier-invoices.js');
+const { INVOICES, bilingualPdf, boldTwicePdf, boxedWorkbook, monthPdf, scanPdf, usPdf } = await mod('test/support/supplier-invoices.js');
 const { invoicePdf } = await mod('test/support/pdf.js');
 const { buildXlsx } = await import(pathToFileURL(join(APPDIR, 'js/lib/xlsx.js')).href);
 
@@ -306,6 +306,7 @@ async function choose(p, button, files, within = 'main') {
   if (!p.chooser.length) throw new Error('no file chooser opened');
   await p.send('DOM.setFileInputFiles', { files, backendNodeId: p.chooser[0].backendNodeId });
 }
+const gone = (p) => p.waitFor('!document.querySelector(".sheet, .dialog")', 'the sheet closed');
 const go = async (p, hash) => { await p.evaluate(`location.hash = ${J(hash)}; true`); await sleep(350); };
 const openWaiting = async (p, name) => { await go(p, '#/parts'); await p.waitFor(`[...document.querySelectorAll('[data-invoice]')].some((r) => r.innerText.includes(${J(name)}))`, `${name} on the list`); await p.evaluate(`[...document.querySelectorAll('[data-invoice]')].find((r) => r.innerText.includes(${J(name)})).click(); true`); await p.waitFor('!!document.querySelector(".pt-review .pt-details, .pt-review .status-card")', 'the invoice'); await sleep(300); };
 const pickRow = (p, id) => p.evaluate(`(() => { const r = [...document.querySelectorAll('[data-pick="${id}"]')].at(-1); if (!r) throw new Error('no choice ${id}'); r.click(); return true; })()`);
@@ -628,6 +629,47 @@ try {
     return 'read as a charge, and one added and taken off by hand';
   });
 
+  await step('take a file out again, whole or in part, and put it back', async () => {
+    const fileRow = (name) => own.evaluate(`document.querySelector('[data-file]') && [...document.querySelectorAll('[data-file]')].find((r) => r.innerText.includes(${J(name)}))?.innerText || ''`);
+    const openFile = async (name) => { await go(own, '#/parts/files'); await own.waitFor(`[...document.querySelectorAll('[data-file]')].some((r) => r.innerText.includes(${J(name)}))`, `${name} under Files`); await own.evaluate(`[...document.querySelectorAll('[data-file]')].find((r) => r.innerText.includes(${J(name)})).click(); true`); await has(own, /Invoices \(\d+\)/, 'its invoices'); await sleep(300); };
+    const listed = (n) => own.evaluate(`[...document.querySelectorAll('[data-inbox] [data-invoice]')].some((r) => r.innerText.includes(${J(n)}))`);
+    await go(own, '#/parts');
+    await choose(own, 'Choose files', [put('2026.xlsx', boxedWorkbook())]);
+    await own.waitFor('/0400300/.test(document.querySelector("[data-inbox]").innerText) && !/Reading/.test(document.querySelector("[data-inbox]").innerText)', 'the Excel file read', 30000);
+    await choose(own, 'Choose files', [put('one.pdf', boldTwicePdf())]);
+    await has(own, /one\.pdf/, 'the PDF'); await sleep(800);
+    await go(own, '#/parts/files'); await has(own, /1 on the list, 1 double/, 'the Excel copy gave way to the PDF', 20000);
+    if (!/PDF/.test(await fileRow('one.pdf'))) throw new Error(await fileRow('one.pdf'));
+    await own.shot('32-files');
+    // A filed one says what happens to its bill, and Cancel changes nothing.
+    await openFile('Westburne 7709001.pdf'); await tap(own, 'Remove it'); await sheetHas(own, /It is filed, so its bill is voided/, 'what happens to the bill'); await own.shot('33-file-filed'); await tap(own, 'Cancel', TOP); await gone(own); await has(own, /1 filed/, 'still filed');
+    // The PDF goes: the Excel copy of the same invoice is on the list again.
+    await openFile('one.pdf'); await tap(own, 'Remove it'); await sheetHas(own, /undo this under Files/); await tap(own, 'Remove it', TOP); await has(own, /1 removed/, 'removed');
+    await openFile('2026.xlsx'); await has(own, /2 on the list/, 'both of the Excel ones', 20000);
+    // Only one of them.
+    await own.evaluate('document.querySelector(".pt-pickrow input").click(); true'); await sleep(200); await own.shot('34-file-pick');
+    await tap(own, 'Remove 1'); await tap(own, 'Remove it', TOP); await has(own, /1 on the list, 1 removed/, 'one gone, one left'); await sleep(300); await own.shot('35-file-one-gone');
+    await tap(own, 'Put 1 back'); await has(own, /2 on the list/, 'back', 20000);
+    // All of it, then all of it back.
+    await tap(own, 'Remove all 2'); await sheetHas(own, /Everything from/); await own.shot('36-remove-all'); await tap(own, 'Remove 2', TOP); await has(own, /2 removed/, 'all gone');
+    await go(own, '#/parts'); await own.waitFor('!!document.querySelector("[data-inbox] .pt-listtools")', 'the list'); if (await listed('0400300') || await listed('0400123')) throw new Error('still on the list');
+    await openFile('2026.xlsx'); await tap(own, 'Put all 2 back'); await has(own, /2 on the list/, 'all back', 20000);
+    for (const dark of [false, true]) {
+      await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+      await go(own, '#/parts/files'); await has(own, /2026\.xlsx/); await sleep(300); await noOverflow(own, 'the files on a phone'); await own.shot(`37-files-phone${dark ? '-dark' : ''}`);
+      await openFile('2026.xlsx'); await own.evaluate('document.querySelector(".pt-pickrow input").click(); true'); await sleep(300); await noOverflow(own, 'one file on a phone'); await own.shot(`38-file-phone${dark ? '-dark' : ''}`);
+    }
+    // Ticked on the list itself.
+    await go(own, '#/parts'); await own.waitFor('!!document.querySelector("[data-inbox] .pt-listtools")', 'the list'); await tap(own, 'Select', '.pt-listtools'); await sleep(200);
+    await own.evaluate('[...document.querySelectorAll("[data-inbox] .pt-pickrow")].filter((r) => /04003 ?00|0400123/.test(r.innerText)).forEach((r) => r.querySelector("input").click()); true'); await sleep(300);
+    await own.evaluate('document.querySelector(".pt-listtools").scrollIntoView({ block: "start" }); true'); await noOverflow(own, 'ticking on a phone'); await own.shot('39-select-phone-dark');
+    await own.send('Emulation.clearDeviceMetricsOverride'); await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }); await sleep(400); await own.shot('39b-select');
+    await tap(own, 'Remove 2'); await tap(own, 'Remove 2', TOP); await own.waitFor('!/0400300|0400123/.test(document.querySelector("[data-inbox]").innerText)', 'off the list');
+    if (await own.evaluate('!!document.querySelector("[data-inbox] .pt-pickrow")')) throw new Error('still ticking');
+    return 'whole file, one of it, from the list, and back';
+  });
+
   await step('dark, and on a phone: nothing off the side', async () => {
     await own.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await go(own, `#/parts/item/${encodeURIComponent(itemKey)}`);
@@ -756,7 +798,7 @@ try {
   });
 
   await step('file all, then a copy on the company’s own drive', async () => {
-    await go(own, '#/parts'); if (PART === 'projects') await choose(own, 'Choose files', [A, B]); await has(own, /Ready to file/i, 'ready ones', 20000); await sleep(300); await tap(own, 'File'); await sleep(500);
+    await go(own, '#/parts'); if (PART === 'projects') await choose(own, 'Choose files', [A, B]); await has(own, /Ready to file/i, 'ready ones', 20000); await sleep(300); await tap(own, 'File all'); await sleep(500);
     await own.evaluate('[...document.querySelectorAll(".dialog button, .sheet button")].filter((b) => /^File/.test(b.textContent.trim())).at(-1)?.click(); true');
     for (let i = 0; i < 60 && !(await bills()).length; i++) await sleep(250);
     if (!(await bills()).length) throw new Error('nothing filed'); await synced(own);
@@ -802,7 +844,6 @@ try {
   const phone = (p, dark = false) => p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }).then(() => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })).then(() => sleep(350));
   const desk = (p) => p.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }).then(() => p.send('Emulation.setEmulatedMedia', { features: [] })).then(() => sleep(350));
   const click = (p, sel) => p.evaluate(`(() => { const e = [...document.querySelectorAll(${J(sel)})].at(-1); if (!e) throw new Error('missing ' + ${J(sel)}); (e.matches('button, a, input') ? e : e.querySelector('button, a, input') || e).click(); return true; })()`, { gesture: true });
-  const gone = (p) => p.waitFor('!document.querySelector(".sheet, .dialog")', 'the sheet closed');
   const item = async (like) => (await row("SELECT id, data FROM items WHERE tenant_id = $1 AND deleted_at IS NULL AND data->>'name' ILIKE $2", [tg, `%${like}%`]))[0];
   const onHand = (it) => Object.values(it.data.stock || {}).reduce((s, n) => s + n, 0);
   const setQty = (p, label, n) => p.fill(`.sheet input[aria-label="${label}"]`, n);
