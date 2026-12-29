@@ -78,7 +78,7 @@ export function check(draft) {
   if (!draft.number && !draft.orderNumber) open.push('number');
   if (!draft.date) open.push('date'); else if (draft.dateOr) open.push('dateOr');
   if (draft.currency === 'USD' && !(draft.rate > 0)) open.push('rate');
-  if (!draft.lines.length) open.push('lines');
+  if (!draft.lines.length && !(t.chargesCents && t.addsUp)) open.push('lines'); // reels sent back: a charge and nothing bought
   if (doubtful.length && !t.addsUp) open.push('check');
   if (!t.addsUp) open.push('totals');
   const taxCents = draft.taxes.reduce((s, x) => s + x.cents, 0);
@@ -121,7 +121,7 @@ export function readingBody(draft, jobId = undefined) {
     date: day(draft.date), dateOr: day(draft.dateOr), dueDate: day(draft.dueDate), terms: str(draft.terms, 80), docType: draft.docType || null, currency: draft.currency || null, rate: draft.rate > 0 ? Number(draft.rate) : null, totalWorkedOut: Boolean(draft.totalWorkedOut), credit: Boolean(draft.credit), paid: Boolean(draft.paid), paidWith: draft.paid ? draft.paidWith || null : null,
     subtotalCents: draft.subtotalCents ?? null, totalCents: draft.totalCents ?? null,
     taxes: draft.taxes.filter((t) => t.cents).slice(0, 4).map((t) => ({ id: t.id, label: str(t.label, 40) || t.id, cents: t.cents })),
-    charges: draft.charges.filter((c) => c.cents).slice(0, 10).map((c) => ({ label: str(c.label, 60) || 'Charge', cents: c.cents })),
+    charges: draft.charges.filter((c) => c.cents).slice(0, 10).map((c) => ({ label: str(c.label, 60) || 'Other', cents: c.cents })),
     lines: draft.lines.filter((l) => str(l.description, 300) || str(l.partNo, 40) || l.amountCents).slice(0, 200).map((l) => ({
       qty: Number(l.qty) || 0, uom: str(l.uom, 8), partNo: str(l.partNo, 40), description: str(l.description, 300), price: has(l.price) ? Number(l.price) : null, per: PERS.includes(l.per) ? l.per : null, amountCents: Math.round(Number(l.amountCents) || 0),
       ...(str(l.mfrNo, 60) ? { mfrNo: str(l.mfrNo, 60) } : {}), ...(str(l.upc, 20) ? { upc: str(l.upc, 20) } : {}), ...(l.discountPct ? { discountPct: Number(l.discountPct) } : {}),

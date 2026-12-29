@@ -95,7 +95,11 @@
 input.pt-fact { width: 190px; text-align: right; }
 .pt-add { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--row); padding: 0 var(--s4); border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--fs-subhead); font-weight: 600; cursor: pointer; }
 .pt-add:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -3px; border-radius: var(--r-group); }
-.pt-add-row { display: flex; }
+.pt-add-row { display: flex; flex-wrap: wrap; }
+input.pt-charge { width: 100%; min-width: 0; }
+.ios-row > .pt-charge { flex: 1; }
+.ios-row > .pt-charge + .ios-row-body { flex: none; }
+.pt-line-add { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--accent); font-size: var(--fs-footnote); font-weight: 600; }
 
 /* ---- lines ---- */
 .pt-lines { margin: 0; padding: 0; list-style: none; border-radius: var(--r-group); background: var(--surface); overflow: hidden; }

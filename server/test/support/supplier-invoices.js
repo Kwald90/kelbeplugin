@@ -138,3 +138,69 @@ export const yearWorkbook = () => buildXlsx({ sheets: [
 /** A list with an invoice number on every row: two invoices from one supplier. */
 export const listCsv = () => ['Invoice Number,Invoice Date,Supplier,Part Number,Description,Qty,UOM,Unit Price,Line Total',
   'ANX-9001,2026-05-01,Anixter,CAT6-BLU,CAT6 CABLE BLUE,2,BX,180.00,360.00', 'ANX-9001,2026-05-01,Anixter,JACK-WH,CAT6 JACK WHITE,10,EA,6.45,64.50', 'ANX-9002,2026-05-09,Anixter,PLATE-2,WALL PLATE 2 PORT,5,EA,2.10,10.50'].join('\n');
+
+// ---- headings in two languages, four rows high; and bold made by printing twice -----------------------
+
+const at = (y, ...cells) => cells.map(([s, x, right]) => ({ s, x, y, right, size: 7 }));
+const BILINGUAL = (y) => [
+  ...at(y, ['NO. LIGNE DU', 20], ["NUMÉRO DE PIÈCE D'ARTICLE", 118], ['QUANTITÉ - QUANTITY', 298], ['PRIX UNITAIRE/', 450], ['MONTANT', 543]),
+  ...at(y + 10, ['NO. BON DE', 20], ['ITEM PART NUMBER /', 135], ['COMMANDÉE', 255], ['EXPÉDIÉ', 322], ['EN RUPTURE DE', 374], ['UNIT PRICE /', 455], ['EXTENDED AMT', 531]),
+  ...at(y + 20, ['COMMANDE', 42], ["DESCRIPTION DE L'OBJET", 126], ['ORDERED', 260], ['SHIPPED', 322], ['STOCK B/O', 380], ['UNITÉ DE MESURE/', 441]),
+  ...at(y + 30, ['P.O LINE', 45], ['ITEM DESCRIPTION', 139], ['UOM', 471]),
+];
+const bilingualItem = (y, [no, part, qty, price, amount], under) => [
+  ...at(y, [no, 16], [part, 86], [qty, 289, true], [qty, 349, true], ['0', 405, true], [price, 509, true], [amount, 575, true], ['T', 593]),
+  ...under.flatMap((s, i) => at(y + 10 + i * 10, [s, 91])),
+];
+const bilingualTop = (number, title = 'INVOICE') => [
+  ...at(30, [title, 500]), ...at(40, ['INVOICE #', 365], ['INVOICE DATE', 445]), ...at(52, [number, 365], ['03/14/2026', 445]),
+  ...at(70, ['Anixter Canada', 68], ['PURCHASE ORDER #', 435]), ...at(82, ['J-4410 SHED', 435]), ...at(100, ['SOLD TO', 68]), ...at(110, ['SAMPLE ELECTRIC LTD', 68]),
+];
+/** The number on top, its description under it, the reel as an item and again as a charge after the sales total. */
+export const bilingualPdf = () => pdfFromPages([
+  [...bilingualTop('700100200'), ...BILINGUAL(200),
+    ...bilingualItem(246, ['00001', 'IO-700A0BC1-01', '1000', '$950.5000/KM', '$950.50'], ['51020304', 'THHN 10 SOL CU GY 1000C', '--', '--', 'US STOCK']),
+    ...bilingualItem(320, ['00002', 'ZX-8841', '4', '$12.2500/EA', '$49.00'], ['ZX-8841', 'GROUND CLAMP BRONZE', '1/2 TO 1 IN ROD', '--', 'STOCK ANYTOWN']),
+    ...at(700, ['Page 1 of 2', 287])],
+  [...bilingualTop('700100200'), ...BILINGUAL(200),
+    ...bilingualItem(246, ['00003', '7ZZ-0603', '200', '$3.1000/MT', '$620.00'], ['6-3C CABLE STR AL', '90C 600V BLK', '"A LONG SPECIFICATION THAT', 'SAYS IT ALL AGAIN"']),
+    ...bilingualItem(300, ['00004', '99RL-3030', '2', '$75.0000/EA', '$150.00'], ['30" REEL DEPOSIT', '--']),
+    ...at(400, ['MONTANT DES VENTES - SALES TOTAL', 351], ['$1,619.50', 589, true]), ...at(410, ['TOURETS - REEL CHARGES', 351], ['$150.00', 589, true]),
+    ...at(430, ['PST/TVP - QST/TVH: 1619.50 7.0 %', 351], ['$113.37', 589, true]), ...at(440, ['GST/TPS - HST/TVH: 1769.50 5.0 %', 351], ['$88.48', 589, true]),
+    ...at(470, ['MONTANT DE LA FACTURE - TOTAL DUE', 351], ['$1,971.35', 589, true])],
+]);
+/** Two reels sent back: a credit with nothing bought on it. */
+export const reelCreditPdf = () => pdfFromPages([[...bilingualTop('700100311', 'CREDIT MEMO'), ...BILINGUAL(200),
+  ...at(246, ['99999', 16], ['N/A', 86], ['1', 349, true], ['($150.0000/)', 503, true], ['($150.00)', 575, true]), ...at(256, ['REEL/CUT', 91]),
+  ...at(290, ['Tourets / Autre - Reel / Other', 351], ['($150.00)', 589, true]), ...at(310, ['PST/TVP - QST/TVH:', 351], ['$0.00', 589, true]), ...at(320, ['GST/TPS - HST/TVH:', 351], ['($7.50)', 589, true]),
+  ...at(350, ['Montant Total Du Crédit/Total Credited', 351], ['($157.50)', 589, true])]]);
+
+const twice = (items) => [...items, ...items];
+const makerItem = (y, [qty, maker, no, back, shipped, price, per, amount], ...under) => [
+  ...at(y, [qty, 78, true], [maker, 82], [no, 121], [back, 355, true], [shipped, 405, true], [price, 466, true], [per, 474], [amount, 595, true]), ...under.flatMap((s, i) => at(y + 12 + i * 12, [s, 85]))];
+/** The maker's letters after the quantity, the last item in bold printed twice, a notice under it, totals mixed into the small print. */
+export const boldTwicePdf = () => pdfFromPages([[
+  ...at(30, ['INVOICE NUMBER', 460]), ...at(40, ['ZZ 0400123', 457]), ...at(42, ['EECOL ELECTRIC CORP.', 61]), ...at(50, ['YOUR PURCHASE ORDER NUMBER', 434]), ...at(60, ['J-4411', 439]),
+  ...at(72, ['INVOICE DATE', 395], ['SHIPPING DATE', 463]), ...at(82, ['03/14/26', 399], ['03/14/26', 469]),
+  ...at(200, ['QTY. ORDERED', 17], ['DESCRIPTION', 159], ['BACK ORDERED', 305], ['SHIPPED', 372], ['UNIT PRICE', 415], ['PER', 471], ['DISCOUNT', 495], ['EXTENSION', 555]),
+  ...makerItem(220, ['20', 'QQA', 'RIG COND 1-1/2', '0', '20', '940.10', 'C', '188.02'], 'GALV RIGID CONDUIT'),
+  ...makerItem(250, ['5', 'QQB', '4410', '2', '3', '10.00', 'E', '30.00'], '(88123) 1" PVC BUSHING', 'NON-CANCELLABLE/NON-RETURNABLE'),
+  ...makerItem(290, ['6', 'QQC', 'ZB9-2', '6', '0', '15.02', 'E', '0.00'], 'NOT SHIPPED YET'),
+  ...twice(makerItem(320, ['40', 'QQD', 'M9X312', '0', '40', '11.50', 'E', '460.00'], 'BUSBAR 3P 12', 'DUE TO A POTENTIAL CANADA POST STRIKE, PLEASE MAKE', 'ARRANGEMENTS TO GET INVOICES & STATEMENTS SENT OUT')),
+  ...at(690, ['TOTAL GOODS INCLUDING PST', 20], ['$725.48', 191]),
+  ...twice(at(695, ['Unless there are different or additional terms and', 275], ['TOTAL GOODS', 470])), ...at(695, ['678.02', 590, true]),
+  ...twice(at(711, ['PAY BEFORE', 42], ['REMIT ONLY', 126], ['SAVE', 219], ['Buyer agrees that', 275], ['GST/HST', 465])), ...at(711, ['33.90', 590, true]),
+  ...at(723, ['04/10/26', 37], ['745.82', 116], ['13.56', 208], ["will be governed by the supplier's terms", 275]), ...twice(at(727, ['PST', 477])), ...at(727, ['47.46', 590, true]),
+  ...twice(at(749, ['Please contact the Seller', 20], ['INVOICE TOTAL', 400])), ...at(749, ['759.38', 590, true]),
+]]);
+/** The maker's letters in a column of their own on every line, a box of stars under one and a notice under the other. */
+export const makerApartPdf = () => pdfFromPages([[
+  ...at(30, ['INVOICE NUMBER', 460]), ...at(40, ['ZZ 0400124', 457]), ...at(42, ['EECOL ELECTRIC CORP.', 61]),
+  ...at(72, ['INVOICE DATE', 395]), ...at(82, ['03/15/26', 399]),
+  ...at(200, ['QTY. ORDERED', 17], ['DESCRIPTION', 159], ['BACK ORDERED', 305], ['SHIPPED', 372], ['UNIT PRICE', 415], ['PER', 471], ['DISCOUNT', 495], ['EXTENSION', 555]),
+  ...[[220, '2', '40-120', '13.00', '26.00', ['WIRE CONN GRY 100/CTN', '*'.repeat(30), 'DO NOT BREAK APART TABS', '*'.repeat(30)]], [290, '10', '40-121', '13.97', '139.70', ['WIRE CONN BLU 100/CTN', 'DUE TO A POTENTIAL CANADA POST STRIKE, PLEASE MAKE']]]
+    .flatMap(([y, qty, no, price, amount, under]) => [...at(y, [qty, 74, true], ['QQI', 96], [no, 128], ['0', 355, true], [qty, 405, true], [`${price} E`, 482, true], [amount, 595, true]), ...under.flatMap((x, i) => at(y + 12 + i * 12, [x, 100]))]),
+  ...at(695, ['TOTAL GOODS', 470], ['165.70', 590, true]), ...at(711, ['GST/HST', 465], ['8.29', 590, true]), ...at(727, ['PST', 477], ['11.60', 590, true]), ...at(749, ['INVOICE TOTAL', 400], ['185.59', 590, true]),
+]]);
+/** A year saved as one PDF: `n` invoices of one page each. */
+export const yearPdf = (n) => pdfFromPages(Array.from({ length: n }, (_, i) => invoicePages(usInvoice({ number: String(7200001 + i), rows: [['PLC-CPU-1', 'CONTROLLER CPU 8 IN 6 OUT', '1', '52.50', '52.50']] }))).flat());

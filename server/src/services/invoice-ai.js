@@ -43,7 +43,7 @@ export const INVOICE_PROMPT = [
   '- price is the contractor\'s net price as printed. price_per says how many units that price is for: E or EA is 1,',
   '  C is 100, M beside a price is 1000. When no price unit is printed, use 1.',
   '- amount is the line total as printed. Credits and returns are negative.',
-  '- charges: freight, fuel, environmental levies and similar amounts printed beside the totals, not taxes.',
+  '- charges: freight, fuel, environmental levies, reel charges or deposits and similar amounts printed beside the totals, not taxes. When the same reel charge is also printed as an item, give it only as a charge.',
   '- taxes: GST, HST, PST, RST or QST amounts printed at the bottom.',
   '- invoice_date is YYYY-MM-DD.',
   '- po is the purchase order or job reference the contractor gave.',

@@ -17,6 +17,17 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-29
+
+- **Anixter and EECOL invoices read whole** ([parts](modules/parts.md)). On Anixter the description, the unit price and the unit were
+  missed and the total was the one before tax; on EECOL every bold item line was missed or doubled, because the PDF prints bold text twice
+  at the same place. Both now read from headings to amount due. Reel charges and other extras after the sales total are read as charges
+  with their own name, and **Other** beside Tax and Freight adds one by hand. A line with only a part number says "Add a description".
+  Checked on 163 real invoices from the two, 134 of them in one EECOL PDF: all 163 add up, and 577 of 582 lines check (the other five
+  are printed a few cents off). Of the 93 read before, none added up. Bills already filed are not changed.
+  A PDF was read to page 80 and the rest left out without a word; now 400 pages are read and anything beyond is shown on the list. Dropping
+  a file with several invoices in it again brings in the ones that are missing or were taken off the list. No migration. v0.35.3.
+
 ## 2026-12-27
 
 - **Money shows in Canadian dollars unless the company picks another currency** ([parts](modules/parts.md), [settings](modules/settings.md)).

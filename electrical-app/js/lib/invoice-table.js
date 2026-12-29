@@ -52,16 +52,16 @@ export const headKey = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]
 
 // First match wins, so the narrow headings come before the broad ones.
 const HEADINGS = [
-  ['backordered', /^(?:b ?\/? ?o|bo|b ?\/? ?o qty|qty b ?\/? ?o|back ?order(?:ed)?(?: qty| quantity)?|(?:qty|quantity) back ?order(?:ed)?|en souffrance)$/],
+  ['backordered', /^(?:b ?\/? ?o|bo|b ?\/? ?o qty|qty b ?\/? ?o|(?:en rupture de )?stock b ?\/? ?o|back ?order(?:ed)?(?: qty| quantity)?|(?:qty|quantity) back ?order(?:ed)?|en souffrance)$/],
   ['invoiceNumber', /^(?:invoice|inv|facture)(?: ?(?:#|no|num|number|nbr))?$|^document (?:#|no|number)$/],
   ['date', /^(?:(?:invoice|inv|order|purchase|ship|bill) )?date$|^date (?:of )?(?:invoice|purchase|purchased|ordered|shipped)$/],
   ['po', /^(?:customer |cust |your )?(?:p ?o|purchase order)(?: ?(?:#|no|num|number))?$/],
   ['job', /^(?:job|project|projet|job\/project)(?: ?(?:#|no|name|number))?$/],
-  ['lineNo', /^(?:ln|line|lin|ligne|seq|#|item seq)(?: ?(?:#|no|num|number))?$/],
+  ['lineNo', /^(?:ln|line|lin|ligne|seq|#|item seq|p ?o line)(?: ?(?:#|no|num|number))?$/],
   ['list', /\b(?:list|msrp|retail|suggested|catalog(?:ue)? price|book price|trade price)\b/],
   ['discount', /^(?:disc|discount|disc %|% disc|discount %|rebate|escompte)$/],
   ['shipped', /^(?:ship|shipped|shp|shpd|expedie|livre|(?:qty|quantity|qte|quant) (?:ship|shipped|shp|shpd|inv|invoiced|billed|delivered)|(?:qte|quantite) (?:expediee?|livree?|facturee?)|(?:ship|shipped|shp|invoiced|billed|delivered) (?:qty|quantity))$/],
-  ['ordered', /^(?:ord|ordered|commande|order qty|order quantity|(?:qty|quantity|qte|quant) (?:ord|ordered|order)|(?:qte|quantite) commandee?|(?:ord|ordered) (?:qty|quantity))$/],
+  ['ordered', /^(?:ord|ordered|commandee?|order qty|order quantity|(?:qty|quantity|qte|quant) (?:ord|ordered|order)|(?:qte|quantite) commandee?|(?:ord|ordered) (?:qty|quantity))$/],
   ['qty', /^(?:qty|quantity|quan|quant|qte|quantite|units|pcs|pieces|count)$/],
   ['per', /^(?:per|price per|price (?:uom|um|u\/m|unit|code|basis)|p\/?u|pricing (?:unit|uom)|unit code|uop)$/],
   ['uom', /^(?:u ?\/? ?m|uom|uofm|u of m|unit(?: of (?:measure|issue|sale))?|units? meas(?:ure)?|unite(?: de mesure)?|sell(?:ing)? (?:uom|unit)|measure)$/],
@@ -69,14 +69,14 @@ const HEADINGS = [
   ['price', /^(?:(?:unit|net|your|sell|selling|customer|my|each|cust|invoice|unit net|net unit|contract) ?(?:price|cost|prc)|price|cost|rate|prix|prix unitaire|unit ?\$|price ?\/ ?unit|price each|cost each|unit)$/],
   ['mfrNo', /^(?:mfr|mfg|manufacturer|manuf|vendor|oem)(?: ?(?:#|no|num|number|part|part ?#|part no|part number|cat|cat ?#|cat no|catalog|catalogue|item|code))+$|^model(?: ?(?:#|no|number))?$/],
   ['upc', /^(?:upc|ean|barcode|bar code|gtin)(?: ?(?:#|no|code|number))?$/],
-  ['partNo', /^(?:(?:part|item|product|prod|material|stock|cat|catalog|catalogue|order|article|supplier|our|your|supplier part|customer part)(?: ?\/ ?(?:part|item|product))? ?(?:#|no|num|number|nbr|code|id)|part|item|product|sku|code|catalog|catalogue|material|article|item ?\/ ?part|supplier part|item sku|product sku|no de produit|numero)$/],
+  ['partNo', /^(?:item part ?(?:#|no|num|number)|numero de piece(?: d article)?|(?:part|item|product|prod|material|stock|cat|catalog|catalogue|order|article|supplier|our|your|supplier part|customer part)(?: ?\/ ?(?:part|item|product))? ?(?:#|no|num|number|nbr|code|id)|part|item|product|sku|code|catalog|catalogue|material|article|item ?\/ ?part|supplier part|item sku|product sku|no de produit|numero)$/],
   ['description', /\b(?:desc|description|details?|designation|item name|product name|name|particulars)\b/],
   ['supplier', /^(?:supplier|vendor|distributor|wholesaler|fournisseur|store|purchased from|bought from)(?: name)?$/],
 ];
 
 /** What a heading says its column is, or null. */
 export function roleOf(heading) {
-  const k = headKey(heading);
+  const k = headKey(heading).replace(/^\/ ?| ?\/$/g, ''); // "UNIT PRICE /": the other language is on the next row
   if (!k) return null;
   for (const [role, re] of HEADINGS) if (re.test(k)) return role;
   // "UNIT PRICE / PRIX UNITAIRE": both languages in one heading, when every half that is known says the same.
@@ -104,12 +104,23 @@ export function sheetRows(rows) {
 }
 
 const MAX_PARTS = 40;
+/** The same words printed again in the same place, which is how some invoices make their bold: "4040 SQDSQD". */
+export const overprinted = (a, b) => a.s.trim() === b.s.trim() && Math.abs(a.x - b.x) <= 2;
+/** A stored cell without the second printing (rows kept from before pdf-text.js dropped it). */
+function once(cell) {
+  if (!cell.parts) return cell;
+  const parts = [];
+  for (const p of cell.parts) if (!parts.some((o) => overprinted(o, p))) parts.push(p);
+  if (parts.length === cell.parts.length) return cell;
+  const s = parts.reduce((t, p, i) => `${t}${i && p.x - parts[i - 1].x2 > 0.5 ? ' ' : ''}${p.s}`, '');
+  return { x: cell.x, x2: Math.max(...parts.map((p) => p.x2)), s: cut(s, 400), ...(parts.length > 1 ? { parts } : {}) };
+}
 const packCell = (c) => [Math.round(c.x), Math.round(c.x2), cut(c.s, 400), ...(c.parts?.length > 1 ? [c.parts.slice(0, MAX_PARTS).map(packCell)] : [])];
 const unpackCell = (c) => ({ x: Number(c?.[0]) || 0, x2: Number(c?.[1]) || 0, s: cut(c?.[2], 400), ...(Array.isArray(c?.[3]) ? { parts: c[3].slice(0, MAX_PARTS).map((p) => ({ x: Number(p?.[0]) || 0, x2: Number(p?.[1]) || 0, s: cut(p?.[2], 400) })).filter((p) => p.s) } : {}) });
 /** Rows as they are stored with a document ([y, [x, x2, text, parts?], ...] per row), and back. */
 export const packRows = (rows) => (rows || []).slice(0, MAX_ROWS).map((r) => [r.y == null ? null : Math.round(r.y), ...r.cells.slice(0, MAX_COLS).map(packCell)]);
 export const unpackRows = (packed) => (Array.isArray(packed) ? packed : []).slice(0, MAX_ROWS)
-  .map((r) => ({ ...(typeof r?.[0] === 'number' ? { y: r[0] } : {}), cells: (Array.isArray(r) ? r.slice(1) : []).slice(0, MAX_COLS).map(unpackCell).filter((c) => c.s) }))
+  .map((r) => ({ ...(typeof r?.[0] === 'number' ? { y: r[0] } : {}), cells: (Array.isArray(r) ? r.slice(1) : []).slice(0, MAX_COLS).map(unpackCell).filter((c) => c.s).map(once) }))
   .filter((r) => r.cells.length);
 
 const TOTAL_WORDS = /\b(?:sub ?-?total|total|gst|hst|pst|rst|qst|tps|tvq|tax(?:es)?|amount due|balance due|freight|shipping)\b/i;
@@ -125,6 +136,7 @@ export function rowsText(rows) {
 
 /** "1,189.00" "$62.50/C" "(4.10)" "12.5-" "2 EA" -> { n, unit, decimals } or null when it isn't a number. */
 export function readNumber(s) {
+  s = String(s ?? '').replace(/\/\s*\)$/, ')'); // "($55.0000/)": a credit priced per nothing
   const m = /^\(?\s*(-)?\s*(?:CA|CAD)?\s*\$?\s*(-)?\s*(\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d+))?\s*\)?\s*(-|CR)?\s*(?:\/|per\s+)?\s*([A-Za-z]{1,5}|1000|100)?\.?$/i.exec(String(s ?? '').trim());
   if (!m || (m[3] == null && m[4] == null)) return null;
   const neg = Boolean(m[1] || m[2] || m[5] || /^\(.*\)$/.test(String(s).trim()));
@@ -132,7 +144,7 @@ export function readNumber(s) {
   return { n: neg ? -n : n, unit: m[6] ? m[6].toUpperCase() : null, decimals: (m[4] || '').length };
 }
 
-const PER = { E: 1, EA: 1, EACH: 1, PC: 1, PCS: 1, 1: 1, KM: 1000, KFT: 1000, C: 100, HU: 100, CF: 100, CFT: 100, CM: 100, 100: 100, M: 1000, TH: 1000, MF: 1000, MFT: 1000, 1000: 1000 };
+const PER = { E: 1, EA: 1, EACH: 1, PC: 1, PCS: 1, 1: 1, MT: 1, KM: 1000, KFT: 1000, C: 100, HU: 100, CF: 100, CFT: 100, CM: 100, 100: 100, M: 1000, TH: 1000, MF: 1000, MFT: 1000, 1000: 1000 };
 /** How many pieces a price covers, from the "per" column or a price suffix; null when it doesn't say. */
 export const perOf = (u) => PER[String(u ?? '').trim().toUpperCase()] ?? null;
 
@@ -221,6 +233,34 @@ function stack(a, b) {
   return { parts: out };
 }
 
+/** What a heading of several rows holds: the price when it is one of them ("UNIT PRICE / UOM"), else what its last row says. */
+function stackedRole(texts) {
+  const roles = texts.map(roleOf).filter(Boolean);
+  return roles.includes('price') ? 'price' : roles.at(-1) || roleOf(texts.join(' '));
+}
+
+/**
+ * Headings three to five rows high, often in two languages ("PRIX UNITAIRE/" over "UNIT PRICE /" over "UOM"), as
+ * one row. A piece that stands over several columns ("QUANTITY" over ORDERED, SHIPPED and B/O) names none of them.
+ */
+function stackMany(rows) {
+  const over = (a, b) => Math.min(a.x2, b.x2) - Math.max(a.x, b.x) > 0;
+  const columns = [];
+  for (const row of rows) {
+    for (const c of row.cells) {
+      if (rows.some((o) => o !== row && o.cells.filter((x) => over(x, c)).length > 1)) continue;
+      const hit = columns.filter((k) => over(k, c));
+      if (hit.length > 1) return null;
+      if (hit.length) { hit[0].texts.push(c.s); hit[0].x = Math.min(hit[0].x, c.x); hit[0].x2 = Math.max(hit[0].x2, c.x2); } else columns.push({ texts: [c.s], x: c.x, x2: c.x2 });
+    }
+  }
+  return { cells: columns.sort((a, b) => a.x - b.x).map((k) => {
+    const role = stackedRole(k.texts);
+    // "ITEM PART NUMBER / ITEM DESCRIPTION": the number, with its description on the rows under it.
+    return { s: k.texts.join(' '), x: k.x, x2: k.x2, hint: role, both: role === 'description' && k.texts.some((s) => roleOf(s) === 'partNo') };
+  }) };
+}
+
 function columnsOf(row, layouts) {
   // Whole cells first (a sheet, or headings well apart); then the pieces inside them.
   const priced = row.cells?.some((c) => roleOf(c.s) === 'price');
@@ -232,7 +272,7 @@ function columnsOf(row, layouts) {
     return role ? [c] : groupHeadings(c.parts);
   };
   const whole = row.cells ? row.cells.flatMap(pieces) : groupHeadings(row.parts);
-  const columns = whole.map((c) => ({ text: c.s.slice(0, 80), x: c.x, x2: c.x2, role: null }));
+  const columns = whole.map((c) => ({ text: c.s.slice(0, 80), x: c.x, x2: c.x2, role: null, ...(c.hint ? { hint: c.hint } : {}), ...(c.both ? { both: true } : {}) }));
   const signature = signatureOf(columns);
   const saved = layouts?.[signature];
   if (saved?.columns) {
@@ -241,7 +281,7 @@ function columnsOf(row, layouts) {
   }
   const used = new Map();
   for (const c of columns) {
-    const role = roleOf(c.text);
+    const role = c.hint || roleOf(c.text);
     if (!role) continue;
     const before = used.get(role);
     // "Product" beside "Part number" is the description; a second price or total column is the later one.
@@ -285,6 +325,22 @@ export function findHeader(rows, layouts = null) {
     }
     if (best && i - best.index > 60) break;
   }
+  // Headings of three rows and more, only when they say more than one or two rows did.
+  const words = (r) => r.cells.every((c) => !/\d/.test(c.s));
+  for (let i = 0; i < n; i++) {
+    if (best && i - best.index > 60) break;
+    if (rows[i].cells.length < 2 || rows[i].y == null) continue;
+    for (let span = 2; span <= 5 && rows[i + span - 1] && words(rows[i + span - 1]) && words(rows[i]); span++) {
+      const gap = rows[i + span - 1].y - rows[i + span - 2].y;
+      if (!(gap > 0 && gap <= 18)) break;
+      const row = span > 2 ? stackMany(rows.slice(i, i + span)) : null;
+      if (!row) continue;
+      const h = columnsOf(row, layouts), s = score(h.columns) + (h.remembered ? 100 : 0);
+      // The table's own headings are the first ones: page 2 often words them a little differently.
+      const lead = !best ? 0 : i >= best.index + best.span ? 2 : i + span <= best.index ? -1 : 1;
+      if (usable(h.columns) && (!best || s >= best.score + lead)) best = { index: i, span, score: s, ...h };
+    }
+  }
   return best;
 }
 
@@ -304,7 +360,9 @@ function columnFor(cell, columns) {
   let best = null;
   for (const c of columns) {
     if (isNum(c.role) && !numeric) continue;
+    if ((c.role === 'per' || c.role === 'uom') && /\d\.\d/.test(cell.s)) continue; // "970.42 C" reaching under PER is still the price
     const overlap = Math.min(cell.x2, c.x2) - Math.max(cell.x, c.x);
+    if (c.role === 'lineNo' && overlap <= 0 && !/^(?:LN?)?\d{1,6}\.?$/i.test(cell.s)) continue; // a short part number beside it is not a line number
     const edge = Math.min(Math.abs(cell.x - c.x), Math.abs(cell.x2 - c.x2), Math.abs((cell.x + cell.x2) / 2 - (c.x + c.x2) / 2));
     const d = overlap > 0 ? edge * 0.25 : edge + 4;
     if (!best || d < best.d) best = { c, d, overlap };
@@ -314,7 +372,12 @@ function columnFor(cell, columns) {
 
 const PARTISH = /^[A-Z0-9][A-Z0-9\-/.#_+*]{2,39}$/i;
 const UNIT = /^(?:k|km|ea|e|each|pc|pcs|ft|feet|m|mtr|c|cft|mft|bx|box|pkg|pk|pack|rl|roll|cs|case|set|pr|pair|lot|kit|lb|lbs|kg|bag|spl|spool|reel|cn|ctn|dz|hr|lf|ml|l|gal|coil|cl|len|lg|st|jar|tub|can|btl|tube|card|cd)$/i;
-const STOP = /^\s*(?:sub ?-?total|merchandise total|total\b|invoice total|gst|hst|pst|rst|qst|tps|tvq|sales tax|total tax|amount due|balance due|thank you|terms\b|remit\b)/i;
+const STOP = /^\s*(?:sub ?-?total|merchandise total|total\b|invoice total|gst|hst|pst|rst|qst|tps|tvq|sales tax|total tax|amount due|balance due|thank you|terms\b|remit\b|montant\b)/i;
+/** Under an item: nothing ("--"), or where it was in stock. */
+const FILLER = /^(?:-{2,}|(?:US )?STOCK(?: [A-Z]{3,}){0,2}(?: \d+-\d+ DAYS?)?)$/i;
+/** Under an item: a message to the customer. The description is over. */
+const NOTICE = /\bpost(?:al)? strike\b|^arrangements to get invoices|^electronically & drop off|^remittance address|^non-? ?(?:cancell?able|returnable)|^to credit\b|^reason\b|^special instruction/i;
+const CODE = /^[A-Z]{2,4} \d{3,6}$/; // "BLK 7510": a maker and its number
 
 /**
  * A cell that holds two columns' values because they sit close together ("300 300", "24 EA"): split
@@ -350,6 +413,27 @@ function descriptionX(row, header) {
   return c ? c.x : null;
 }
 
+/**
+ * "6 IPX" in the quantity column, "AB12" in the next: a maker's letters stand between the quantity and the
+ * catalogue number, and the description is on the row under them. Is this table laid out that way?
+ */
+const MAKER = /^(-?[\d,.]+)\s+([A-Z&][A-Z0-9&]{1,3})$/;
+const makerCell = (row, header) => { const c = row.cells.find((o) => ['ordered', 'qty', 'shipped'].includes(columnFor(o, header.columns)?.role)); return c && MAKER.test(c.s) ? c : null; };
+/** "2 | IDI | 40-120": the maker's letters in a cell of their own, in front of the number. */
+const lettersApart = (row, header) => /^[A-Z&][A-Z0-9&]{1,3}$/.test(row.cells[1]?.s || '') && !UNIT.test(row.cells[1].s) && PARTISH.test(row.cells[2]?.s || '') && /\d/.test(row.cells[2].s)
+  && row.cells.slice(1, 3).every((c) => columnFor(c, header.columns)?.role === 'description');
+function hasMakers(rows, header) {
+  if (header.columns.some((c) => c.role === 'partNo') || !header.columns.some((c) => c.role === 'description')) return false;
+  let makers = 0, units = 0;
+  for (const row of rows.slice(header.index + header.span)) {
+    if (row.y == null || row.cells.length < 4) continue;
+    const c = makerCell(row, header);
+    if (!c && lettersApart(row, header)) makers++;
+    if (c) { if (UNIT.test(MAKER.exec(c.s)[2])) units++; else makers++; }
+  }
+  return makers > units;
+}
+
 /** One row's cells by role -> a line, a wrapped description, or null. */
 export function lineFromCells(got) {
   const num = (r) => (got[r] == null ? null : readNumber(got[r]));
@@ -357,7 +441,9 @@ export function lineFromCells(got) {
   let uom = got.uom && UNIT.test(got.uom.trim()) ? got.uom.trim().toUpperCase() : null;
   for (const q of [shipped, qty, ordered]) if (!uom && q?.unit && UNIT.test(q.unit)) uom = q.unit;
   if (uom === 'K') uom = 'KG'; // "4.49 K": cut off by a narrow column
-  if (!uom && (/^\s*KM\s*$/i.test(got.per || '') || price?.unit === 'KM')) uom = 'M'; // priced per kilometre: the quantity is metres
+  const priced = String(got.per || price?.unit || '').trim().toUpperCase();
+  if (!uom && /^(?:KM|MT)$/.test(priced)) uom = 'M'; // priced per kilometre or metre: the quantity is metres
+  if (!uom && /^(?:MF|MFT|KFT)$/.test(priced)) uom = 'FT'; // per thousand feet
   const per = perOf(got.per) ?? (price?.unit ? perOf(price.unit) : null);
   let partNo = got.partNo ? cut(got.partNo, 80) : null;
   let description = cut(got.description, 300);
@@ -365,7 +451,7 @@ export function lineFromCells(got) {
   const lead = !partNo && !uom ? /^(ea|ft|pc|pcs|bx|box|rl|roll|pk|pkg|kg|set)\s+(\S.*)$/i.exec(description) : null;
   if (lead) { uom = lead[1].toUpperCase(); description = lead[2]; }
   // Part number and description that ran together, in either column.
-  if (partNo && /\s/.test(partNo)) {
+  if (partNo && /\s/.test(partNo) && !got.whole) {
     const [first, ...rest] = partNo.split(' ');
     if (PARTISH.test(first) && /\d/.test(first) && !description) { partNo = first; description = rest.join(' '); }
   } else if (!partNo && description) {
@@ -402,6 +488,11 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
   const headText = new Set(header.columns.map((c) => headKey(c.text)));
   const out = { header: { index: header.index, span: header.span, columns: header.columns.map(({ text, role }) => ({ text, role })), remembered: header.remembered }, signature: header.signature, lines: [], at: [], backorders: [], charges: [], skipped: 0, nothing: 0, more: 0, used: new Set() };
   for (let i = 0; i < header.span; i++) out.used.add(header.index + i);
+  for (let i = 0; i < header.span; i++) if (header.span > 2) for (const c of rows[header.index + i].cells) headText.add(headKey(c.s));
+  const makers = hasMakers(rows, header), both = !header.columns.some((c) => c.role === 'partNo') && header.columns.some((c) => c.both && c.role === 'description');
+  // The part number on the item's row and its description under it: how far left and right that may stand.
+  const stacked = makers || both;
+  let from = 0, to = 0;
   let last = null, lastX = null;
   let done = false;
   for (let at = header.index + header.span; at < rows.length; at++) {
@@ -410,6 +501,17 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
     // The same headings again at the top of page 2: the table goes on.
     if (row.cells.filter((c) => headText.has(headKey(c.s))).length >= Math.max(2, Math.ceil(row.cells.length * 0.6))) { done = false; last = null; out.used.add(at); continue; }
     if (done) continue;
+    if (stacked && last && row.cells.length <= 2 && !row.cells.slice(1).some((c) => /\d\.\d\d\b/.test(c.s)) && row.cells[0].x >= from && row.cells[0].x <= to && !(STOP.test(text) && /\d\.\d\d\b/.test(text))) {
+      out.used.add(at);
+      if (FILLER.test(text)) continue;
+      if (/^\*{5,}/.test(text)) { last = null; continue; } // a box of stars: "do not break apart"
+      const bare = last.description === last.partNo || !last.description;
+      if (NOTICE.test(text) || (/^"/.test(text) && !bare)) { last = null; continue; } // a long specification in quotes says it all again
+      // The maker's own number, before the words: "51020304" under an order's item number.
+      if (both && bare && !last.mfrNo && ((PARTISH.test(text) && /\d/.test(text)) || CODE.test(text))) { if (text !== last.partNo) last.mfrNo = text.slice(0, 60); continue; }
+      last.description = cut(bare ? text : `${last.description} ${text}`, 300);
+      continue;
+    }
     // "Product total: 1,301.04" with the courier and the back-orders after it: not a line, and not the end.
     if (row.cells.length <= 3 && /^\s*(?:product|taxable|material|parts|merchandise)\s+total\b/i.test(text)) { last = null; continue; }
     // A courier, duty or freight beside its amount, with no quantity: a charge, not a part.
@@ -418,10 +520,16 @@ export function readTable(rows, layouts = null, { maxLines = MAX_LINES } = {}) {
     // "Today's Copper factor: $15.65": a note with a figure in it.
     if (row.cells.length <= 3 && row.cells.every((c) => /^[A-Za-z][^:]{2,40}:\s*\$?[\d.,]+%?$/.test(c.s))) { last = null; continue; }
     if (STOP.test(text) && row.cells.length <= 6 && !PARTISH.test(row.cells[0].s.replace(/total.*/i, ''))) { if (out.lines.length && !/^\s*total\s+(?:this\s+)?page/i.test(text)) done = true; last = null; continue; }
-    const got = lineFromRow(row, header);
+    const maker = makers ? makerCell(row, header) : null;
+    const [, count, letters] = maker ? MAKER.exec(maker.s) : [];
+    const got = lineFromRow(maker ? { ...row, cells: row.cells.map((c) => (c === maker ? { s: count, x: c.x, x2: c.x } : c)) } : row, header);
+    // "1 | IDI | 40-120": the maker's letters in a cell of their own already stand in front of the number.
+    const apart = makers && !maker && /^[A-Z&]{2,4}$/.test(row.cells[1]?.s || '') && got.description?.startsWith(`${row.cells[1].s} `);
+    if (stacked && got.description && (maker || apart || both)) Object.assign(got, { partNo: [letters, got.description].filter(Boolean).join(' '), description: '', whole: Boolean(maker || apart) });
     const line = lineFromCells(got);
+    if (line && stacked) { from = row.cells[0].x - 2; to = (row.cells.find((c) => c !== maker && columnFor(c, header.columns)?.role === 'description')?.x ?? from) + 12; }
     if (line) out.used.add(at);
-    if (line?.backorder) { out.nothing++; if (out.backorders.length < 100) out.backorders.push({ partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }); last = null; continue; }
+    if (line?.backorder) { out.nothing++; const b = { partNo: line.partNo, description: line.description, ordered: line.ordered, backordered: line.backordered }; if (out.backorders.length < 100) out.backorders.push(b); last = stacked ? b : null; continue; }
     if (line) {
       if (out.lines.length < maxLines) { out.lines.push(line); out.at.push(at); } else out.more++;
       last = line;
@@ -458,6 +566,20 @@ function linesScore(lines, subtotalCents) {
   return (subtotalCents != null && Math.abs(sum - subtotalCents) <= 2 ? 100 : 0) + (lines.filter((l) => l.checked).length / lines.length) * 20 + Math.min(lines.length, 50) / 10;
 }
 
+/** A deposit on the reel or drum a cable came on: money that comes back, not a part. */
+const REEL = /\b(?:reel|drum|spool)s?\s+(?:deposit|charge)s?\b|^reel ?\/ ?cut$/i;
+/**
+ * "TOURETS - REEL CHARGES $250.00" after the sales total, with the same reels among the items: one charge, not
+ * bought twice. Takes them out of `lines` when they are what the charge says; true when it did.
+ */
+function reelsToCharge(lines, charges) {
+  const reel = charges.filter((c) => /\breel\b/i.test(c.label)).reduce((s, c) => s + c.cents, 0);
+  const own = lines.filter((l) => REEL.test(l.description));
+  if (!reel || !own.length || Math.abs(own.reduce((s, l) => s + l.amountCents, 0) - reel) > 2) return false;
+  for (const l of own) lines.splice(lines.indexOf(l), 1);
+  return true;
+}
+
 /**
  * Text and table of one document -> one reading, the shape parseSupplierText returns plus
  * `layout` (the headings found), `readBy` ('table' | 'text') and `backorders`.
@@ -470,15 +592,18 @@ export function readDocument({ text = '', rows = null, layouts = null, hints = {
     // The totals are looked for in what the table left over, so "GST 200 20.00 4,000.00" on an item line is never the tax.
     const rest = parseSupplierText(rowsText(rows.filter((_, i) => !t.used.has(i))), hints);
     const was = doc;
-    doc = { ...was, subtotals: rest.subtotals, subtotalCents: rest.subtotalCents, taxes: rest.taxes, taxTotalCents: rest.taxTotalCents, totalCents: rest.totalCents ?? null, charges: rest.charges, warnings: rest.warnings, paid: rest.paid, paidWith: rest.paidWith };
+    doc = { ...was, subtotals: rest.subtotals, totals: rest.totals, subtotalCents: rest.subtotalCents, taxes: rest.taxes, taxTotalCents: rest.taxTotalCents, totalCents: rest.totalCents ?? null, charges: rest.charges, warnings: rest.warnings, paid: rest.paid, paidWith: rest.paidWith };
     for (const k of ['po', 'jobRef', 'number', 'orderNumber', 'account', 'branch', 'date', 'time']) if (rest[k]) doc[k] = rest[k];
     if (doc.totalCents == null && was.totalCents != null && was.addsUp) doc = was;
   }
   if (t) {
     doc.layout = { signature: t.signature, columns: t.header.columns, remembered: t.header.remembered };
     doc.backorders = t.backorders;
+    if (reelsToCharge(t.lines, doc.charges) && !t.lines.length) { doc.lines = []; doc.readBy = 'table'; }
     const printed = doc.subtotalCents ?? (doc.totalCents != null ? doc.totalCents - doc.taxes.reduce((s, x) => s + x.cents, 0) : null);
-    if (t.lines.length && (t.header.remembered || linesScore(t.lines, printed) >= linesScore(doc.lines, printed))) {
+    const own = linesScore(t.lines, printed);
+    // Lines from the table that make the subtotal are right, whatever the plain text says.
+    if (t.lines.length && (t.header.remembered || own >= 100 || own >= linesScore(doc.lines, printed))) {
       doc.lines = t.lines;
       doc.readBy = 'table';
       if (t.more) doc.warnings.push(`Only the first ${MAX_LINES} lines were read; ${t.more} more are on the invoice.`);
@@ -520,6 +645,8 @@ function aroundTable(doc, rows, t, hints) {
     if (column('supplier')) doc.supplier = detectSupplier({ text: column('supplier') }) || { key: null, name: column('supplier'), by: 'letterhead' };
     if (!doc.supplier) { const name = letterhead(rows, { own: hints.own || [], until: sheet ? Math.min(top, 8) : top }); if (name) doc.supplier = { key: null, name, by: 'letterhead' }; }
   }
+  // An empty PO box: what stood nearest was the supplier's own name.
+  if (doc.po && doc.supplier?.key && !/\d/.test(doc.po) && detectSupplier({ text: doc.po })?.key === doc.supplier.key) doc.po = null;
   const cur = currencyOf(rows);
   if (cur) doc.currency = cur;
   doc.docType = doc.credit ? 'invoice' : docTypeOf(rows);

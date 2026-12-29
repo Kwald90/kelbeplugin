@@ -234,7 +234,7 @@ export async function attachmentTexts(store, attachments) {
         const t = await pdfRead(await store.read(a.key));
         // One invoice out of a longer file: its own pages only.
         const only = a.pages?.length ? a.pages.map((n) => t.pageRows[n - 1]).filter(Boolean) : t.pageRows, rows = a.pages?.length ? only.flat() : t.rows;
-        if (t.text.trim()) out.push({ source: `pdf:${a.filename}`, text: a.pages?.length ? rowsText(rows) : t.text, rows, att, pageRows: only, ...(t.made ? { made: t.made } : {}) });
+        if (t.text.trim()) out.push({ source: `pdf:${a.filename}`, text: a.pages?.length ? rowsText(rows) : t.text, rows, att, pageRows: only, ...(a.pages?.length ? {} : { pages: t.pages, pagesRead: t.pagesRead }), ...(t.made ? { made: t.made } : {}) });
       } else if (a.contentType === 'text/html') {
         const html = (await store.read(a.key)).toString('utf8');
         out.push({ source: `html:${a.filename}`, text: htmlTableText(html).slice(0, 200_000), rows: htmlRows(html) });
@@ -255,7 +255,12 @@ export async function attachmentTexts(store, attachments) {
 /** Everything the parser and the matcher see for one stored email. */
 function emailTexts(row, extra = []) {
   const kept = new Map((Array.isArray(row.tables) ? row.tables : []).map((t) => [t.source, t.rows]));
-  const texts = [...extra, ...(Array.isArray(row.texts) ? row.texts : [])].map((t) => (t.rows || !kept.has(t.source) ? t : { ...t, rows: unpackRows(kept.get(t.source)) }));
+  const texts = [...extra, ...(Array.isArray(row.texts) ? row.texts : [])].map((t) => {
+    if (t.rows || !kept.has(t.source)) return t;
+    const rows = unpackRows(kept.get(t.source));
+    // A PDF's text is its rows, and those are read without the second printing of bold words.
+    return { ...t, rows, ...(String(t.source).startsWith('pdf:') && rows.length ? { text: rowsText(rows) } : {}) };
+  });
   if (row.body_text) texts.push({ source: 'body', text: row.body_text });
   return texts;
 }
@@ -315,7 +320,7 @@ export function openQuestions(a) {
   if (!p.date) out.push('date'); else if (p.dateOr) out.push('dateOr');
   if (a.source !== 'email' && p.docType && p.docType !== 'invoice') out.push('kind');
   if (p.currency === 'USD' && !(p.rate > 0)) out.push('rate');
-  if (!p.lines.length) out.push('lines');
+  if (!p.lines.length && !(p.chargesCents && p.addsUp)) out.push('lines'); // reels sent back: a charge and nothing bought
   if (p.lines.some((l) => l.checked === false)) out.push('check');
   if (!p.addsUp) out.push('totals');
   if (p.credit) out.push('credit');
@@ -488,10 +493,13 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
   // PDFs are read outside the transaction (it can take a second or two). One invoice out of a longer file came with its own text.
   const read = store && !row.part_of ? await attachmentTexts(store, row.attachments) : [];
   const parts = row.part_of ? null : invoiceParts(read, { layouts });
-  if (parts) return splitInvoices(db, { tenantId, id }, parts);
+  if (parts) return splitInvoices(db, { tenantId, id }, parts, read);
+  const long = read.find((t) => t.pages > t.pagesRead);
   return db.withTenant({ tenantId }, async (tx) => {
     const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, id])).rows[0];
     if (!cur || cur.status !== 'received') return { status: cur?.status || 'missing' };
+    // Its invoices are in already, and this time the file could not be read: they stay as they are.
+    if (!cur.part_of && (await tx.query("UPDATE supplier_emails e SET status = 'split' WHERE tenant_id = $1 AND id = $2 AND EXISTS (SELECT 1 FROM supplier_emails c WHERE c.tenant_id = $1 AND c.part_of = e.id)", [tenantId, id])).rowCount) return { status: 'split', parts: 0 };
     // What was read from the attachments is kept, so filing it by hand later needs no PDF reading.
     const texts = [...read, ...(Array.isArray(cur.texts) ? cur.texts : [])].slice(0, 12).map((t) => ({ source: String(t.source).slice(0, 220), text: String(t.text).slice(0, 200_000), ...(t.made ? { made: t.made } : {}) }));
     const tables = [...keepTables(read), ...(Array.isArray(cur.tables) ? cur.tables : [])].slice(0, 12);
@@ -509,7 +517,8 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
       return { status: 'duplicate', billId: dup.billId };
     }
     // A dropped, scanned or watched-folder invoice always waits for a person.
-    const hold = cur.source === 'email' ? holdReason(a) : uploadNote(a, texts, cur.attachments);
+    const said = cur.source === 'email' ? holdReason(a) : uploadNote(a, texts, cur.attachments);
+    const hold = long ? `${said || 'Check it.'} Only the first ${long.pagesRead} of ${long.pages} pages were read.` : said;
     if (hold) {
       await save({ status: a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job', note: hold });
       return { status: a.parsed.totalCents == null && !a.parsed.lines.length ? 'unreadable' : 'needs_job' };
@@ -535,26 +544,40 @@ export async function importSupplierEmail(db, records, store, { tenantId, id }) 
 
 /**
  * Several invoices in one file: a row for each, with its own pages or sheet, read by the same job as any other.
- * The row the file came in on stays behind as their parent, on no list.
+ * The row the file came in on stays behind as their parent, on no list. When the same file is dropped in again
+ * (againIfMissing in supplier-invoices.js) what is waiting or filed stays as it is, one that was taken off the
+ * list comes back as read now, and an invoice that never came in is added.
  */
-async function splitInvoices(db, { tenantId, id }, parts) {
+async function splitInvoices(db, { tenantId, id }, parts, read = []) {
   return db.withTenant({ tenantId }, async (tx) => {
     const cur = (await tx.query('SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, id])).rows[0];
     if (!cur || cur.status !== 'received') return { status: cur?.status || 'missing' };
     const subject = String(cur.subject || '');
-    for (const [i, p] of parts.entries()) {
-      const { att, label, pages, sheet, only, texts } = p;
+    const had = (await tx.query('SELECT id, status, part_no, attachments FROM supplier_emails WHERE tenant_id = $1 AND part_of = $2 ORDER BY part_no', [tenantId, id])).rows.map((r) => ({ ...r, a: r.attachments?.[0] || {} }));
+    let next = Math.max(0, ...had.map((r) => r.part_no)), added = 0;
+    for (const p of parts) {
+      const { att, label, pages, sheet, only, texts, unread } = p;
+      const same = had.filter((r) => r.a.key === cur.attachments[att]?.key && (pages ? r.a.pages?.some((n) => pages.includes(n)) : (r.a.sheet || '') === (sheet || '') && (r.a.only || '') === (only || '')));
+      if (same.some((r) => r.status !== 'dismissed')) continue;
+      added++;
       const a = { ...cur.attachments[att], ...(pages ? { pages } : {}), ...(sheet ? { sheet } : {}), ...(only ? { only } : {}) };
-      const { rows } = await tx.query(
-        `INSERT INTO supplier_emails (tenant_id, from_address, from_name, subject, sent_at, received_at, texts, attachments, auth, status, tables, source, uploaded_by, folder_key_id, part_of, part_no)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'received', $10, $11, $12, $13, $14, $15) RETURNING id`,
-        [tenantId, cur.from_address, cur.from_name, (cur.source === 'email' || !label ? subject : `${subject.slice(0, 900)} (${label})`).slice(0, 1000), cur.sent_at, cur.received_at,
-          JSON.stringify(texts.map((t) => ({ source: String(t.source).slice(0, 220), text: t.text, ...(t.made ? { made: t.made } : {}) }))), JSON.stringify([a]), cur.auth ? JSON.stringify(cur.auth) : null,
-          JSON.stringify(keepTables(texts)), cur.source, cur.uploaded_by, cur.folder_key_id, id, i + 1]);
+      const name = (cur.source === 'email' || !label ? subject : `${subject.slice(0, 900)} (${label})`).slice(0, 1000);
+      const words = JSON.stringify(texts.map((t) => ({ source: String(t.source).slice(0, 220), text: t.text, ...(t.made ? { made: t.made } : {}) })));
+      const status = unread ? 'unreadable' : 'received', note = unread ? `Fishtape reads the first ${pages[0] - 1} pages of a file. Save these pages as their own PDF and drop it in.` : null;
+      const { rows } = same.length ? await tx.query(
+        `UPDATE supplier_emails SET subject = $3, texts = $4, attachments = $5, tables = $6, status = $7, note = $8, draft = NULL, read_by = NULL, parsed = DEFAULT, match = DEFAULT, dedupe_key = NULL, bill_id = NULL, job_id = NULL, updated_at = now()
+          WHERE tenant_id = $1 AND id = $2 RETURNING id`, [tenantId, same[0].id, name, words, JSON.stringify([a]), JSON.stringify(keepTables(texts)), status, note]) : await tx.query(
+        `INSERT INTO supplier_emails (tenant_id, from_address, from_name, subject, sent_at, received_at, texts, attachments, auth, status, tables, source, uploaded_by, folder_key_id, part_of, part_no, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $16, $10, $11, $12, $13, $14, $15, $17) RETURNING id`,
+        [tenantId, cur.from_address, cur.from_name, name, cur.sent_at, cur.received_at, words, JSON.stringify([a]), cur.auth ? JSON.stringify(cur.auth) : null,
+          JSON.stringify(keepTables(texts)), cur.source, cur.uploaded_by, cur.folder_key_id, id, ++next, status, note]);
+      if (unread) continue;
       await enqueue(tx, { kind: 'supplier_mail_import', tenantId, payload: { tenantId, id: rows[0].id }, dedupeKey: `supplier_mail_import:${rows[0].id}`, maxAttempts: 4 });
     }
-    await tx.query("UPDATE supplier_emails SET status = 'split', note = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2", [tenantId, id, `${parts.length} invoices in it.`]);
-    return { status: 'split', parts: parts.length };
+    // How much of the file was read, so dropping it in again knows whether there is more.
+    const files = cur.attachments.map((x, n) => { const t = read.find((r) => r.att === n && r.pages); return t ? { ...x, pageCount: t.pages, pagesRead: t.pagesRead } : x; });
+    await tx.query("UPDATE supplier_emails SET status = 'split', note = $3, attachments = $4, updated_at = now() WHERE tenant_id = $1 AND id = $2", [tenantId, id, `${parts.filter((p) => !p.unread).length} invoices in it.`, JSON.stringify(files)]);
+    return { status: 'split', parts: added };
   }, { write: true });
 }
 

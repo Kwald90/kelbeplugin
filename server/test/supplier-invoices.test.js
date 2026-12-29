@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { skip, createTestDatabase } from './support/db.js';
 import { call, logCapture, ownerTenant, addMember, testConfig } from './support/app.js';
-import { INVOICES, scanPdf } from './support/supplier-invoices.js';
+import { INVOICES, bilingualPdf, boldTwicePdf, reelCreditPdf, scanPdf } from './support/supplier-invoices.js';
 import { invoicePdf } from './support/pdf.js';
 import { buildApp } from '../src/app.js';
 import { createRecords } from '../src/services/records.js';
@@ -212,6 +212,38 @@ describe('supplier invoices from files', { skip }, () => {
     const back = await post(A.token, `/${d.id}/restore`);
     assert.equal(back.body.status, 'needs_job'); assert.equal(back.body.lines.length, d.lines.length);
     assert.equal((await post(A.token, `/${d.id}/restore`)).status, 409);
+  });
+
+  test('reel charges go on the bill as "other", and a credit for the reels is ready to file by itself', async () => {
+    const d = await take(A, bilingualPdf(), 'cable.pdf');
+    assert.deepEqual([d.note, d.open, d.lines.length, d.charges], ['Ready to file.', [], 3, [{ label: 'Reel charges', cents: 15000 }]]);
+    const f = await post(A.token, `/${d.id}/file`, { jobId: 'job-1' });
+    assert.equal(f.status, 201, JSON.stringify(f.body));
+    const bill = await record(A.tenantId, 'bills', f.body.billId);
+    assert.deepEqual(bill.lines.map((l) => [l.partNo || null, l.mfrNo || null, l.amountCents, l.costType]), [['IO-700A0BC1-01', '51020304', 95050, 'material'], ['ZX-8841', null, 4900, 'material'], ['7ZZ-0603', null, 62000, 'material'], [null, null, 15000, 'other']]);
+    assert.equal(bill.totalCents, 197135);
+    const back = await take(A, reelCreditPdf(), 'reels-back.pdf');
+    assert.deepEqual([back.open, back.note], [['credit'], 'This is a credit.']);
+    const g = await post(A.token, `/${back.id}/file`, { jobId: 'job-1', force: true });
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    const credit = await record(A.tenantId, 'bills', g.body.billId);
+    assert.deepEqual([credit.lines.map((l) => [l.description, l.amountCents]), credit.totalCents], [[['Reel charges', -15000]], -15750]);
+  });
+
+  test('one read before the fix for doubled bold, taken off the list, is read right when it comes back', async () => {
+    const d = await take(A, boldTwicePdf(), 'bold.pdf');
+    assert.deepEqual([d.open, d.lines.length], [[], 3]);
+    // As it was stored then: every cell printed twice, and the wrong reading.
+    await t.db.withTenant({ tenantId: A.tenantId }, async (tx) => {
+      const { rows: [row] } = await tx.query('SELECT texts, tables FROM supplier_emails WHERE tenant_id = $1 AND id = $2', [A.tenantId, d.id]);
+      const old = row.tables.map((x) => ({ ...x, rows: x.rows.map(([y, ...cells]) => [y, ...cells.map(([a, b, s, parts]) => [a, b, `${s}${s}`, (parts || [[a, b, s]]).flatMap((p) => [p, p])])]) }));
+      const texts = row.texts.map((x) => ({ ...x, text: x.text.split('\n').map((l) => l.split('\t').map((s) => s + s).join('\t')).join('\n') }));
+      await tx.query("UPDATE supplier_emails SET tables = $3, texts = $4, parsed = '{}' WHERE tenant_id = $1 AND id = $2", [A.tenantId, d.id, JSON.stringify(old), JSON.stringify(texts)]);
+    }, { write: true });
+    assert.equal((await call(app, { method: 'POST', url: `/api/v1/supplier-mail/${d.id}/dismiss`, token: A.token })).status, 200);
+    const back = await post(A.token, `/${d.id}/restore`);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual([back.body.lines.map((l) => l.partNo), back.body.totalCents, back.body.open], [d.lines.map((l) => l.partNo), 75938, []]);
   });
 
   test('filed by mistake: void the bill, put the invoice back, file it again', async () => {

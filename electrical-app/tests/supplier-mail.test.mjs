@@ -370,3 +370,21 @@ test('a PO that says SHOP is stock: never a job that only has the word in its na
   const shop = { id: 's', number: 'J-9002', title: 'Shop', status: 'active' };
   assert.equal(S.matchJob({ po: 'SHOP' }, { jobs: [lighting, shop] }).jobId, 's', 'unless a job is called just that');
 });
+
+test('the total is the one after tax, whatever comes first', () => {
+  const read = (...l) => S.parseSupplierText(['Invoice No: 5', ...l].join('\n'));
+  const a = read('SALES TOTAL $100.00', 'REEL CHARGES $20.00', 'PST: 100.00 7.0 % $7.00', 'GST/HST: 120.00 5.0 % $6.00', 'TOTAL DUE $133.00');
+  assert.deepEqual([a.subtotalCents, a.totalCents, a.charges, a.taxes.map((t) => [t.id, t.cents])], [10000, 13300, [{ label: 'Reel charges', cents: 2000 }], [['PST', 700], ['GST', 600]]]);
+  const b = read('TOTAL GOODS INCLUDING PST $107.00', 'TOTAL GOODS 100.00', 'GST/HST 5.00', 'PST 7.00', 'INVOICE TOTAL 112.00');
+  assert.deepEqual([b.subtotalCents, b.totalCents, b.addsUp], [10000, 11200, true]);
+  assert.equal(read('SUBTOTAL 100.00', 'GST/HST 13.00', 'TOTAL 113.00').taxes[0].id, 'HST');
+  assert.equal(read('SUBTOTAL 100.00', 'TOTAL BEFORE CREDIT 100.00', 'GST 5.00', 'TOTAL 105.00').totalCents, 10500, 'of two totals, the one the amounts make');
+  assert.equal(read('SALES TOTAL 48.00').totalCents, 4800, 'nothing after it: it is the total');
+});
+
+test('a bill for reels sent back is the credit once, not twice', () => {
+  const p = S.parseSupplierText(['Credit memo No: 6', 'Reel / Other ($150.00)', 'GST ($7.50)', 'Total credited ($157.50)'].join('\n'));
+  const b = S.billFromEmail(p, { vendorId: 'v', jobId: null });
+  assert.deepEqual(b.lines.map((l) => [l.description, l.amountCents, l.costType]), [['Reel charges', -15000, 'other']]);
+  assert.equal(b.totalCents, -15750);
+});

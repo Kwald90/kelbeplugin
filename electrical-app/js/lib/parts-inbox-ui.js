@@ -47,7 +47,7 @@ async function send(it) {
   } catch { return { status: 'error', message: 'No connection. Try again when you’re online.' }; }
   const j = await res.json().catch(() => null);
   if (!res.ok) return { status: 'error', message: j?.error?.message || `The server said no (${res.status}).` };
-  return { status: j.duplicate ? 'duplicate' : 'sent', invoiceId: j.invoice?.id, message: j.duplicate ? (j.invoice?.status === 'filed' ? 'Already filed' : 'Already on the list') : null };
+  return { status: j.duplicate ? 'duplicate' : 'sent', invoiceId: j.invoice?.id, message: j.duplicate ? (j.invoice?.status === 'filed' ? 'Already filed' : j.invoice?.status === 'split' ? 'Every invoice in it is on the list or filed' : 'Already on the list') : null };
 }
 
 /** iPhone photos (HEIC) and very large pictures become a JPEG a reader can use; other files go as they are. */

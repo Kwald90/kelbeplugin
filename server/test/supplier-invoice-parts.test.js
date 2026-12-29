@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { skip, createTestDatabase } from './support/db.js';
 import { call, logCapture, ownerTenant, addMember, testConfig } from './support/app.js';
-import { INVOICES, letterheadPdf, listCsv, monthPdf, orderPdf, usPdf, yearWorkbook } from './support/supplier-invoices.js';
+import { INVOICES, letterheadPdf, listCsv, monthPdf, orderPdf, usPdf, yearPdf, yearWorkbook } from './support/supplier-invoices.js';
 import { buildApp } from '../src/app.js';
 import { createRecords } from '../src/services/records.js';
 import { createValidator } from '../src/schemas.js';
 import { createMailStore } from '../src/email/storage.js';
 import { importSupplierEmail, rereadInvoice } from '../src/services/supplier-mail.js';
+import { invoiceParts } from '../src/services/invoice-split.js';
+import { pdfRead } from '../src/email/pdf-text.js';
 import { forgetRates } from '../src/services/fx.js';
 import { setFetch } from '../src/integrations/http.js';
 
@@ -70,11 +72,21 @@ describe('invoices as they really arrive', { skip }, () => {
     const inbox = (await call(app, { url: `${MAIL}?view=inbox`, token: A.token })).body.items;
     assert.ok(!inbox.some((i) => i.id === id)); assert.ok(parts.every((d) => inbox.some((i) => i.id === d.id)));
     assert.ok(!(await call(app, { url: `${MAIL}?view=all`, token: A.token })).body.items.some((i) => i.id === id));
-    // Again: known, until every invoice from it was taken off the list.
+    // Again: known, while everything in it is on the list or filed.
     assert.equal((await upload(A.token, monthPdf(), 'copy.pdf')).body.duplicate, true);
+    // One was taken off the list: dropping the file in again brings that one back, and leaves the other alone.
+    await put(parts[0].id, readingOf(parts[0], { number: 'WRONG' }));
     await post(`${MAIL}/${parts[0].id}/dismiss`);
+    const back = await upload(A.token, monthPdf(), 'copy.pdf');
+    assert.deepEqual([back.status, back.body.duplicate, back.body.invoice.id], [201, false, id]);
+    assert.deepEqual(await work(id), { status: 'split', parts: 1 });
+    await work(parts[0].id);
+    const kids = await rows('SELECT id, status FROM supplier_emails WHERE part_of = $1 ORDER BY part_no', [id]);
+    assert.deepEqual(kids, [{ id: parts[0].id, status: 'needs_job' }, { id: parts[1].id, status: 'needs_job' }]);
+    assert.equal((await get(parts[0].id)).number, '7100200', 'read afresh');
     assert.equal((await upload(A.token, monthPdf(), 'copy.pdf')).body.duplicate, true);
-    await post(`${MAIL}/${parts[1].id}/dismiss`);
+    // Every one of them taken off: the file counts as new.
+    for (const d of parts) await post(`${MAIL}/${d.id}/dismiss`);
     const again = await upload(A.token, monthPdf(), 'copy.pdf');
     assert.equal(again.status, 201); assert.notEqual(again.body.invoice.id, id);
     assert.equal((await work(again.body.invoice.id)).status, 'split');
@@ -83,6 +95,35 @@ describe('invoices as they really arrive', { skip }, () => {
     assert.equal((await rows('SELECT count(*)::int AS n FROM supplier_emails WHERE part_of = $1', [again.body.invoice.id]))[0].n, 2);
     // Another company sees none of it.
     assert.equal((await call(app, { url: `${MAIL}/${parts[0].id}`, token: B.token })).status, 404);
+  });
+
+  test('a year in one PDF: every page is read, and pages an older version left out come in when it is dropped again', async () => {
+    const pdf = yearPdf(90);
+    const first = await upload(A.token, pdf, 'year.pdf');
+    const id = first.body.invoice.id;
+    assert.deepEqual(await work(id), { status: 'split', parts: 90 });
+    const kids = () => rows("SELECT id, attachments->0->'pages' AS pages, status FROM supplier_emails WHERE part_of = $1 ORDER BY part_no", [id]);
+    let list = await kids();
+    assert.deepEqual(list.at(-1).pages, [90]);
+    assert.equal((await upload(A.token, pdf, 'year.pdf')).body.duplicate, true, 'all of it is in');
+    // As it was with 80 pages at most: the rest was never there, and nothing on the file says how far it was read.
+    await t.superPool.query('DELETE FROM supplier_emails WHERE part_of = $1 AND part_no > 80', [id]);
+    await t.superPool.query("UPDATE supplier_emails SET attachments = jsonb_set(attachments, '{0}', (attachments->0) - 'pageCount' - 'pagesRead') WHERE id = $1", [id]);
+    assert.equal((await kids()).length, 80);
+    const again = await upload(A.token, pdf, 'year.pdf');
+    assert.equal(again.body.duplicate, false);
+    assert.deepEqual(await work(id), { status: 'split', parts: 10 });
+    const now = await kids();
+    assert.deepEqual(now.slice(0, 80).map((k) => k.id), list.slice(0, 80).map((k) => k.id), 'the others are the same rows');
+    assert.deepEqual(now.map((k) => k.pages[0]), Array.from({ length: 90 }, (_, i) => i + 1));
+    assert.equal((await upload(A.token, pdf, 'year.pdf')).body.duplicate, true);
+    await t.superPool.query("UPDATE supplier_emails SET status = 'dismissed' WHERE part_of = $1", [id]); // out of the way of the other tests
+  });
+
+  test('a file longer than the limit says which pages were not read', async () => {
+    const r = await pdfRead(yearPdf(5), { maxPages: 3 });
+    const parts = invoiceParts([{ source: 'pdf:x.pdf', text: r.text, rows: r.rows, pageRows: r.pageRows, att: 0, pages: r.pages, pagesRead: r.pagesRead }]);
+    assert.deepEqual(parts.map((p) => [p.label, Boolean(p.unread)]), [['page 1', false], ['page 2', false], ['page 3', false], ['pages 4 to 5, not read', true]]);
   });
 
   test('US dollars: asks for a rate, refuses to file without one, and files in Canadian to the cent', async () => {

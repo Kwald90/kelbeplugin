@@ -203,11 +203,14 @@ function totalsLine(line) {
   const cents = lastMoney(line);
   if (cents == null) return null;
   const before = l.replace(/\s+/g, ' ');
+  if (/\bgoods\s+including\s+(?:pst|rst|qst)\b/.test(before)) return { kind: 'part', cents }; // for claiming the tax back, not what is owed
+  // "Sales total" and "Total goods" come before the tax. They are the total only when nothing after them is.
+  if (/\b(?:sales\s+total|total\s+goods)\b/.test(before)) return { kind: 'subtotal', cents, orTotal: true };
   if (/\b(sub\s*-?\s*total|merchandise(?:\s+total)?|total\s+merchandise|(?:product|taxable|material|parts|net)\s+total|taxable\s+amount|net\s+amount|total\s+before\s+tax(?:es)?|goods\s+total)\b/.test(before)) return { kind: 'subtotal', cents };
   const tax = /\b(gst\s*\/\s*hst|hst\s*\/\s*gst|gst|hst|pst|rst|qst|tps|tvq|tvh)\b/.exec(before);
   if (tax && !/\btotal\s+(?:due|amount|invoice)\b/.test(before)) {
     const id = tax[1] === 'pst' && /\(mb\)|manitoba/.test(before) ? 'RST' : TAX_IDS[tax[1].split('/')[0].trim()] || 'GST'; // Manitoba's is called RST
-    return { kind: 'tax', id: /hst/.test(tax[1]) && /gst/.test(tax[1]) ? 'HST' : id, cents };
+    return { kind: 'tax', id: /hst/.test(tax[1]) && /gst/.test(tax[1]) ? 'HST' : id, either: /hst/.test(tax[1]) && /gst/.test(tax[1]), cents };
   }
   if (/\b(total\s+tax(?:es)?|tax\s+total|sales\s+tax|canad(?:a|ian)\s+tax|tax\s+amount)\b|^\s*tax(?:es)?\b/.test(before)) return { kind: 'taxTotal', cents };
   if (/\b(invoice\s+total|total\s+due|amount\s+due|balance\s+due|grand\s+total|total\s+amount|order\s+total|total\s+cad|total\s+\(cad\)|total)\b/.test(before)) {
@@ -280,13 +283,16 @@ export function itemLine(line) {
  * @param {string} text
  * @param {{ from?: string, fromName?: string, subject?: string, sentAt?: string|null }} [hints]
  */
-const CHARGE = /^\s*(?:misc(?:ellaneous)?\s+charge\s*)?(purolator(?:\s+courier)?|fedex|ups|dhl|canpar|loomis|canada\s+post|day\s*(?:&|and)\s*ross|courier|duty|customs(?:\s+duty)?|brokerage(?:\s+fee)?|tariff(?:\s+surcharge)?|import\s+(?:duty|fees?)|misc(?:ellaneous)?\s+charge|restocking(?:\s+fee)?|pallet(?:\s+charge)?|freight(?:\s*(?:&|and|\/)\s*handling)?|shipping(?:\s*(?:&|and|\/)\s*handling)?|delivery(?:\s+charge)?|handling|fuel\s+surcharge|surcharge|environmental\s+(?:fee|levy|handling)|eco\s*-?\s*fees?|cut(?:ting)?\s+charge|reel\s+deposit|minimum\s+order\s+charge)\b[^\d$]*$/i;
+const CHARGE = /^\s*(?:misc(?:ellaneous)?\s+charge\s*)?(purolator(?:\s+courier)?|fedex|ups|dhl|canpar|loomis|canada\s+post|day\s*(?:&|and)\s*ross|courier|duty|customs(?:\s+duty)?|brokerage(?:\s+fee)?|tariff(?:\s+surcharge)?|import\s+(?:duty|fees?)|misc(?:ellaneous)?\s+charge|restocking(?:\s+fee)?|pallet(?:\s+charge)?|freight(?:\s*(?:&|and|\/)\s*handling)?|shipping(?:\s*(?:&|and|\/)\s*handling)?|delivery(?:\s+charge)?|handling|fuel\s+surcharge|surcharge|environmental\s+(?:fee|levy|handling)|eco\s*-?\s*fees?|cut(?:ting)?\s+charge|(?:tourets?\b[^a-z0-9]*(?:autre\b[^a-z0-9]*)?)?reel(?:\s*\/\s*other|\s+(?:charge|deposit)s?)|minimum\s+order\s+charge)\b[^\d$]*$/i;
 /** "Freight ... 25.00" printed on its own beside the totals: { label, cents }, or null. Zero is not a charge. */
 export function chargeLine(line) {
   const cents = lastMoney(line);
   if (!cents) return null;
   const w = CHARGE.exec(line.replace(MONEY_TOKEN, ' ').replace(/\b(charge)\s*#?\d{1,2}\s*:/i, '$1 ').replace(/[\t$:.*]+/g, ' '));
-  return w ? { label: w[1].replace(/\s+/g, ' ').slice(0, 60), cents } : null;
+  if (!w) return null;
+  // Printed in two languages: the English half.
+  const label = /\breel\b/i.test(w[1]) ? (/deposit/i.test(w[1]) ? 'Reel deposit' : 'Reel charges') : w[1].replace(/\s+/g, ' ').slice(0, 60);
+  return { label, cents };
 }
 
 export function parseSupplierText(text, { from = '', fromName = '', subject = '', sentAt = null } = {}) {
@@ -294,7 +300,7 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
   const out = {
     supplier: null, branch: null, po: null, jobRef: null, number: null, orderNumber: null, account: null,
     date: null, time: null, lines: [], subtotalCents: null, taxes: [], totalCents: null, taxTotalCents: null,
-    paid: false, paidWith: null, credit: false, charges: [], warnings: [], subtotals: [],
+    paid: false, paidWith: null, credit: false, charges: [], warnings: [], subtotals: [], totals: [],
   };
   const first = {};
   const dates = [];
@@ -304,7 +310,7 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
     // "BRANCH #023" in the letterhead, then "Branch: 023 CALGARY NORTH": the fuller one wins.
     if (!first[field] || (field === 'branch' && value.length > first[field].length && norm(value).includes(norm(first[field])))) first[field] = value;
   };
-  let afterTotals = false;
+  let afterTotals = false, orTotal = null;
   let inForwardHeader = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -321,8 +327,10 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
     if (charge) { if (out.charges.length < 10) out.charges.push(charge); continue; }
     const tot = totalsLine(line);
     if (tot) {
+      if (tot.orTotal) orTotal ??= tot.cents;
+      if (tot.kind === 'total' && tot.cents && out.totals.length < 6) out.totals.push(tot.cents);
       if (tot.kind === 'subtotal') { if (out.subtotalCents == null) out.subtotalCents = tot.cents; if (out.subtotals.length < 6) out.subtotals.push(tot.cents); }
-      else if (tot.kind === 'tax') { if (!out.taxes.some((x) => x.id === tot.id)) out.taxes.push({ id: tot.id, label: tot.id, cents: tot.cents }); }
+      else if (tot.kind === 'tax') { if (!out.taxes.some((x) => x.id === tot.id)) out.taxes.push({ id: tot.id, label: tot.id, cents: tot.cents, ...(tot.either ? { either: true } : {}) }); }
       else if (tot.kind === 'taxTotal' && out.taxTotalCents == null) out.taxTotalCents = tot.cents;
       else if (tot.kind === 'total') {
         // "Total" then "Amount due 0.00" on a paid receipt: keep the first real total.
@@ -380,6 +388,14 @@ export function parseSupplierText(text, { from = '', fromName = '', subject = ''
     const b = lines.slice(0, 40).find((l) => /\bbranch\b/i.test(l) && l.trim().length <= 80);
     if (b) out.branch = b.trim().replace(/\s+/g, ' ');
   }
+  if (out.totalCents == null && orTotal != null) out.totalCents = orTotal;
+  // "GST/HST 12.36" is whichever the rate says: 5% is GST.
+  for (const t of out.taxes.filter((x) => x.either)) {
+    delete t.either;
+    const base = out.subtotalCents ?? (out.totalCents != null ? out.totalCents - out.taxes.reduce((s, x) => s + x.cents, 0) : 0);
+    const five = [0, out.charges.reduce((s, c) => s + c.cents, 0)].some((c) => base + c && Math.abs((t.cents / (base + c)) * 100 - 5) < 0.3); // the charges are taxed too
+    if (five && !out.taxes.some((x) => x.id === 'GST')) t.id = t.label = 'GST';
+  }
   const all = lines.join('\n');
   out.supplier = detectSupplier({ from, fromName, text: all });
   out.credit = /\bcredit\s+(?:memo|note)\b/i.test(all) || (out.totalCents ?? 0) < 0;
@@ -426,6 +442,9 @@ export function checkTotals(out) {
     else if (extra && out.subtotals.some((s) => near(s, linesCents + extra))) out.subtotalCents = linesCents;
   }
   const sub = out.subtotalCents ?? linesCents;
+  // More than one line that says "total": the one the amounts make.
+  const fits = (t) => near(sub + taxCents, t) || (extra && near(sub + taxCents + extra, t));
+  if (out.totals?.length > 1 && out.totalCents != null && !fits(out.totalCents)) out.totalCents = out.totals.find(fits) ?? out.totalCents;
   out.chargesCents = extra && out.totalCents != null && !near(sub + taxCents, out.totalCents) && near(sub + taxCents + extra, out.totalCents) ? extra : 0;
   out.linesCents = linesCents;
   out.linesMatchSubtotal = out.lines.length > 0 && near(linesCents, sub);
@@ -710,8 +729,8 @@ export function billFromEmail(parsed, { vendorId, jobId, settings = {}, dueDate 
     ...(l.mfrNo ? { mfrNo: String(l.mfrNo).slice(0, 60) } : {}), ...(l.upc ? { upc: String(l.upc).slice(0, 20) } : {}),
   }));
   if (!lines.length) {
-    const sub = parsed.subtotalCents ?? (parsed.totalCents != null ? parsed.totalCents - taxCents : null);
-    if (sub != null) lines = [{ description: 'Material (see the supplier’s invoice)', qty: 1, unitCents: sub, amountCents: sub, itemId: null, jobId: null, costType: 'material', billable: Boolean(jobId) }];
+    const sub = parsed.subtotalCents ?? (parsed.totalCents != null ? parsed.totalCents - taxCents - (parsed.chargesCents || 0) : null);
+    if (sub != null && !(sub === 0 && parsed.chargesCents)) lines = [{ description: 'Material (see the supplier’s invoice)', qty: 1, unitCents: sub, amountCents: sub, itemId: null, jobId: null, costType: 'material', billable: Boolean(jobId) }];
   }
   // Freight printed beside the totals, on top of the subtotal: its own line, so the bill adds up.
   if (parsed.chargesCents) for (const c of parsed.charges.slice(0, 10)) lines.push({ description: c.label, qty: 1, unitCents: c.cents, amountCents: c.cents, itemId: null, jobId: null, costType: 'other', billable: Boolean(jobId) });

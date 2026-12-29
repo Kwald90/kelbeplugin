@@ -44,7 +44,7 @@ const { createValidator } = await mod('src/schemas.js');
 const { createMailStore } = await mod('src/email/storage.js');
 const { importSupplierEmail } = await mod('src/services/supplier-mail.js');
 const { setAnthropicClientFactory } = await mod('src/ai/client.js');
-const { INVOICES, monthPdf, scanPdf, usPdf } = await mod('test/support/supplier-invoices.js');
+const { INVOICES, bilingualPdf, monthPdf, scanPdf, usPdf } = await mod('test/support/supplier-invoices.js');
 const { invoicePdf } = await mod('test/support/pdf.js');
 const { buildXlsx } = await import(pathToFileURL(join(APPDIR, 'js/lib/xlsx.js')).href);
 
@@ -589,6 +589,43 @@ try {
     const two = await jobOf('7711002');
     if (J(two.lines.map((l) => l.jobId)) !== J(['job-b', 'job-a']) || two.lines.some((l) => !l.billable)) throw new Error(J(two.lines));
     return 'placed item by item, before and after filing';
+  });
+
+  await step('reel charges after the sales total are an "other": read by itself, named, added by hand', async () => {
+    const charges = () => own.evaluate('[...document.querySelectorAll(".pt-charge")].map((e) => [e.value, e.closest(".ios-row").querySelector("input[type=number]").value])');
+    await go(own, '#/parts');
+    await choose(own, 'Choose files', [put('Cable 700100200.pdf', bilingualPdf())]);
+    await openWaiting(own, '700100200');
+    await has(own, /THHN 10 SOL CU GY 1000C/, 'the description under the number');
+    await has(own, /everything adds up/, 'the total after tax');
+    if (J(await charges()) !== J([['Reel charges', '150.00']])) throw new Error(J(await charges()));
+    if (await own.evaluate('document.querySelectorAll(".pt-line").length') !== 3 || await own.evaluate('document.querySelectorAll(".pt-line-warn").length')) throw new Error('the lines');
+    await own.evaluate('document.querySelector(".pt-charge").scrollIntoView({ block: "center" }); true'); await sleep(300); await own.shot('29-reel-charges');
+    // By hand: another one, called what the invoice calls it.
+    await own.evaluate('[...document.querySelectorAll(".pt-add")].find((b) => b.textContent.trim() === "Other").click(); true');
+    await own.waitFor('document.querySelectorAll(".pt-charge").length === 2 && document.activeElement === document.querySelectorAll(".pt-charge")[1]', 'a new one, ready to be named');
+    await own.fill('[role=listitem]:has(~ [role=listitem] select) .pt-charge, .ios-row-wrap:nth-child(3) .pt-charge', 'Cutting charge');
+    await own.fill('.ios-row-wrap:nth-child(3) input[type=number]', '25');
+    await has(own, /25\.00 too much/, 'and it counts');
+    await own.shot('29b-other-by-hand');
+    await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
+    if (J((await charges())[1]) !== J(['Cutting charge', '25'])) throw new Error(J(await charges()));
+    await own.evaluate('document.querySelector("[title=\\"Remove Cutting charge\\"]").click(); true');
+    await has(own, /everything adds up/, 'and off again');
+    // A line that is only a number asks for its description.
+    await own.evaluate('document.querySelectorAll(".pt-line-top")[1].click(); true');
+    await own.fill('.sheet input[name=description]', ''); await own.click('Done', TOP);
+    await own.waitFor('/Add a description/.test(document.querySelectorAll(".pt-line")[1].innerText)', 'the hint'); await sleep(200);
+    await own.evaluate('document.querySelector(".pt-line-add").scrollIntoView({ block: "center" }); true'); await own.shot('29c-no-description');
+    await own.evaluate('document.querySelector(".pt-line-add").click(); true');
+    await own.fill('.sheet input[name=description]', 'GROUND CLAMP'); await own.click('Done', TOP);
+    await own.waitFor('/GROUND CLAMP/.test(document.querySelectorAll(".pt-line")[1].innerText) && !document.querySelector(".pt-line-add")', 'the words');
+    await own.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await own.evaluate('document.querySelector(".pt-charge").scrollIntoView({ block: "center" }); true'); await sleep(400); await noOverflow(own, 'the charges on a phone'); await own.shot('29d-phone-charges');
+    await own.send('Emulation.clearDeviceMetricsOverride'); await sleep(300);
+    await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
+    await tap(own, 'More'); await tap(own, 'Not a supplier invoice', TOP); await own.waitFor('location.hash === "#/parts"', 'off the list');
+    return 'read as a charge, and one added and taken off by hand';
   });
 
   await step('dark, and on a phone: nothing off the side', async () => {

@@ -270,3 +270,12 @@ test('money is in Canadian dollars until a company picks another; a US invoice s
   assert.equal(usTotal({ source: { currency: 'USD', rate: 1.3184, originalCents: 293668 } }), 'US $2,936.68');
   assert.equal(usTotal({ source: { kind: 'upload' } }), null); assert.equal(usTotal(null), null);
 });
+
+test('a number made up for one order is not the part: its own number under it is', () => {
+  const ix = P.partIndex({ vendors: [{ id: 'v', name: 'Anixter' }] });
+  const key = (partNo, mfrNo) => ix.resolve({ partNo, mfrNo, description: 'THHN 10 GY' }, 'v').key;
+  assert.equal(key('IO-700A0BC1-01', '51020304'), key('IO-711B0XY2-07', '51020304'));
+  assert.notEqual(key('IO-700A0BC1-01', '51020304'), key('IO-700A0BC1-02', '51020305'));
+  assert.equal(P.productNo({ partNo: 'QRS-AB2', mfrNo: 'AB2' }), 'QRS-AB2');
+  assert.equal(P.productNo({ partNo: 'IO-700A0BC1-01' }), 'IO-700A0BC1-01');
+});

@@ -19,7 +19,8 @@ Open **Parts & prices** in the menu. Only owners, admins and the office can see 
 A file can hold **several invoices**: a month saved as one PDF, or a workbook with a sheet for each. Each one
 is listed by itself. An **order confirmation** or quote is marked, so it isn't filed as a bill by mistake.
 
-The same file twice is noticed and not added again. Files are only read and copied: nothing in your
+The same file twice is noticed and not added again. If it held several invoices and some are missing from your list
+(you took them off, or it was too long for an older version), dropping it in again brings in just those. Files are only read and copied: nothing in your
 folder is moved, changed or deleted.
 
 ## Checking an invoice
@@ -27,7 +28,8 @@ folder is moved, changed or deleted.
 Open one from the list. The original is on the left and what Fishtape read is on the right.
 
 1. **Look at what is marked.** Fishtape checks that quantity times price makes each line, and that the
-   lines make the total. A line that doesn't is marked.
+   lines make the total. A line that doesn't is marked. Tap a line to change anything on it. One that came with
+   only a part number says **Add a description**.
 2. **Pick the job.** At the top, choose **One job** or **Choose per item**. A PO that names a job (its number, name,
    address or customer) picks it for you. So does a PO you have filed before: the next invoice with it goes to the same job.
 3. **Items for different jobs?** Choose **Choose per item** and pick a job on each item, or tick several and put them on
@@ -39,6 +41,13 @@ To have new invoices open with a job on every item, turn on **Setup**, **Choose 
 
 **File all** files every invoice that adds up in one go. An invoice that came as a file is never
 filed without a person, however well it reads.
+
+### Freight, reel charges and other extras
+
+Under **As printed on the invoice**, anything charged after the sales total has its own row: freight, reel
+charges, a reel deposit, duty. Fishtape reads the ones it finds and names them. To add one yourself, tap
+**Freight** or **Other**, type what it is for and the amount. You can rename or remove any of them. The total is
+the amount due, after tax.
 
 ### US dollars
 
@@ -112,7 +121,7 @@ Fishtape; the program itself does not run from the drive.
 
 ## Limits
 
-10 MB a file, 500 files a company a day. A PDF over 8 MB, or past its 80th page, is not read by itself.
+10 MB a file, 500 files a company a day. Up to 400 pages of a PDF are read; a longer one shows which pages were left out.
 Old Excel files (`.xls`) have to be saved as `.xlsx` first.
 
 ## Security

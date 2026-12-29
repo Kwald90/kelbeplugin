@@ -45,6 +45,19 @@ test('freight on top of the subtotal counts, the way the server counts it', () =
   assert.equal(c.addsUp, true); assert.equal(c.chargesCents, 1500); assert.equal(c.openCents, 0);
 });
 
+test('reel charges are an "other": on top of the subtotal, and a credit for reels alone needs no lines', () => {
+  const d = draftFrom({ supplier: 'Anixter', invoiceNumber: '1', date: '2026-03-14', subtotalCents: 100000, totalCents: 120750, taxes: [{ id: 'GST', cents: 5750 }], charges: [], lines: [{ qty: 1, price: 1000, per: 1, amountCents: 100000 }] });
+  assert.deepEqual(check(d).open, ['totals']);
+  assert.equal(check(d).openCents, 15000);
+  d.charges.push({ label: '', cents: 15000 });
+  assert.deepEqual(check(d).open, []);
+  assert.deepEqual(readingBody(d).charges, [{ label: 'Other', cents: 15000 }]);
+  const back = draftFrom({ supplier: 'Anixter', invoiceNumber: '2', date: '2026-03-20', totalCents: -15750, credit: true, taxes: [{ id: 'GST', cents: -750 }], charges: [{ label: 'Reel charges', cents: -15000 }], lines: [] });
+  assert.deepEqual(check(back).open, []);
+  back.charges = [];
+  assert.ok(check(back).open.includes('lines'));
+});
+
 test('the body the server takes: no local keys, blank lines dropped, fields cut to size', () => {
   const d = draftFrom(detail());
   d.lines.push(newLine());

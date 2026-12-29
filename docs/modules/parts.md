@@ -51,6 +51,13 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `electrical-app/js/modules/parts.js` : routes and tabs
 - `electrical-app/js/lib/parts.js` : pure logic: part identity, unit prices, purchases, changes, savings, job totals, splitting
 - `electrical-app/js/lib/invoice-table.js` : reads any item table from its headings; `solveLine()` checks quantity x price = amount
+- Hard layouts `invoice-table.js` handles: headings stacked over 3 to 5 rows and in two languages (Anixter), a description
+  under the part number, prices per KM, and bold printed as the same text twice at the same place (EECOL):
+  `overprinted()` drops the second copy, in `pdf-text.js` for new files and in the reader for files already stored
+- Charges after the sales total (freight, reel charges, reel deposits, duty) go in `charges[]`, never as items;
+  `reelsToCharge()` moves a reel line there when the totals say it is a charge. `checkTotals()` in `lib/supplier-mail.js` takes
+  the total that adds up, so a "sales total" before tax is the subtotal
+- `productNo()` in `lib/parts.js`: Anixter's "IO-..." numbers belong to one order, so its own product number is used for history
 - US invoices: the bill is kept in Canadian dollars with `source.currency`, `source.rate` and `source.originalCents`; `usTotal()` in
   `parts-ui.js` writes the US amount on the filed list and the invoice.
 - `electrical-app/js/lib/invoice-fields.js` : supplier, number, date, PO, currency, totals, letterhead; tells an order
@@ -113,11 +120,12 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - Modules: [purchasing](purchasing.md), [inventory](inventory.md), [pricelists](pricelists.md), [jobs](jobs.md), [integrations](integrations.md)
 
 ## Known gaps / next upgrades
-- Checked on real invoices from three suppliers and on a workbook laid out like EECOL's. Real files from EECOL, Anixter,
-  Westburne and Cobbe's are still needed
+- Checked on real invoices from Anixter, EECOL and three other suppliers. Real files from Westburne and
+  Cobbe's are still needed. Invoices filed before v0.35.3 keep what was read then; one that was taken off the list is read again
+  when it is put back
 - AI reading is tested against stand-in servers, not yet with a real Claude, ChatGPT or Gemini key
 - Old `.xls` files are refused with a message to save as `.xlsx`; Word files are not read
-- A PDF over 8 MB or past its 80th page is not read by itself; split the file
+- A PDF is read to page 400 (`MAX_PAGES`); the rest shows on the list as one entry, not read
 - The copy on a drive needs Chrome or Edge on a computer with Fishtape open. It is a copy: Fishtape does not run from it
 - Browser folder watching needs Chrome or Edge on a computer with Fishtape open. The helper is for Windows only
 - The in-app assistant can't read parts and prices; that waits on the open question about purchasing records (BACKLOG)

@@ -9,7 +9,7 @@ import { isLocked, locksFrom, zoneFor } from './closing.js';
 import { purchasingAllowed, vendorChoices, vendorName } from './purchasing.js';
 import { COLUMN_ROLES, headKey, headerCandidates, signatureOf, unpackRows } from './invoice-table.js';
 import { KIND_TEXT, PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, toCadRate } from './parts-review.js';
-import { lineName, normPart, partIndex, priceCheck, splitLine, supplierFamily, unitCost } from './parts.js';
+import { lineName, normPart, partIndex, priceCheck, productNo, splitLine, supplierFamily, unitCost } from './parts.js';
 import { sureJob } from './parts-inbox-ui.js';
 import { NO_JOB, SI, SM, addItemSheet, billHref, jobHref, linkNumber, partHref, partsOf, pctText, pickItem, pickJob, pickLineJob, pull, qtyText, searchSheet, setup, shortDate, sources, suggestionsFor, usTotal, vendorNames } from './parts-ui.js';
 import { aiAccountsSheet } from './parts-setup-ui.js';
@@ -113,13 +113,15 @@ function linesList(ctx, o) {
     const job = l.jobId ? store.get('jobs', l.jobId) : null, whole = o.invoiceJobId ? store.get('jobs', o.invoiceJobId) : null;
     const name = lineName(l);
     const bad = l.checked === false;
+    const bare = o.onOpen && !o.readOnly && l.partNo && name === l.partNo; // only a number: say what it is
     return h('li', { class: ['pt-line', bad ? 'is-doubtful' : null, o.selected?.has(l.key) ? 'is-picked' : null], dataset: { line: String(i) } },
       o.onSelect ? h('label', { class: 'pt-tick' }, h('input', { type: 'checkbox', checked: o.selected.has(l.key), 'aria-label': `Select ${name}`, onChange: (e) => o.onSelect(l, e.target.checked) })) : null,
       h('div', { class: 'pt-line-main' },
         h(o.onOpen ? 'button' : 'div', { class: 'pt-line-top', type: o.onOpen ? 'button' : null, onClick: o.onOpen ? () => o.onOpen(l) : null },
           h('span', { class: 'pt-line-name' }, name),
           h('span', { class: 'pt-line-amt num' }, money(l.amountCents)),
-          h('span', { class: 'pt-line-sub' }, [l.partNo, `${qtyText(l.qty)}${l.uom ? ` ${l.uom}` : ''}${l.price != null ? ` at $${Number(l.price).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}${l.per > 1 ? ` ${PER_LABEL[l.per]}` : ''}` : ''}`].filter(Boolean).join(' · '))),
+          h('span', { class: 'pt-line-sub' }, [l.partNo, `${qtyText(l.qty)}${l.uom ? ` ${l.uom}` : ''}${l.price != null ? ` at $${Number(l.price).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}${l.per > 1 ? ` ${PER_LABEL[l.per]}` : ''}` : ''}`].filter(Boolean).join(' · ')),
+          bare ? h('span', { class: 'pt-line-add' }, ui.icon('edit', 14), 'Add a description') : null),
         bad ? h('p', { class: 'pt-line-warn' }, ui.icon('alert', 14), l.flags?.includes('math') ? 'Quantity times price isn’t the line total. Check it against the page.' : 'Part of this line couldn’t be read. Check it against the page.') : null,
         o.perItem ? h('button', { type: 'button', class: ['pt-line-job', job || whole ? 'is-set' : null], disabled: o.readOnly, onClick: () => o.onJob(l), 'aria-label': `Job for ${name}: ${jobLabel(job || whole) || NO_JOB}`, dataset: { lineJob: String(i) } }, ui.icon('briefcase', 16), h('span', null, jobLabel(job || whole) || (o.readOnly ? NO_JOB : 'Pick a job')), o.readOnly ? null : ui.icon('chevron-right', 16)) : null,
         h('div', { class: 'pt-chips' },
@@ -178,7 +180,7 @@ function lineSheet(ctx, line, { invoiceJobId = null, onSave, onSplit, onRemove, 
   const right = ui.button('It’s right as printed', { size: 'sm', onClick: () => { l = editLine(l, { checked: true }); mark(); } });
   const per = h('select', { name: 'per' }, Object.entries(PER_LABEL).map(([v, t]) => h('option', { value: v, selected: Number(v) === (l.per || 1) }, t)));
   per.addEventListener('change', () => { l = editLine(l, { per: Number(per.value) }); inputs.amountCents.value = money(l.amountCents); mark(); });
-  const kind = h('select', { name: 'costType' }, [['material', 'Material'], ['equipment', 'Tool or equipment'], ['other', 'Charge (freight, levy)'], ['subcontract', 'Subcontract']].map(([v, t]) => h('option', { value: v, selected: v === (l.costType || 'material') }, t)));
+  const kind = h('select', { name: 'costType' }, [['material', 'Material'], ['equipment', 'Tool or equipment'], ['other', 'Charge (freight, reels, levy)'], ['subcontract', 'Subcontract']].map(([v, t]) => h('option', { value: v, selected: v === (l.costType || 'material') }, t)));
   kind.addEventListener('change', () => { l = { ...l, costType: kind.value }; });
   const numOf = (v) => (v.trim() === '' ? null : Number(v));
   const body = h('div', { class: 'stack' }, h('div', { class: 'form-grid' },
@@ -208,7 +210,7 @@ async function itemFlow(ctx, line, vendorId, supplier, resolved, item, apply) {
   }
   const id = await pickItem(ctx, line, { current: item?.id || null });
   if (id === null) return;
-  const link = (itemId) => { apply(itemId); if (itemId && line.partNo) linkNumber(ctx, itemId, { vendorId, supplier, partNo: line.partNo, uom: line.uom }); };
+  const link = (itemId) => { apply(itemId); if (itemId && line.partNo) linkNumber(ctx, itemId, { vendorId, supplier, partNo: productNo(line), uom: line.uom }); };
   if (id === '__new') addItemSheet(ctx, { ...line, family: vendorId ? null : supplier ? supplierFamily({ id: `name:${normPart(supplier).slice(0, 40)}`, name: supplier }) : null }, vendorId, (it) => link(it.id));
   else { link(id || null); if (id) ui.toast(line.partNo ? 'Linked. It is recognised from now on.' : 'Linked', 'success'); }
 }
@@ -475,10 +477,28 @@ export function renderInvoice(root, ctx, id) {
       el.addEventListener('input', () => { on(el.value.trim() === '' ? null : Math.round(Number(el.value) * 100)); changed(); });
       return el;
     };
+    // What the charge is, in the supplier's words: freight, reel charges, duty.
+    const chargeName = (x) => {
+      const el = h('input', { class: 'mx-inline pt-charge', type: 'text', maxlength: '60', value: x.label, placeholder: 'What it is for', 'aria-label': 'What the charge is for', list: 'pt-charge-names', autocomplete: 'off' });
+      el.addEventListener('input', () => {
+        x.label = el.value.trim();
+        const rowEl = el.closest('.ios-row'), name = x.label || 'Other', off = rowEl?.querySelector('button');
+        rowEl?.querySelector('input[type=number]')?.setAttribute('aria-label', name);
+        if (off) { off.title = `Remove ${name}`; if (off.hasAttribute('aria-label')) off.setAttribute('aria-label', off.title); }
+        changed();
+      });
+      return el;
+    };
+    const addCharge = (label) => {
+      draft.charges.push({ label, cents: 0 });
+      drawTotalsForm(); changed();
+      const name = [...totals.querySelectorAll('.pt-charge')].at(-1);
+      if (label === 'Other') name?.select(); else name?.closest('.ios-row')?.querySelector('input[type=number]')?.focus();
+    };
     totalsStatus = h('p', { class: 'pt-left', role: 'status' });
     ui.clear(totals).append(ui.listGroup({ header: 'As printed on the invoice' },
       ui.listRow({ title: 'Subtotal', accessory: cents('Subtotal', draft.subtotalCents, (v) => { draft.subtotalCents = v; }), chevron: false }),
-      draft.charges.map((x, n) => ui.listRow({ title: x.label, accessory: h('span', { class: 'row pt-nowrap' }, cents(x.label, x.cents, (v) => { x.cents = v || 0; }), ui.button('', { icon: 'x', size: 'sm', variant: 'ghost', title: `Remove ${x.label}`, onClick: () => { draft.charges.splice(n, 1); drawTotalsForm(); changed(); } })), chevron: false })),
+      draft.charges.map((x, n) => ui.listRow({ leading: chargeName(x), title: '', accessory: h('span', { class: 'row pt-nowrap' }, cents(x.label || 'Other', x.cents, (v) => { x.cents = v || 0; }), ui.button('', { icon: 'x', size: 'sm', variant: 'ghost', title: `Remove ${x.label || 'Other'}`, onClick: () => { draft.charges.splice(n, 1); drawTotalsForm(); changed(); } })), chevron: false })),
       draft.taxes.map((x, n) => {
         const sel = h('select', { class: 'mx-inline', 'aria-label': 'Tax' }, TAX_KINDS.map((k) => h('option', { value: k, selected: k === x.id }, k)));
         sel.addEventListener('change', () => { x.id = sel.value; x.label = sel.value; changed(); });
@@ -486,7 +506,8 @@ export function renderInvoice(root, ctx, id) {
       }),
       ui.listRow({ title: 'Total', accessory: cents('Total', draft.totalCents, (v) => { draft.totalCents = v; }), chevron: false }),
       h('div', { class: 'pt-add-row' }, draft.taxes.length < 4 ? h('button', { type: 'button', class: 'pt-add', onClick: () => { const k = TAX_KINDS.find((t) => !draft.taxes.some((x) => x.id === t)); draft.taxes.push({ id: k, label: k, cents: 0 }); drawTotalsForm(); } }, ui.icon('plus', 18), 'Tax') : null,
-        h('button', { type: 'button', class: 'pt-add', onClick: () => { draft.charges.push({ label: 'Freight', cents: 0 }); drawTotalsForm(); } }, ui.icon('plus', 18), 'Freight'))), totalsStatus);
+        draft.charges.length < 10 ? ['Freight', 'Other'].map((k) => h('button', { type: 'button', class: 'pt-add', onClick: () => addCharge(k) }, ui.icon('plus', 18), k)) : null)),
+      h('datalist', { id: 'pt-charge-names' }, ['Reel charges', 'Reel deposit', 'Cutting charge', 'Duty', 'Fuel surcharge', 'Environmental fee', 'Restocking fee'].map((v) => h('option', { value: v }))), totalsStatus);
     drawTotals();
   }
   function drawTotals() {

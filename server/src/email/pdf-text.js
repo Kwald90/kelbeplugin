@@ -10,10 +10,11 @@
 // The text is rebuilt line by line from each piece's position (rows of a table share a baseline),
 // with a tab where a wide gap separates two pieces, so the invoice's table reads as rows.
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { overprinted } from '../../../electrical-app/js/lib/invoice-table.js';
 
-export const MAX_BYTES = 8 * 1024 * 1024;
-export const MAX_PAGES = 80; // a month of invoices saved as one PDF
-const TIMEOUT_MS = 30_000;
+export const MAX_BYTES = 10 * 1024 * 1024; // as large as a file may be (MAX_FILE_BYTES)
+export const MAX_PAGES = 400; // a year of invoices saved as one PDF; 160 pages take about two seconds
+const TIMEOUT_MS = 90_000;
 const PDFJS_DIR = new URL('../../../electrical-app/vendor/pdfjs-4.10.38/', import.meta.url);
 
 let lib = null;
@@ -44,6 +45,8 @@ export function rowsFromItems(items) {
     const w = Number(it.width) || str.length * 5;
     let row = rows.find((r) => Math.abs(r.y - y) <= 2.5);
     if (!row) { row = { y, items: [] }; rows.push(row); }
+    // Bold made by printing the same words twice in the same place: once is enough.
+    if (row.items.some((o) => overprinted({ s: o.str, x: o.x }, { s: str, x }))) continue;
     row.items.push({ str, x, w, cw: w / Math.max(1, str.length) });
   }
   rows.sort((a, b) => b.y - a.y);

@@ -4,7 +4,7 @@
 import { readDocument, readPurchaseList, rowsText } from '../../../electrical-app/js/lib/invoice-table.js';
 import { splitPages } from '../../../electrical-app/js/lib/invoice-fields.js';
 
-export const MAX_PARTS = 200;
+export const MAX_PARTS = 400;
 const idOf = (n) => String(n || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 const textOf = (rows) => rowsText(rows).slice(0, 200_000);
 const pagesText = (p) => (p.length === 1 ? `page ${p[0]}` : `pages ${p[0]} to ${p[p.length - 1]}`);
@@ -12,7 +12,8 @@ const pagesText = (p) => (p.length === 1 ? `page ${p[0]}` : `pages ${p[0]} to ${
 /**
  * What attachmentTexts read -> one entry per invoice, or null when the file holds one invoice (or nobody can tell).
  * @param {{ source: string, text: string, rows?: object[], att?: number, pageRows?: object[][], sheet?: string, made?: string|null }[]} files
- * @returns {{ att: number, label: string, pages?: number[], sheet?: string, texts: object[] }[] | null}
+ * Pages past the reader's limit are one more entry, `unread`, so nobody thinks they are in.
+ * @returns {{ att: number, label: string, pages?: number[], sheet?: string, unread?: boolean, texts: object[] }[] | null}
  */
 export function invoiceParts(files, { layouts = null } = {}) {
   const parts = [];
@@ -35,7 +36,12 @@ export function invoiceParts(files, { layouts = null } = {}) {
   // The same invoice as a PDF and as a sheet is one invoice.
   const seen = new Set();
   const own = parts.filter((p) => { if (!p.number) return true; const again = seen.has(p.number); seen.add(p.number); return !again; });
-  return own.length > 1 && seen.size > 1 ? own.slice(0, MAX_PARTS) : null;
+  if (own.length < 2 || seen.size < 2) return null;
+  const rest = (files || []).filter((f) => f.pages > f.pagesRead && own.some((p) => p.att === f.att)).map((f) => {
+    const pages = Array.from({ length: f.pages - f.pagesRead }, (_, i) => f.pagesRead + i + 1);
+    return { att: f.att, pages, label: `${pagesText(pages)}, not read`, unread: true, texts: [] };
+  });
+  return [...own.slice(0, MAX_PARTS), ...rest];
 }
 
 /** "Invoice number" is a column: one invoice for each number in it, with the headings above its rows. */

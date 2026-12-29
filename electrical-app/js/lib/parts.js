@@ -100,6 +100,12 @@ export function resolveItem(id, byId) {
   return it;
 }
 
+/**
+ * The number that is the same next time. Anixter sells some things under a number made up for that one order
+ * ("IO-700A0BC1-19": order and line), with the product's own number under it.
+ */
+export const productNo = (line) => (line?.mfrNo && /^IO-[A-Z0-9]+-\d+$/i.test(String(line.partNo || '').trim()) ? line.mfrNo : line?.partNo) || null;
+
 /** Is a part number specific enough to be the same thing at any supplier ("QO120" yes, "1204" no)? */
 const distinctive = (n) => n.length >= 4 && /[A-Z]/.test(n) && /\d/.test(n);
 
@@ -136,7 +142,7 @@ export function partIndex({ items = [], vendors = [] } = {}) {
   const familyOf = (vendorId) => family.get(vendorId) || (vendorId ? vendorId : 'unknown');
   function resolve(line, vendorId = null) {
     const fam = line?.family || familyOf(vendorId);
-    const n = normPart(line?.partNo);
+    const n = normPart(productNo(line));
     if (line?.itemId) { const it = resolveItem(line.itemId, byId); if (it) return { key: `item:${it.id}`, itemId: it.id, via: 'line' }; }
     const hit = (id, via) => ({ key: `item:${id}`, itemId: id, via });
     if (n) {
@@ -219,7 +225,7 @@ export function collectPurchases({ bills = [], history = [], items = [], vendors
     if (!c) return;
     const r = ix.resolve(line, base.vendorId);
     if (!r.key) return;
-    out.push({ ...base, key: r.key, itemId: r.itemId, via: r.via, partNo: line.partNo || null, name: lineName(line), unit: c.unit, qty: c.qty, dollars: c.dollars, amountCents: num(line.amountCents), credit: num(line.amountCents) < 0 || c.qty < 0, uom: line.uom || null, per: line.per || null });
+    out.push({ ...base, key: r.key, itemId: r.itemId, via: r.via, partNo: productNo(line), name: lineName(line), unit: c.unit, qty: c.qty, dollars: c.dollars, amountCents: num(line.amountCents), credit: num(line.amountCents) < 0 || c.qty < 0, uom: line.uom || null, per: line.per || null });
   };
   for (const b of bills) {
     if (!b || !['open', 'paid'].includes(b.status)) continue;

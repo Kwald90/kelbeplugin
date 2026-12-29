@@ -3,9 +3,9 @@
 // No database.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { INVOICES, scanPdf } from './support/supplier-invoices.js';
+import { INVOICES, bilingualPdf, boldTwicePdf, makerApartPdf, reelCreditPdf, scanPdf } from './support/supplier-invoices.js';
 import { invoicePdf } from './support/pdf.js';
-import { pdfRead, pdfText } from '../src/email/pdf-text.js';
+import { pdfRead, pdfText, rowsFromItems } from '../src/email/pdf-text.js';
 import { readDocument, packRows, unpackRows, headKey, headerCandidates } from '../../electrical-app/js/lib/invoice-table.js';
 
 const read = async (pdf, layouts) => { const r = await pdfRead(pdf); return { r, d: readDocument({ text: r.text, rows: r.rows, layouts }) }; };
@@ -84,5 +84,64 @@ describe('PDF invoices from different suppliers', () => {
     });
     const { d } = await read(pdf);
     assert.deepEqual(d.lines.map((l) => [l.partNo, l.qty, l.price, l.per, l.amountCents, l.checked]), [['QO120', 10, 14.9, 1, 14900, true], ['EMT050', 100, 66, 100, 6600, true]]);
+  });
+});
+
+describe('headings in two languages, and bold printed twice', () => {
+  const line = (l) => [l.partNo, l.mfrNo || null, l.description, l.qty, l.uom, l.price, l.per, l.amountCents, l.checked];
+
+  test('four rows of headings: every price, the description under its number, and reels as a charge after the sales total', async () => {
+    const { d } = await read(bilingualPdf());
+    assert.equal(d.readBy, 'table');
+    assert.deepEqual(d.lines.map(line), [
+      ['IO-700A0BC1-01', '51020304', 'THHN 10 SOL CU GY 1000C', 1000, 'M', 950.5, 1000, 95050, true],
+      ['ZX-8841', null, 'GROUND CLAMP BRONZE 1/2 TO 1 IN ROD', 4, null, 12.25, 1, 4900, true],
+      ['7ZZ-0603', null, '6-3C CABLE STR AL 90C 600V BLK', 200, 'M', 3.1, 1, 62000, true],
+    ]);
+    assert.deepEqual([d.subtotalCents, d.charges, d.chargesCents], [161950, [{ label: 'Reel charges', cents: 15000 }], 15000]);
+    assert.deepEqual(d.taxes.map((t) => [t.id, t.cents]), [['PST', 11337], ['GST', 8848]]);
+    assert.deepEqual([d.number, d.po, d.supplier.key, d.totalCents, d.addsUp, d.warnings], ['700100200', 'J-4410 SHED', 'anixter', 197135, true, []]);
+  });
+
+  test('reels sent back: a credit that adds up with nothing bought on it', async () => {
+    const { d } = await read(reelCreditPdf());
+    assert.deepEqual([d.credit, d.lines, d.charges, d.chargesCents, d.totalCents, d.addsUp], [true, [], [{ label: 'Reel charges', cents: -15000 }], -15000, -15750, true]);
+  });
+
+  test('bold printed twice is read once, the maker goes with the number, and the total is the one after tax', async () => {
+    const { r, d } = await read(boldTwicePdf());
+    assert.ok(!/BUSBAR 3P 12\s*BUSBAR|4040|QQDQQD/.test(r.text), 'nothing doubled');
+    assert.deepEqual(d.lines.map(line), [
+      ['QQA RIG COND 1-1/2', null, 'GALV RIGID CONDUIT', 20, null, 940.1, 100, 18802, true],
+      ['QQB 4410', null, '(88123) 1" PVC BUSHING', 3, null, 10, 1, 3000, true],
+      ['QQD M9X312', null, 'BUSBAR 3P 12', 40, null, 11.5, 1, 46000, true],
+    ]);
+    assert.deepEqual(d.backorders.map((b) => [b.partNo, b.description]), [['QQC ZB9-2', 'NOT SHIPPED YET']]);
+    assert.deepEqual([d.number, d.subtotalCents, d.taxes, d.totalCents, d.addsUp], ['ZZ 0400123', 67802, [{ id: 'GST', label: 'GST', cents: 3390 }, { id: 'PST', label: 'PST', cents: 4746 }], 75938, true]);
+  });
+
+  test('the maker in a column of its own; boxes of stars and notices are not the description', async () => {
+    const { d } = await read(makerApartPdf());
+    assert.deepEqual(d.lines.map(line), [
+      ['QQI 40-120', null, 'WIRE CONN GRY 100/CTN', 2, null, 13, 1, 2600, true],
+      ['QQI 40-121', null, 'WIRE CONN BLU 100/CTN', 10, null, 13.97, 1, 13970, true],
+    ]);
+    assert.deepEqual([d.number, d.totalCents, d.addsUp], ['ZZ 0400124', 18559, true]);
+  });
+
+  test('an invoice stored before that, with its bold still doubled, reads right the next time', async () => {
+    const { r, d } = await read(boldTwicePdf());
+    // As pdf-text.js used to keep it: both printings in one cell.
+    const old = r.rows.map((row) => ({ ...row, cells: row.cells.map((c) => (row.y > 315 && row.y < 325 || /^40 QQD|^M9X312|^460|^BUSBAR/.test(c.s)
+      ? { ...c, s: `${c.s}${c.s}`, parts: (c.parts || [{ s: c.s, x: c.x, x2: c.x2 }]).flatMap((p) => [p, p]) } : c)) }));
+    assert.ok(old.some((row) => row.cells.some((c) => /460\.00460\.00/.test(c.s))));
+    const again = readDocument({ text: '', rows: unpackRows(JSON.parse(JSON.stringify(packRows(old)))) });
+    assert.deepEqual(again.lines, d.lines);
+    assert.equal(again.addsUp, true);
+  });
+
+  test('the same number twice on one row is two numbers', () => {
+    const it = (str, x) => ({ str, width: 12, transform: [1, 0, 0, 1, x, 500] });
+    assert.deepEqual(rowsFromItems([it('300', 100), it('300', 160), it('300', 160.4)])[0].cells.map((c) => c.s), ['300', '300']);
   });
 });

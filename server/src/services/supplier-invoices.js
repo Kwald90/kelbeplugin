@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { ApiError, notFound } from '../errors.js';
 import { invoiceFileKind } from '../email/file-kind.js';
 import { XLSX } from '../email/file-kind.js';
+import { MAX_PAGES } from '../email/pdf-text.js';
 import { ROLE_BY_ID, headKey } from '../../../electrical-app/js/lib/invoice-table.js';
 import { appendAudit } from './audit.js';
 import { enqueue } from './queue.js';
@@ -53,7 +54,10 @@ export async function receiveInvoice({ db, store, ctx, name, bytes, source, perD
     if (n >= perDay) throw new ApiError(429, 'daily_cap', `That is ${perDay} invoices in a day, the most one company can add. The rest can go in tomorrow.`);
     return null;
   });
-  if (before) return { row: before, duplicate: true };
+  if (before) {
+    const row = source === 'folder' ? null : await db.withTenant(ctx, (tx) => againIfMissing(tx, before.id), { write: true });
+    return { row: row || before, duplicate: !row };
+  }
   const saved = await store.save(bytes);
   try {
     const out = await db.withTenant(ctx, async (tx) => {
@@ -77,6 +81,20 @@ export async function receiveInvoice({ db, store, ctx, name, bytes, source, perD
     await store.remove(saved.key).catch(() => {});
     throw e;
   }
+}
+
+/**
+ * A file with several invoices in it, dropped in again by a person. When some of them were taken off the list, or
+ * the file was longer than what was read then, it is read again: splitInvoices adds only what is missing.
+ */
+async function againIfMissing(tx, id) {
+  const row = (await tx.query("SELECT * FROM supplier_emails WHERE tenant_id = $1 AND id = $2 AND status = 'split' FOR UPDATE", [tx.tenantId, id])).rows[0];
+  if (!row) return null;
+  const off = (await tx.query("SELECT 1 FROM supplier_emails WHERE tenant_id = $1 AND part_of = $2 AND status = 'dismissed' LIMIT 1", [tx.tenantId, id])).rows.length > 0;
+  const more = (row.attachments || []).some((a) => a.contentType === 'application/pdf' && (!a.pageCount || a.pagesRead < Math.min(a.pageCount, MAX_PAGES)));
+  if (!off && !more) return null;
+  await enqueue(tx, { kind: 'supplier_mail_import', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id }, dedupeKey: `supplier_mail_import:${id}`, maxAttempts: 4 });
+  return (await tx.query("UPDATE supplier_emails SET status = 'received', updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *", [tx.tenantId, id])).rows[0];
 }
 
 async function waitingRow(tx, id) {
