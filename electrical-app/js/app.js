@@ -17,7 +17,8 @@ import { hasUnitsChoice, setUnits, getUnits } from './lib/units.js';
 import { session, api, syncPrefs } from './session.js';
 import { createSync } from './sync.js';
 import { FEATURE_PLAN, hasFeature } from './plans.js';
-import { notifyBell } from './modules/notifications.js';
+import { notifyBell, onNotifications } from './modules/notifications.js';
+import { needsYouNow } from './lib/needs-you-ui.js';
 import { quickReceipt } from './modules/purchasing.js';
 import { moduleOn, linkOn, hrefModule, SWITCHES, switchOn } from './lib/modules.js';
 import { searchEntries, rankEntries } from './lib/quickfind.js';
@@ -312,17 +313,16 @@ function renderMore(root) {
     leading: h('span', { class: 'avatar', style: { background: u.color || '#5f5a51' }, 'aria-hidden': 'true' }, ui.initials(u.name)),
     title: u.name, subtitle: [ROLES[auth.role()]?.label, mode === 'synced' ? auth.account?.tenantName : 'Demo on this device'].filter(Boolean).join(' · '),
     href: mode === 'synced' ? '#/account' : null, onClick: mode === 'synced' ? null : () => switchUser(), dataset: { moreAccount: '1' },
-  })));
+  }),
+  ui.listRow({ icon: 'bell', tone: 'red', title: 'Notifications', value: rail.querySelector('.notify-bell .notify-count')?.textContent || null, onClick: () => rail.querySelector('.notify-bell')?.click() })));
   const frequent = topUsed('nav', 8).map((id) => visible.find((m) => m.id === id)).filter(Boolean).slice(0, 4);
   if (frequent.length >= 2) groups.append(ui.listGroup({ header: 'Frequent' }, frequent.map((m) => moreRow(m, { frequent: true }))));
   for (const [group, label] of Object.entries(GROUPS)) {
     const items = visible.filter((m) => m.group === group);
     if (items.length) groups.append(ui.listGroup({ header: label }, items.map((m) => moreRow(m))));
   }
-  const unread = rail.querySelector('.notify-bell .notify-count')?.textContent;
   const sync = mode === 'synced' ? syncLabel(syncStatus) : null;
   groups.append(ui.listGroup({ header: 'This device' },
-    ui.listRow({ icon: 'bell', tone: 'red', title: 'Notifications', value: unread || null, onClick: () => rail.querySelector('.notify-bell')?.click() }),
     ui.listRow({ icon: 'activity', tone: 'green', title: mode === 'synced' ? 'Sync' : 'Demo on this device', value: sync?.text || null, onClick: () => (mode === 'synced' ? openSyncSheet(shellApi) : nav('account')) }),
     ui.listRow({ icon: isDark() ? 'sun' : 'moon', tone: 'gray', title: isDark() ? 'Use light appearance' : 'Use dark appearance', onClick: toggleTheme, chevron: false }),
     mode === 'synced' ? null : ui.listRow({ icon: 'user', tone: 'blue', title: 'Switch demo user', onClick: () => switchUser() })));
@@ -330,6 +330,26 @@ function renderMore(root) {
 }
 
 // ---------- tab bar (phones and iPad portrait) ----------
+
+const HOME_TABS = ['today', 'dashboard'];
+const homeTab = () => tabbar?.querySelector(HOME_TABS.map((id) => `[data-tab="${id}"]:not(.locked)`).join(',')) || null;
+
+/** The red number on the Today tab: what needs you, as listed at the top of that screen. */
+function paintHomeBadge() {
+  const tab = homeTab();
+  const badge = tab?.querySelector('.tab-badge');
+  if (!badge || !compactShell()) return;
+  let n = 0;
+  try { n = needsYouNow({ store, auth, ui }).count; } catch (e) { console.error(e); }
+  badge.hidden = !n;
+  badge.textContent = n > 99 ? '99+' : String(n || '');
+  tab.setAttribute('aria-label', n ? `Today, ${n} to follow up` : 'Today');
+}
+// Records change in bursts and this reads several lists, so it waits for a quiet moment.
+let homeBadgeTimer = null;
+const homeBadgeSoon = (ms = 800) => { clearTimeout(homeBadgeTimer); homeBadgeTimer = setTimeout(paintHomeBadge, ms); };
+onNotifications(() => homeBadgeSoon());
+try { matchMedia('(max-width: 1023px)').addEventListener('change', () => homeBadgeSoon(0)); } catch { /* old browser: the next change paints it */ }
 
 function buildTabbar() {
   const tabs = tabNavigation(visibleModules(), auth.role());
@@ -349,7 +369,8 @@ function buildTabbar() {
   }, icon(glyph, 26), h('span', { class: 'tab-label' }, label), extra.badge || null);
   for (const m of tabs) {
     const locked = !moduleUnlocked(m.id);
-    tabbar.append(tab(m.id, tabLabel(m), TAB_ICONS[m.id] || m.icon, { locked, ariaLabel: locked ? `${tabLabel(m)} (not in your plan)` : null }));
+    tabbar.append(tab(m.id, tabLabel(m), TAB_ICONS[m.id] || m.icon, { locked, ariaLabel: locked ? `${tabLabel(m)} (not in your plan)` : null,
+      badge: HOME_TABS.includes(m.id) ? h('span', { class: 'tab-badge', hidden: true, 'aria-hidden': 'true' }) : null }));
   }
   tabbar.append(tab('more', 'More', 'more-circle', { cls: 'nav-more', badge: h('span', { class: 'tab-badge', hidden: true, 'aria-hidden': 'true' }) }));
   return tabbar;
@@ -466,6 +487,7 @@ function buildRail() {
     h('a', { class: 'rail-logo', href: FIELD_ROLES.includes(auth.role()) && homeAvailable() ? '#/today' : '#/dashboard', title: BRAND.name, 'aria-label': BRAND.name }, icon('zap', 22), h('span', { class: 'nav-label' }, BRAND.name)),
     h('button', { type: 'button', class: 'rail-btn rail-search', 'aria-label': 'Search features and options', title: 'Search (Ctrl K)', onClick: openSearch }, icon('search', 20)),
     collapse));
+  rail.append(h('div', { class: 'rail-alerts' }, notifyBell(ui)));
   const list = h('div', { class: 'rail-destinations' });
   for (const [group, label] of Object.entries(GROUPS)) {
     const items = visibleModules().filter((m) => m.group === group);
@@ -475,7 +497,6 @@ function buildRail() {
   rail.append(list);
   const u = auth.current();
   rail.append(h('div', { class: 'rail-bottom' },
-    notifyBell(ui),
     mode === 'synced' ? syncButton() : demoButton(),
     h('button', { class: 'rail-btn', 'aria-label': 'Toggle dark mode', title: 'Toggle dark mode', onClick: toggleTheme }, icon(isDark() ? 'sun' : 'moon', 20), h('span', { class: 'tip' }, 'Appearance')),
     mode === 'synced'
@@ -486,12 +507,12 @@ function buildRail() {
   return rail;
 }
 
-/** Keep notification and sync attention visible on the More tab (the sidebar is hidden on phones). */
+/** Keep sync attention visible on the More tab (the sidebar is hidden on phones); unread notifications too when there is no Today tab. */
 function paintMobileStatus() {
   const button = tabbar?.querySelector('.nav-more');
   if (!button) return;
   const notifications = rail?.querySelector('.notify-bell');
-  const unread = notifications?.querySelector('.notify-count')?.textContent;
+  const unread = homeTab() ? '' : notifications?.querySelector('.notify-count')?.textContent;
   const syncText = mode === 'synced' ? syncLabel(syncStatus).text : '';
   const needsSync = mode === 'synced' && (['offline', 'error'].includes(syncStatus?.state) || syncStatus?.waiting > 0 || syncStatus?.rejected > 0);
   const badge = button.querySelector('.tab-badge');
@@ -665,6 +686,7 @@ function rebuild() {
   navStatusObserver = new MutationObserver(paintMobileStatus);
   navStatusObserver.observe(rail.querySelector('.notify-bell'), { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
   paintMobileStatus();
+  homeBadgeSoon(0);
   route();
 }
 

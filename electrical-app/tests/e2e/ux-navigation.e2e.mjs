@@ -66,6 +66,8 @@ try {
   assert.equal(await evaluate("document.querySelector('.rail [data-mod=clients] .nav-label').textContent"), 'Customers');
   assert.ok(await evaluate("document.querySelector('.rail').getBoundingClientRect().width > 200"));
   await shot('desktop-expanded');
+  assert.ok(await evaluate("document.querySelector('.rail .notify-bell').getBoundingClientRect().bottom <= document.querySelector('.rail-destinations').getBoundingClientRect().top + 1"), 'the bell is at the top of the sidebar');
+  assert.ok(await evaluate("document.querySelector('.dash-page .needs-you').getBoundingClientRect().top < document.querySelector('.dash-page .status-card').getBoundingClientRect().top"), 'the dashboard starts with what needs you');
   await click('.rail-collapse');
   assert.ok(await evaluate("document.querySelector('.rail').getBoundingClientRect().width < 80"));
   await page('Page.reload');
@@ -102,6 +104,39 @@ try {
   assert.ok(await evaluate("[...document.querySelectorAll('.tabbar [data-tab]')].every(a=>a.getBoundingClientRect().height>=44 && a.getBoundingClientRect().width>=44)"), '44pt tab targets');
   assert.equal(await evaluate("document.querySelector('.tabbar [aria-current=page]').dataset.tab"), 'more', 'the dashboard is not a tab, so More is selected');
   await shot('phone-owner');
+  // What needs you is the first thing on Today, counted in red, with the same number on the tab.
+  await evaluate("kelbe.store.add('leads', { title: 'Hot tub hookup', contactName: 'Ann', stage: 'new', nextActionAt: '2026-01-05', valueCents: 0 }); kelbe.store.add('jobs', { number: 'J-NOTE', title: 'Garage feeder', status: 'scheduled', crewIds: [kelbe.auth.current().id] }); kelbe.nav('today')");
+  await wait("location.hash === '#/today' && [...document.querySelectorAll('.needs-you [data-attention=danger]')].length > 0");
+  await evaluate("document.querySelector('.needs-you [data-attention-more]')?.click()");
+  await wait("[...document.querySelectorAll('.needs-you .ios-row')].some(r => r.textContent.includes('Follow up: Hot tub hookup'))");
+  assert.ok(await evaluate("document.querySelector('.needs-you').getBoundingClientRect().top < document.querySelector('.status-card.field-shift').getBoundingClientRect().top"), 'needs you is above the time clock');
+  assert.ok(await evaluate("(() => { const [r, g, b] = getComputedStyle(document.querySelector('.needs-you-count')).backgroundColor.match(/\\d+/g).map(Number); const d = getComputedStyle(document.querySelector('.needs-you .notify-dot')).backgroundColor.match(/\\d+/g).map(Number); return r > 150 && g < 90 && b < 90 && d[0] > 150 && d[1] < 90; })()"), 'the number and the marks are red');
+  await wait("!document.querySelector('.tabbar [data-tab=today] .tab-badge').hidden && document.querySelector('.tabbar [data-tab=today] .tab-badge').textContent === document.querySelector('.needs-you-count').textContent");
+  assert.ok(await evaluate("document.querySelector('.main').scrollWidth <= document.querySelector('.main').clientWidth"), 'phone Today fits');
+  await shot('phone-today-all');
+  await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await shot('phone-today-dark');
+  await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await evaluate("document.querySelector('.needs-you [data-attention-more]')?.click()");
+  await shot('phone-today');
+  assert.ok(await evaluate("getComputedStyle(document.querySelector('.today .notify-nav')).display !== 'none'"), 'the bell is in the title bar');
+  await evaluate("document.querySelector('.today .notify-nav').click()");
+  await wait("!!document.querySelector('.sheet .notify-panel')");
+  await shot('phone-bell');
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await wait("!document.querySelector('.sheet:not(.overlay-ghost)')");
+  // Reading a notification takes it off the list and off the number.
+  if (await evaluate("!document.querySelector('.needs-you [data-notification]') && !!document.querySelector('.needs-you [data-attention-more]')")) await evaluate("document.querySelector('.needs-you [data-attention-more]').click()");
+  const note = await evaluate("document.querySelector('.needs-you [data-notification]')?.dataset.notification || null");
+  assert.ok(note, 'an unread notification is on the list');
+  const before = Number(await evaluate("document.querySelector('.needs-you').dataset.needsYou"));
+  await evaluate("document.querySelector('.needs-you [data-notification]').closest('.ios-row-wrap').querySelector('.ios-swipe-btn').click()");
+  await wait(`Number(document.querySelector('.needs-you').dataset.needsYou) === ${before - 1}`);
+  // A follow-up opens its lead.
+  await evaluate("[...document.querySelectorAll('.needs-you .ios-row')].find(r => r.textContent.includes('Hot tub hookup')).click()");
+  await wait("location.hash.startsWith('#/leads?lead=') && !!document.querySelector('.sheet')");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await wait("!document.querySelector('.sheet:not(.overlay-ghost)')");
   await evaluate(`kelbe.nav('jobs/${jobId}')`);
   await wait("!!document.querySelector('[data-job-overview]')");
   assert.equal(await evaluate("document.querySelector('.tabbar [aria-current=page]').dataset.tab"), 'jobs', 'a job keeps the Jobs tab selected');

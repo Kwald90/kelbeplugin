@@ -1,10 +1,16 @@
-/* Dashboard (modules/dashboard.js): status card, Working on, what needs attention, quick actions,
+/* Dashboard (modules/dashboard.js): what needs you, status card, Working on, quick actions,
    the business in rows, then supporting detail behind disclosure rows (docs/ux/flow-guide.md).
    Built from the shared components; this file holds only what is specific. Tokens only. */
 .dash-page .status-card { margin-bottom: var(--s5); }
 .dash-page .focus-picker { margin-bottom: var(--s5); }
-.dash-attention .ios-row-value, .dash-stats .ios-row-value { font-size: var(--fs-subhead); }
-.dash-attention .ios-row-value { color: var(--accent); font-weight: 600; }
+.needs-you .ios-row-value, .dash-stats .ios-row-value { font-size: var(--fs-subhead); }
+/* what needs you (lib/needs-you-ui.js): first on Today and the dashboard, counted in red */
+.needs-you .ios-row-value { color: var(--accent); font-weight: 600; }
+.needs-you .ios-row-title { font-weight: 600; }
+.needs-you .ios-row-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.needs-you .ios-group-header { align-items: center; }
+.needs-you-title { display: inline-flex; align-items: center; gap: var(--s2); }
+.needs-you-count { min-width: 24px; height: 24px; padding: 0 7px; border-radius: var(--r-pill); background: var(--tile-red); color: var(--on-tile); font-size: var(--fs-footnote); line-height: 24px; font-weight: 700; text-align: center; }
 .dash-value-danger { color: var(--danger); font-weight: 600; }
 .dash-muted { color: var(--text-muted); }
 
@@ -40,4 +46,4 @@
 .dash-drawing-sub { font-size: var(--fs-footnote); color: var(--text-muted); }
 .dash-drawing-new { align-items: center; justify-content: center; min-height: 150px; border: 1.5px dashed var(--border-input); background: transparent; color: var(--text-muted); font-weight: 600; }
 /* phones: the row is the action; the "Review ..." label would squeeze the title */
-@media (max-width: 600px) { .dash-attention .ios-row-value { display: none; } }
+@media (max-width: 600px) { .needs-you .ios-row-value { display: none; } }

@@ -1,4 +1,5 @@
-// Notifications: the bell in the rail (unread count, a panel of recent items) and #/notifications
+// Notifications: the bell (top of the rail, and in the title bar of Today and the dashboard on phones:
+// unread count, a panel of recent items) and #/notifications
 // (everything, the daily email setting). Items come from the server (GET /api/v1/notifications:
 // payments, AI suggestions, Facebook leads...) and from this device's records (jobs I'm on, time
 // to approve, expiring permits and licences; lib/notify.js). Derived items' read state is kept per
@@ -109,6 +110,23 @@ export function notifyBell(ui) {
   const off = onNotifications(() => { if (!btn.isConnected && btn.dataset.painted) { off(); return; } paint(); });
   paint();
   start();
+  return btn;
+}
+
+/** The bell for a page's title bar (phones, where the rail is hidden), with the unread number in red. */
+export function notifyNavButton(ui) {
+  const btn = ui.navButton({ icon: BELL, label: 'Notifications', onClick: () => openPanel(ui) });
+  btn.classList.add('notify-nav');
+  btn.setAttribute('aria-haspopup', 'dialog');
+  let seen = false;
+  const paint = () => {
+    const n = unread();
+    btn.querySelector('.notify-count')?.remove();
+    if (n) btn.append(ui.h('span', { class: 'notify-count', 'aria-hidden': 'true' }, n > 99 ? '99+' : String(n)));
+    btn.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+  };
+  const off = onNotifications(() => { if (!btn.isConnected && seen) { off(); return; } seen = btn.isConnected; paint(); });
+  paint();
   return btn;
 }
 

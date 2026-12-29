@@ -19,6 +19,13 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2026-12-29
 
+- **What needs you is first, in red** ([today](modules/today.md), [dashboard](modules/dashboard.md), [notifications](modules/notifications.md)).
+  Today had no notifications at all (a link to the dashboard as its last row; the bell sat under More on phones and at the foot of the
+  sidebar), and unread ones had an amber dot. **Needs you** is now the first thing on Today and on the dashboard: follow-ups that are due,
+  overdue invoices, blocked tasks, time to approve, licences, permits and tickets running out, late tools, then unread notifications. Each
+  has a red mark, the total is in red, and the Today tab shows the same number. A row goes when it is done or read, and nothing is listed
+  twice. The bell is in the title bar on phones and at the top of the sidebar. A follow-up opens its lead. The crew no longer sees each
+  other's expiring tickets. No migration. v0.37.0.
 - **Take a file of supplier invoices out again, whole or in part** ([parts](modules/parts.md)). Someone added the same invoices as Excel and
   as PDF and had no way back. **Files** on Parts & prices lists every file added; open one to remove all of it or only the ticked invoices,
   and to put them back. **Select** does the same on the list. Filed ones have their bill voided; paid, billed on or closed-month ones stay,

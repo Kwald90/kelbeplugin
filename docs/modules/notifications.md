@@ -11,7 +11,8 @@ A person can turn on a morning email of what they have not read. There is no pus
 (APNs, FCM or Web Push) today; see Known gaps.
 
 ## Screens
-- Bell in the rail : unread count (99+ cap) and a sheet with the 20 newest items (`notifyBell()`, `openPanel()`)
+- Bell at the top of the rail, and in the title bar of Today and the dashboard on phones (`notifyNavButton()`) : unread count in red (99+ cap) and a sheet with the 20 newest items (`notifyBell()`, `openPanel()`)
+- Unread ones are also listed under "Needs you" at the top of [Today](today.md) and the [dashboard](dashboard.md) (`electrical-app/js/lib/needs-you-ui.js`). `KIND_TONE` in `lib/notify.js` says which kinds are red.
 - `#/notifications` : All or Unread, grouped New and Earlier, "Mark all read", and the "Daily summary email" switch
 - `#/notifications?filter=unread` : opens on Unread
 - The module is `hidden: true`; the bell is the way in. Items whose link points at a turned-off module are left out.

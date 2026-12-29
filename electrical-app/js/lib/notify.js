@@ -33,6 +33,13 @@ export const KIND_ICON = {
   credit_hold: 'stop', ticket_signed: 'pen', service_draft: 'file-text', billing_cutoff: 'calendar', closeout_due: 'check', holdback_due: 'dollar',
 };
 
+/** How pressing a server notification is, by kind (the server does not say). Red: act on it now. */
+export const KIND_TONE = {
+  prompt_payment: 'danger', credit_hold: 'danger', signature_unverified: 'danger', lead: 'danger', safety: 'danger',
+  gst_due: 'warning', billing_cutoff: 'warning', closeout_due: 'warning', holdback_due: 'warning', service_draft: 'warning', late_posting: 'warning',
+  payroll_reopened: 'warning', materials: 'warning', workplan: 'warning', payment: 'success', ticket_signed: 'success',
+};
+
 /**
  * Items worked out from local records for one person.
  * @param {{ list: Function }} store
@@ -71,7 +78,8 @@ export function deriveNotifications(store, me, now = new Date()) {
   };
   if (can('compliance')) {
     for (const p of store.list('permits', (x) => x.status !== 'closed')) expiring(`permit:${p.id}`, `Permit ${p.number || ''}`.trim(), p.expiryDate, '#/compliance');
-    for (const c of store.list('certifications')) expiring(`cert:${c.id}`, c.name || 'A certification', c.expiry, '#/compliance');
+    // Someone else's ticket is for the office and the foreman to chase (the same rule as lib/attention.js).
+    for (const c of store.list('certifications', (x) => !x.employeeId || x.employeeId === me?.employeeId || me?.manager || can('employees'))) expiring(`cert:${c.id}`, c.name || 'A certification', c.expiry, '#/compliance');
   }
   for (const e of store.list('employees', (x) => x.active !== false && x.licenceExpiry)) {
     if (e.id === me?.employeeId) expiring(`lic:${e.id}`, 'Your licence', e.licenceExpiry, `#/employees/${e.id}`);
@@ -89,7 +97,7 @@ export function deriveNotifications(store, me, now = new Date()) {
  */
 export function mergeNotifications(server = [], derived = [], readKeys = new Set()) {
   const items = [
-    ...server.map((n) => ({ key: `srv:${n.id}`, id: n.id, kind: n.kind, title: n.title, body: n.body || '', link: n.link || null, at: n.createdAt, read: Boolean(n.readAt), server: true })),
+    ...server.map((n) => ({ key: `srv:${n.id}`, id: n.id, kind: n.kind, title: n.title, body: n.body || '', link: n.link || null, tone: KIND_TONE[n.kind] || 'info', at: n.createdAt, read: Boolean(n.readAt), server: true })),
     ...derived.map((d) => ({ ...d, read: readKeys.has(d.key), server: false })),
   ];
   return items.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));

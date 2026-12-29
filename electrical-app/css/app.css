@@ -160,7 +160,11 @@ body.canvas-open .tabbar, .app.canvas-route .tabbar { display: none; }
 .rail-bottom .rail-btn > svg { color: var(--text-muted); }
 .rail-bottom .tip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--text); }
 .rail-bottom .avatar { width: 26px; height: 26px; }
-.rail-bottom .notify-count, .rail-bottom .sync-count { right: auto; left: 26px; top: 2px; }
+.rail-alerts { flex: none; padding-bottom: var(--s1); }
+.rail-alerts .rail-btn > svg { color: var(--text-muted); }
+.rail-alerts .tip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.rail-alerts .notify-count, .rail-bottom .sync-count { right: auto; left: 26px; top: 2px; }
+.rail-alerts .notify-count { background: var(--tile-red); color: var(--on-tile); text-align: center; }
 .rail .rail-btn.locked { padding-right: 26px; }
 .rail .rail-lock { right: 6px; bottom: 12px; }
 :is(.nav-compact, .canvas-route) .rail-head { flex-direction: column; }

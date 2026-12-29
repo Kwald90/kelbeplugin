@@ -5,6 +5,8 @@ The field worker's home: where you are now, the one next action (Clock in, Clock
 ## Purpose
 Electricians and apprentices land here instead of the dashboard (`electrical-app/js/app.js:175`, also on compact screens). A status card on top says where you are ("Working at 1234 · Smith reno · 2 h 14 m") and the big next action sits at the bottom in thumb reach. Below: the day timeline, the job you are working on, your published tasks with Start, Done and Blocked, today's jobs and schedule, field tickets, tomorrow's list and quick actions. Managers can switch to the crew's day. Tasks are progress only: starting one never starts payroll time; the time clock does that (`electrical-app/js/modules/today.js:6-9`). Everything is a store write, so it works offline and syncs later.
 
+**Needs you** comes before all of it (hidden when there is nothing): what to follow up on, marked red, then unread notifications. The Today tab shows the same number.
+
 ## Screens
 - `#/today` : my day (`mine()`, today.js:412)
 - `#/today?view=crew` : the crew's day, managers only (`crew()`, today.js:461; view chosen at today.js:50)
@@ -17,6 +19,7 @@ None of its own: records sync through `/api/v1/sync` (see [sync](sync.md)).
 
 ## Code
 - `electrical-app/js/modules/today.js` : the screen
+- `electrical-app/js/lib/attention.js` : what needs someone (rules, pure); `lib/needs-you-ui.js` draws it here and on the dashboard
 - `electrical-app/js/lib/workplan.js` : task rules (start, block, complete, evidence)
 - `electrical-app/js/lib/shift-tracker.js` : clock in, clock out, travel and arrival flows
 - `electrical-app/js/lib/day-timeline.js` : "Your day" timeline, loaded on demand
@@ -43,7 +46,7 @@ None of its own: records sync through `/api/v1/sync` (see [sync](sync.md)).
 - Server: `workTasks` is `ownRows`; a worker may only record progress on their own published tasks (`server/src/collections.js:119-122`, `server/src/auth/access.js:341-342`).
 
 ## Tests
-- Unit: `workplan.test.mjs`, `shift-tracker.test.mjs`, `field-status.test.mjs`, `auto-day-tracker.test.mjs`
+- Unit: `attention.test.mjs`, `workplan.test.mjs`, `shift-tracker.test.mjs`, `field-status.test.mjs`, `auto-day-tracker.test.mjs`
 - E2E: `workplan.e2e.mjs`, `ux-navigation.e2e.mjs`, `location.e2e.mjs`
 - Server: `workplan.test.js`, `location.test.js`
 

@@ -390,6 +390,9 @@ export default {
     }, statusEl, seg, body, ui.actionBar({ label: 'Add lead', icon: 'plus', onClick: add })));
     draw();
     if (ctx.query.new) openLeadSheet(ctx, null, { prefill: { clientId: ctx.query.clientId || null } });
+    // A follow-up tapped on Today opens its lead.
+    const asked = ctx.query.lead ? store.get('leads', ctx.query.lead) : null;
+    if (asked) openLeadSheet(ctx, asked);
     return store.on('*', (e) => { if (['leads', 'clients', 'enrolments', 'settings'].includes(e.coll)) draw(); });
   },
 };

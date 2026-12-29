@@ -1,4 +1,5 @@
-// Today (#/today): the home. One status card on top says where you are right now ("Working at
+// Today (#/today): the home. What needs you comes first, marked red (lib/needs-you-ui.js: follow-ups,
+// overdue work, unread notifications). Then one status card says where you are right now ("Working at
 // 1234 · Smith reno · 2 h 14 m") and the one big next action sits at the bottom in thumb reach
 // (Clock in, Clock out, Arrived). Below it: the day timeline (lib/day-timeline.js, when present),
 // the job you are working on, your tasks for today with Start / Done / Blocked, today's jobs and
@@ -17,6 +18,8 @@ import { activeCostCodes, costCodeLabel } from '../lib/cost-codes.js';
 import { WHEEL, wheelPrefs, orderWheelByUse, addedShortcuts } from '../lib/wheel.js';
 import { hrefModule } from '../lib/modules.js';
 import * as tracker from '../lib/shift-tracker.js';
+import { needsYouSection } from '../lib/needs-you-ui.js';
+import { notifyNavButton } from './notifications.js';
 
 // Clipboard with a check (24px grid, stroke): the module icon for Today.
 export const ICON_TODAY = '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>';
@@ -51,6 +54,7 @@ export default {
     const open = new Set(); // expanded task cards
     let clockJob = null; // the job picked for the next clock-in ('' = no job), null = suggest one
     const host = h('div', { class: 'field-day today' });
+    const needs = needsYouSection(ctx); // built once; it repaints itself
     const available = (id) => auth.can(id) && (!ctx.on || ctx.on(id));
     const canTime = available('time');
     const canJobs = available('jobs');
@@ -426,8 +430,10 @@ export default {
       status.classList.add('field-shift');
       const timeline = h('section', { class: 'today-timeline', hidden: true, 'aria-label': 'Your day so far', dataset: { slot: 'day-timeline' } });
       mountDayTimeline(ctx, timeline, day);
+      needs.paint();
       return [
         syncNotice(),
+        needs.el,
         status,
         // ---- automatic day timeline: filled by js/lib/day-timeline.js renderDayTimeline(ctx, host, { date }) once it exists ----
         timeline,
@@ -452,7 +458,7 @@ export default {
           nextTasks.map((t) => ui.listRow({ icon: ICON_TODAY, tone: 'gray', title: t.title || 'Task', subtitle: [jobById.get(t.jobId)?.number, t.estHours ? `${t.estHours} h` : null].filter(Boolean).join(' · ') || null }))),
         quick(),
         manager && auth.can('dashboard') ? ui.listGroup({ header: 'Office' },
-          ui.listRow({ icon: 'home', tone: 'amber', title: 'Company dashboard', subtitle: 'Attention items, money and the crew at a glance', href: '#/dashboard' }),
+          ui.listRow({ icon: 'home', tone: 'amber', title: 'Company dashboard', subtitle: 'Money, jobs and the crew at a glance', href: '#/dashboard' }),
           auth.can('workplan') ? ui.listRow({ icon: 'calendar', tone: 'blue', title: 'Work plans', href: '#/workplan' }) : null) : null,
         action ? ui.actionBar(action) : null,
       ];
@@ -492,7 +498,7 @@ export default {
         title: view === 'crew' ? "Crew's day" : 'Today',
         subtitle,
         className: 'is-reading',
-        trailing: [manager && auth.can('workplan') ? ui.navButton({ icon: 'calendar', label: 'Work plans', href: '#/workplan' }) : null].filter(Boolean),
+        trailing: [auth.can('dashboard') ? notifyNavButton(ui) : null, manager && auth.can('workplan') ? ui.navButton({ icon: 'calendar', label: 'Work plans', href: '#/workplan' }) : null].filter(Boolean),
       },
       seg,
       view === 'crew' ? crew() : mine()));
@@ -535,7 +541,7 @@ export default {
     addEventListener('ft:jobfocus', onFocus);
     const onHome = (e) => { if ((e.detail?.scope || 'wheel') === 'home') later(); };
     addEventListener('ft:wheel-changed', onHome);
-    return () => { clearTimeout(pending); clearTimeout(arrivedTimer); offs.forEach((f) => f()); removeEventListener('ft:jobfocus', onFocus); removeEventListener('ft:wheel-changed', onHome); };
+    return () => { needs.destroy(); clearTimeout(pending); clearTimeout(arrivedTimer); offs.forEach((f) => f()); removeEventListener('ft:jobfocus', onFocus); removeEventListener('ft:wheel-changed', onHome); };
   },
 };
 

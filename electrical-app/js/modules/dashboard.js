@@ -1,24 +1,24 @@
 // S11 Dashboard: today at a glance, plus every alert the other modules raise.
-// Apple-style flow (docs/ux/flow-guide.md): one status card on top (your clock and the day's read),
-// Working on, what needs attention as an inset list, quick actions, the business in rows, and the
+// Apple-style flow (docs/ux/flow-guide.md): what needs you first, marked red (lib/needs-you-ui.js), one
+// status card (your clock and the day's read), Working on, quick actions, the business in rows, and the
 // supporting detail (who is on site, crew progress, drawings, activity) behind disclosure rows.
 // New quote is the one big action, in the action bar.
 import { invoiceShown, moneyFormatter } from '../lib/money.js';
 import { onboardingCard } from './onboarding.js';
 import { workplanTiles } from './workplan.js';
 import { weekHoursTile } from './time.js';
-import { moduleOn, switchOn, hrefModule } from '../lib/modules.js';
+import { moduleOn, hrefModule } from '../lib/modules.js';
 import { WHEEL, wheelPrefs, orderWheelByUse, addedShortcuts } from '../lib/wheel.js';
 import { noteUse } from '../lib/usage-rank.js';
-import { isShort } from '../lib/shelf.js';
-import { toolAlerts, toolPath, toolTitle } from '../lib/toolbox.js';
+import { needsYouSection } from '../lib/needs-you-ui.js';
+import { notifyNavButton } from './notifications.js';
 import { jobFocus, onJobFocus, jobLabel } from '../lib/job-focus.js';
 import { workingOnPicker } from '../lib/job-focus-ui.js';
 import { renderWheelEditor } from '../lib/wheel-editor.js';
 import { MODULES } from './index.js';
 import { unbilledAcrossJobs } from '../lib/tm.js';
 import { tmSources } from './jobs.js';
-import { dashboardActions, dashboardRouteAllowed } from '../lib/dashboard-actions.js';
+import { dashboardRouteAllowed } from '../lib/dashboard-actions.js';
 import { readyToBill } from '../lib/receivables.js';
 
 /**
@@ -37,8 +37,7 @@ function varianceCount(costing, store) {
   return n;
 }
 
-// Tile colours: attention rows by tone, quick actions by shortcut (the same as Today).
-const TONE_TILE = { danger: 'red', warning: 'orange', accent: 'amber', info: 'blue' };
+// Tile colours for the quick actions, by shortcut (the same as Today).
 const QUICK_TONE = { clock: 'amber', draw: 'orange', lead: 'blue', quote: 'blue', job: 'orange', material: 'teal', receipt: 'green', invoice: 'green', calc: 'gray', sops: 'purple' };
 
 export default {
@@ -63,6 +62,7 @@ export default {
     // "Working on": built once (one focus listener for the screen's life); it repaints itself on a
     // focus change and each draw refreshes its job list.
     const picker = workingOnPicker(ctx);
+    const attention = needsYouSection(ctx, { billing: true, limit: 5, whenEmpty: 'row' });
 
     const draw = () => {
       const keep = root.closest?.('.main')?.scrollTop;
@@ -149,78 +149,8 @@ export default {
         });
       }), ui.listRow({ icon: 'calendar', tone: 'red', title: 'Open the schedule', href: '#/schedule' }));
 
-      // ---- alerts ----
-      const alerts = [];
-      const add = (tone, iconName, text, href) => alerts.push({ tone, iconName, text, href });
-
-      for (const e of store.list('employees', (x) => x.active !== false && x.licenceExpiry)) {
-        const d = ui.daysUntil(e.licenceExpiry);
-        if (d < 0) add('danger', 'id-card', `${e.name}'s licence expired ${-d} days ago`, `#/employees/${e.id}`);
-        else if (d <= 30) add('warning', 'id-card', `${e.name}'s licence expires in ${d} days`, `#/employees/${e.id}`);
-      }
-      for (const c of store.list('certifications')) {
-        const d = ui.daysUntil(c.expiry);
-        const who = c.employeeId ? empById.get(c.employeeId)?.name + ': ' : '';
-        if (d < 0) add('danger', 'shield-check', `${who}${c.name} expired`, '#/compliance');
-        else if (d <= 30) add('warning', 'shield-check', `${who}${c.name} expires in ${d} days`, '#/compliance');
-      }
-      for (const ins of store.list('inspections', (x) => x.result === 'scheduled' && ui.daysUntil(x.date) >= 0 && ui.daysUntil(x.date) <= 7)) {
-        const j = jobById.get(ins.jobId);
-        add('info', 'calendar', `${ins.type} inspection ${ui.daysUntil(ins.date) === 0 ? 'today' : 'on ' + ui.fmtDate(ins.date)}${j ? ' · ' + j.title : ''}`, '#/compliance');
-      }
-      for (const l of openLeads.filter((x) => x.nextActionAt && ui.daysUntil(x.nextActionAt) <= 0)) {
-        add('accent', 'funnel', `Follow up: ${l.title} (${l.contactName || 'lead'})`, '#/leads');
-      }
-      for (const it of switchOn(settings, 'inventory') && !moduleOn(settings, 'shelf') ? store.list('items', (x) => x.reorderPoint > 0) : []) {
-        const total = Object.values(it.stock || {}).reduce((s, q) => s + (Number(q) || 0), 0);
-        if (total < it.reorderPoint) add('warning', 'box', `Low stock: ${it.name} (${total} ${it.unit})`, '#/inventory');
-      }
-      if (moduleOn(settings, 'shelf')) {
-        const n = store.count('items', (x) => !x.archived && !x.mergedInto && isShort(x));
-        if (n) add('warning', 'layers', n === 1 ? 'One item on the shelf is low' : `${n} items on the shelf are low`, '#/shelf/list');
-      }
-      if (moduleOn(settings, 'toolbox')) {
-        const t = toolAlerts(store.list('tools', null, { omit: ['photos'] }), ui.today());
-        if (t.overdue.length) add('warning', 'wrench', t.overdue.length === 1 ? `${toolTitle(t.overdue[0])} was due back ${ui.fmtDate(t.overdue[0].dueBack)}` : `${t.overdue.length} tools are late coming back`, t.overdue.length === 1 ? toolPath(t.overdue[0].id) : '#/toolbox');
-        for (const x of auth.isManager() ? t.warranty.slice(0, 3) : []) add('info', 'wrench', `${toolTitle(x)}: warranty ends ${ui.fmtDate(x.warrantyEnd)}`, toolPath(x.id));
-      }
-      // Company set-up that invoices and the code book depend on.
-      if (auth.can('settings')) {
-        const co = settings.company || {};
-        if (!co.province) add('warning', 'settings', 'Set your province: it picks the code amendments, permit authority and sales tax', '#/settings');
-        else if (!co.gstHstNo && store.count('invoices') > 0) add('info', 'settings', 'Add your GST/HST number in Settings so it prints on invoices', '#/settings');
-      }
-      const queued = store.count('outbox', (o) => o.status === 'queued');
-      if (queued) add('info', 'send', `${queued} follow-up message${queued > 1 ? 's' : ''} waiting in the outbox`, '#/sequences');
-      // Material requests: what the office still has to order.
-      if (auth.isManager()) {
-        const waiting = store.count('materialRequests', (r) => (r.status || 'requested') === 'requested');
-        const toOrder = store.count('materialRequests', (r) => r.status === 'sent');
-        if (toOrder) add('accent', 'truck', `${toOrder} material request${toOrder === 1 ? '' : 's'} to order`, '#/materials');
-        else if (waiting) add('info', 'truck', `${waiting} material request${waiting === 1 ? '' : 's'} going to the office at the next send`, '#/materials');
-      }
-      const toneOrder = { danger: 0, warning: 1, accent: 2, info: 3 };
-      // Alerts about turned-off modules are left out (Settings → Modules).
-      alerts.splice(0, alerts.length, ...alerts.filter((a) => allowed(a.href)));
-      alerts.sort((a, b) => toneOrder[a.tone] - toneOrder[b.tone]);
-      const priorities = dashboardActions({ settings, can: (p) => auth.can(p), seesMoney: moneyVisible, day, jobs,
-        estimates: allowed('#/estimates') ? store.list('estimates') : [],
-        schedule: allowed('#/schedule') ? store.list('schedule') : [],
-        tasks: allowed('#/workplan') ? store.list('workTasks', null, { omit: ['photos'] }) : [],
-        overdue: overdue.map((i) => ({ ...i, balanceCents: shown.get(i.id).balanceCents })),
-        tmSources: moneyVisible && allowed('#/invoices') ? { ...tmSources(store), dayOf: ui.localDay } : {}, money });
-      const attentionRows = [...priorities, ...alerts.map((a) => ({ ...a, title: a.text, action: 'Review' }))]
-        .sort((a, b) => toneOrder[a.tone] - toneOrder[b.tone]);
-      const actionRow = (a) => ui.listRow({ icon: a.iconName, tone: TONE_TILE[a.tone] || 'gray', title: a.title, subtitle: a.detail || null, value: a.action, href: a.href, multiline: true, dataset: { attention: a.tone } });
-      const showAll = expanded.has('attention');
-      const attention = ui.listGroup({ header: 'Needs attention', className: 'prominent dash-attention',
-        footer: attentionRows.length ? 'Keep work moving: review a blocker, plan the next visit, or follow up.' : null },
-      attentionRows.length ? [
-        (showAll ? attentionRows : attentionRows.slice(0, 5)).map(actionRow),
-        attentionRows.length > 5 ? ui.listRow({ icon: showAll ? 'chevron-up' : 'chevron-down', tone: 'gray', chevron: false, dataset: { attentionMore: '1' },
-          title: showAll ? 'Show fewer' : `Show ${attentionRows.length - 5} more item${attentionRows.length - 5 === 1 ? '' : 's'}`,
-          onClick: () => { if (showAll) expanded.delete('attention'); else expanded.add('attention'); draw(); } }) : null,
-      ] : ui.listRow({ icon: 'check', tone: 'green', title: "You're up to date", subtitle: 'No action items in the modules you can access.', multiline: true }));
+      // ---- what needs you (lib/attention.js) ----
+      const needs = attention.paint().count;
 
       // ---- recent drawings ----
       const drawings = store.list('drawings', (d) => !focus || d.jobId === focus, { omit: ['underlay', 'strokes', 'texts', 'rooms'] }).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 4);
@@ -245,7 +175,6 @@ export default {
       const hours = allowed('#/time') ? weekHoursTile(ctx) : null;
 
       // ---- the status card: your clock and a one-line read on the day ----
-      const needs = attentionRows.length;
       const bits = [];
       if (needs) bits.push(`${needs} thing${needs === 1 ? '' : 's'} need${needs === 1 ? 's' : ''} you`);
       if (active.length) bits.push(`${active.length} job${active.length === 1 ? '' : 's'} on the go`);
@@ -269,10 +198,11 @@ export default {
         title: 'Dashboard',
         subtitle: [new Date().toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' }), settings.company?.name].filter(Boolean).join(' · '),
         className: 'is-reading dash-page',
+        trailing: [notifyNavButton(ui)],
       },
+      attention.el,
       status,
       picker,
-      attention,
       quickGrid,
       overview.length ? ui.listGroup({ header: 'Business overview', className: 'prominent dash-stats' }, overview) : null,
       onboardingCard(ctx),
@@ -292,6 +222,6 @@ export default {
     const onWheel = (e) => { if ((e.detail?.scope || 'wheel') !== 'home') return; clearTimeout(pending); pending = setTimeout(draw, 50); };
     addEventListener('ft:wheel-changed', onWheel);
     const offFocus = onJobFocus(() => { clearTimeout(pending); pending = setTimeout(draw, 50); });
-    return () => { clearTimeout(pending); off(); offFocus(); removeEventListener('ft:wheel-changed', onWheel); };
+    return () => { attention.destroy(); clearTimeout(pending); off(); offFocus(); removeEventListener('ft:wheel-changed', onWheel); };
   },
 };
