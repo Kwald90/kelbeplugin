@@ -24,6 +24,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   the phone is being tracked. With no flat surface it uses the LiDAR distance, then the rest of a known wall, then the details it is
   tracking (the last two are marked rough). New: a **Light** button, plain help after 7 seconds, **Start over** and **Type the length**. No
   point can be added while the phone has lost its own position. No migration. v0.37.1. Open: try it on a real phone; the Simulator has no AR.
+  Live in production 2026-12-29 (`b3127bb54`), exposure gate passed on every host. TestFlight 1.0 (20261230.409).
 - **What needs you is first, in red** ([today](modules/today.md), [dashboard](modules/dashboard.md), [notifications](modules/notifications.md)).
   Today had no notifications at all (a link to the dashboard as its last row; the bell sat under More on phones and at the foot of the
   sidebar), and unread ones had an amber dot. **Needs you** is now the first thing on Today and on the dashboard: follow-ups that are due,
