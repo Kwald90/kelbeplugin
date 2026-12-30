@@ -17,6 +17,7 @@ const PORT = process.argv[3] || '8793';
 const PROFILE = process.argv[4] || join(mkdtempSync(join(tmpdir(), 'fishtape-wrvideo-')), 'profile');
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const CDP_PORT = Number(PORT) + 1000;
+const SLOW = Number(process.env.E2E_SLOW) || 1; // a busy computer needs longer waits
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, info = '') => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' :: ' + info : ''}`); };
@@ -32,7 +33,7 @@ let ws, seq = 0;
 const pending = new Map();
 const pageErrors = [];
 async function connect() {
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 50 * SLOW; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
       const page = list.find((t) => t.type === 'page');
@@ -58,6 +59,7 @@ async function ev(expr) {
 }
 async function waitFor(expr, ms = 10000) {
   const t0 = Date.now();
+  ms *= SLOW;
   while (Date.now() - t0 < ms) { try { if (await ev(expr)) return true; } catch {} await sleep(100); }
   throw new Error('timeout waiting for ' + expr);
 }
@@ -72,7 +74,7 @@ const clickText = (sel, re) => ev(`(() => { const b = [...document.querySelector
 try {
   await connect();
   await send('Runtime.enable');
-  for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/index.html`)).ok) break; } catch {} await sleep(200); }
+  for (let i = 0; i < 50 * SLOW; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/index.html`)).ok) break; } catch {} await sleep(200); }
   await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
   await waitFor(`[...document.querySelectorAll('button')].some((b) => /Try the demo/.test(b.textContent))`);
   await ev(`localStorage.setItem('ft.units', 'metric')`);
@@ -255,6 +257,29 @@ try {
   await clickText('.dialog button', /^Delete$/);
   await sleep(800);
   check('deleting the run deletes its videos on this device', await ev(`(async () => { const B = await import('/js/lib/local-blobs.js'); for (const id of ${JSON.stringify(localIds)}) if (await B.getBlob(id)) return false; return true; })()`));
+  // the iPhone's AR tape finds no surface and "Type the length" is tapped: the run gets a length to type
+  await ev(`(async () => {
+    localStorage.setItem('ft.wireruns.arTipsSeen', '1');
+    globalThis.arCalls = [];
+    globalThis.Capacitor = { Plugins: { FishtapeMeasure: { isAvailable: async () => ({ available: true }),
+      measurePath: async (o) => { arCalls.push(o); throw Object.assign(new Error('cancelled'), { code: 'cancelled', data: arCalls.length === 1 ? { next: 'type' } : undefined }); } } } };
+    await (await import('/js/lib/ar-measure.js')).getArSupport({ refresh: true });
+    location.hash = '#/wireruns/' + ${JSON.stringify(ids.runA)};
+  })()`);
+  await waitFor(`/AR ready/.test(document.querySelector('.wr-ar-note')?.textContent || '')`);
+  const segCount = `kelbe.store.get('wireRuns', ${JSON.stringify(ids.runA)}).segments.length`;
+  const segsBefore = await ev(segCount);
+  const tapAr = () => ev(`(() => { const b = [...document.querySelectorAll('button')].find((x) => /AR tape/.test(x.textContent) && x.offsetParent); b.click(); return b.textContent; })()`);
+  await tapAr();
+  await waitFor(`${segCount} === ${segsBefore + 1}`);
+  const typed = await ev(`({ source: kelbe.store.get('wireRuns', ${JSON.stringify(ids.runA)}).segments.at(-1).source, focus: document.activeElement?.classList.contains('wr-len') || !!document.activeElement?.closest('.wr-seg-len'), typing: arCalls[0].typing })`);
+  check('no surface found: "Type the length" adds a length to type, ready for typing', typed.source === 'manual' && typed.focus && typed.typing === true, JSON.stringify(typed));
+  await shot('ar-type-length');
+  await tapAr();
+  await waitFor(`arCalls.length === 2`);
+  await sleep(300);
+  check('a plain Cancel in the AR tape adds nothing', await ev(segCount) === segsBefore + 1);
+
   check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {
   check('run', false, err.stack);
