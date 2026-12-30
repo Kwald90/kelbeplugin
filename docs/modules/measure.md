@@ -8,7 +8,7 @@ A standalone AR tape measure. A length is the distance along the tapped points; 
 ## Screens
 - `#/measure` : saved measurements grouped by job, newest first, with search (shown at 6 or more) and three actions: measure a length, measure an area, type a length in
 - No sub-routes. Saving, editing and deleting happen in a sheet over the list.
-- When AR is not available, a dialog explains what is needed and offers "Type a length".
+- When AR is not available, a dialog explains what is needed and offers "Type a length". When the iPhone's AR screen can't find a surface it offers "Type the length", which opens the same sheet (lengths only).
 
 ## Server routes/API
 None of its own: records sync through `/api/v1/sync/push` and `/api/v1/sync/pull` (see [sync](sync.md)). Generic record routes `/api/v1/measurements` also exist (`server/src/routes/v1/records.js:35`). The AR session runs on the device; the module records no video (unlike [wireruns](wireruns.md)).

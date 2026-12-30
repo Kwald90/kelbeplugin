@@ -343,8 +343,8 @@ function renderEditor(root, ctx, id) {
   function startAr() {
     // measurePath must start inside the tap handler: WebXR needs the user's gesture.
     const record = recordPref();
-    measurePath({ units, record }).then(afterAr).catch((e) => {
-      if (isCancelled(e)) return;
+    measurePath({ units, record, typing: true }).then(afterAr).catch((e) => {
+      if (isCancelled(e)) { if (e.next === 'type' && alive) addManual(); return; }
       console.error(e);
       ui.toast(e?.message || 'AR measuring stopped', 'error', 4500);
     });

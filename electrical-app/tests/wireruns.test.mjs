@@ -337,6 +337,35 @@ test('cancel is recognised however the back end reports it', () => {
   assert.ok(!AR.isCancelled(new Error('camera denied')));
 });
 
+test('the native tape can hand over to a typed length, only where the screen asked for it', async () => {
+  const calls = [];
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let answer;
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: { Capacitor: { Plugins: { FishtapeMeasure: {
+    isAvailable: async () => ({ available: true }),
+    measurePath: async (o) => { calls.push(o); throw answer; },
+  } } } } });
+  const cancelWith = (data) => Object.assign(new Error('cancelled'), { code: 'cancelled', data });
+  const run = (opts) => AR.measurePath(opts).then(() => assert.fail('should reject'), (e) => e);
+  try {
+    assert.equal((await AR.getArSupport({ refresh: true })).mode, 'native');
+    answer = cancelWith({ next: 'type' });
+    let e = await run({ typing: true });
+    assert.ok(AR.isCancelled(e)); assert.equal(e.next, 'type'); assert.equal(calls.at(-1).typing, true);
+    e = await run({});
+    assert.ok(AR.isCancelled(e)); assert.equal(e.next, undefined); assert.equal(calls.at(-1).typing, false);
+    answer = cancelWith(undefined); // a plain Cancel, and every build before this one
+    e = await run({ typing: true });
+    assert.ok(AR.isCancelled(e)); assert.equal(e.next, undefined);
+    answer = Object.assign(new Error('AR stopped'), { code: 'ar_failed' });
+    e = await run({ typing: true });
+    assert.equal(e.message, 'AR stopped');
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'window', before); else delete globalThis.window;
+    await AR.getArSupport({ refresh: true });
+  }
+});
+
 test('no AR in Node: support says none with a reason', async () => {
   const s = await AR.getArSupport({ refresh: true });
   assert.equal(s.mode, 'none');

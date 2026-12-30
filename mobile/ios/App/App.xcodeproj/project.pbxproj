@@ -20,6 +20,7 @@
 		F15A7A9E0000000000000001 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000011 /* MainViewController.swift */; };
 		F15A7A9E0000000000000002 /* FishtapeMeasurePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000012 /* FishtapeMeasurePlugin.swift */; };
 		F15A7A9E0000000000000003 /* MeasureViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000013 /* MeasureViewController.swift */; };
+		F15A7A9E00000000000000A4 /* MeasureAim.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E00000000000000B4 /* MeasureAim.swift */; };
 		F15A7A9E0000000000000004 /* MeasureFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000014 /* MeasureFormat.swift */; };
 		F15A7A9E0000000000000005 /* FishtapeKeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000015 /* FishtapeKeychainPlugin.swift */; };
 		F15A7A9E0000000000000006 /* FishtapePrintPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A7A9E0000000000000016 /* FishtapePrintPlugin.swift */; };
@@ -46,6 +47,7 @@
 		F15A7A9E0000000000000011 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		F15A7A9E0000000000000012 /* FishtapeMeasurePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapeMeasurePlugin.swift; sourceTree = "<group>"; };
 		F15A7A9E0000000000000013 /* MeasureViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasureViewController.swift; sourceTree = "<group>"; };
+		F15A7A9E00000000000000B4 /* MeasureAim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasureAim.swift; sourceTree = "<group>"; };
 		F15A7A9E0000000000000014 /* MeasureFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasureFormat.swift; sourceTree = "<group>"; };
 		F15A7A9E0000000000000015 /* FishtapeKeychainPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapeKeychainPlugin.swift; sourceTree = "<group>"; };
 		F15A7A9E0000000000000016 /* FishtapePrintPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishtapePrintPlugin.swift; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 			children = (
 				F15A7A9E0000000000000012 /* FishtapeMeasurePlugin.swift */,
 				F15A7A9E0000000000000013 /* MeasureViewController.swift */,
+				F15A7A9E00000000000000B4 /* MeasureAim.swift */,
 				F15A7A9E0000000000000014 /* MeasureFormat.swift */,
 			);
 			path = FishtapeMeasure;
@@ -216,6 +219,7 @@
 				F15A7A9E0000000000000001 /* MainViewController.swift in Sources */,
 				F15A7A9E0000000000000002 /* FishtapeMeasurePlugin.swift in Sources */,
 				F15A7A9E0000000000000003 /* MeasureViewController.swift in Sources */,
+				F15A7A9E00000000000000A4 /* MeasureAim.swift in Sources */,
 				F15A7A9E0000000000000004 /* MeasureFormat.swift in Sources */,
 				F15A7A9E0000000000000005 /* FishtapeKeychainPlugin.swift in Sources */,
 				F15A7A9E0000000000000006 /* FishtapePrintPlugin.swift in Sources */,

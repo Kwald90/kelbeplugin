@@ -41,6 +41,7 @@ mobile/
     FishtapeMeasure/
       FishtapeMeasurePlugin.swift   the plugin: isAvailable(), measurePath()
       MeasureViewController.swift   the full-screen AR view
+      MeasureAim.swift              where the dot lands when there is no plane (plain maths, tested on the Mac)
       MeasureFormat.swift           metric / feet-inches labels, same rules as js/lib/units.js
     Plugins/
       FishtapeKeychainPlugin.swift  get/set/remove the session and device tokens
@@ -160,10 +161,19 @@ measurePath({ units: 'metric' | 'imperial' }): Promise<{
 What the AR screen does:
 
 - Full-screen `ARSCNView`, `ARWorldTrackingConfiguration` with horizontal and vertical plane
-  detection. On LiDAR devices it also turns on scene reconstruction (`.mesh`), so raycasts land on
-  plain drywall.
-- ARKit's coaching overlay runs until a surface is found; the measuring controls hide while it shows
-  (Cancel stays).
+  detection. On LiDAR devices it also turns on scene reconstruction (`.mesh`) and scene depth.
+- ARKit's coaching overlay runs once, until the phone is being tracked or for 6 seconds; the measuring
+  controls hide while it shows (Cancel and Light stay). It used to wait for a flat surface, which locked
+  people out in a shop with dark steel walls (fixed in v0.37.1).
+- When no plane is under the dot it tries, in order: the LiDAR distance itself (sure readings that agree),
+  the rest of a wall it has partly seen (up to 1 m past), then at least four tracked details close around
+  the dot. The last two are rough: the dot turns yellow and the status line says to check with a tape. The
+  maths is in `MeasureAim.swift`; `mobile/scripts/measure-aim-test.sh` checks it on the Mac before every
+  TestFlight build.
+- No point can be added while the phone's own position is lost, because the length would be wrong.
+- **Light** (under Cancel) turns the phone's light on at half strength; the status line suggests it when it
+  is dark. After 7 seconds without a surface it says what to aim at and offers **Start over** and, before
+  the first point, **Type the length** (rejects with `'cancelled'` and `data.next` = `'type'`).
 - A centre dot raycasts every frame to detected planes and estimated planes (LiDAR devices try
   estimated planes first because they follow the mesh). A ring lies flat on the surface under it; the
   2D dot is dashed while nothing is under it.
@@ -418,9 +428,10 @@ Other review points:
 
 ## Known limits and follow-ups
 
-- **AR is untested on hardware.** It compiles for device and the Simulator, and `isAvailable()`
-  returns false in the Simulator without crashing, but the AR screen itself (tracking, raycasts,
-  labels, snapshot, permission prompt) needs a run on a real iPhone or iPad. Accuracy numbers in
+- **AR has had one real try.** On 2026-12-29 it opened on a real iPhone in a smithy but never found a flat
+  surface, so nothing could be measured. v0.37.1 answers that and has not been tried on a phone yet:
+  the Simulator has no AR. Tracking, the fallbacks, the light, labels and snapshot need a run on a
+  phone with LiDAR and one without. Accuracy numbers in
   `docs/field/wire-runs.md` are still marked VERIFY.
 - **Status bar colour.** It follows the system light/dark setting. If someone picks the dark theme
   in Fishtape while the phone is in light mode, the status bar text stays dark. The fix is a call to

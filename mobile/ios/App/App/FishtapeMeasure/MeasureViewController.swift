@@ -7,6 +7,8 @@ import UIKit
 enum MeasureOutcome {
     case done([String: Any])
     case cancelled
+    /// Backed out to type the length by hand.
+    case typeInstead
     case failed(message: String, code: String)
 }
 
@@ -21,7 +23,10 @@ private enum Palette {
 /// adds a point too.
 ///
 /// Points are raycast from the screen centre: detected planes and estimated planes, and on LiDAR
-/// devices the reconstructed mesh, so plain drywall works better there.
+/// devices the reconstructed mesh. A shop full of dark steel often has no plane ARKit will admit to, so
+/// after those come the LiDAR distance itself, a wall it already knows, and the details it is tracking
+/// (findSurface, MeasureAim). Nothing waits for a plane: the controls come up as soon as the phone is
+/// being tracked, there is a light, and when nothing works the screen says so and offers a way on.
 ///
 /// With `record`, the camera feed is recorded to an MP4 while measuring (ARVideoRecorder below) and
 /// the moment each point is added is kept, so the wire run can play the video back and jump to each
@@ -31,6 +36,7 @@ final class MeasureViewController: UIViewController {
 
     private let units: MeasureUnits
     private let recorder: ARVideoRecorder?
+    private let typing: Bool
     /// ms into the recording when each point in `points` was added (kept in step with `points`).
     private var pointTimes: [Int] = []
     private var saving = false
@@ -44,6 +50,11 @@ final class MeasureViewController: UIViewController {
     private let reticleNode = MeasureViewController.makeReticle()
     private let liveNode = MeasureViewController.makeLine(color: .white, radius: 0.001)
     private var aim: SIMD3<Float>?
+    /// The dot is on tracked details or past the seen part of a wall: usable, but check it with a tape.
+    private var aimIsRough = false
+    private var lastAimAt = Date()
+    private var isDark = false
+    private var stuck = false
 
     // state
     private var started = false
@@ -51,6 +62,10 @@ final class MeasureViewController: UIViewController {
     private var interrupted = false
     private var trackingNote: String?
     private var hint: (text: String, until: Date)?
+    private var torchOn = false
+    /// How long without a surface before the screen offers help, and how long ARKit's intro may run.
+    private static let stuckAfter: TimeInterval = 7
+    private static let introAtMost: TimeInterval = 6
     private var compactLayout: Bool?
 
     // overlay
@@ -68,6 +83,10 @@ final class MeasureViewController: UIViewController {
     private let undoButton = UIButton(type: .system)
     private let addButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
+    private let lightButton = UIButton(type: .system)
+    private let restartButton = UIButton(type: .system)
+    private let typeButton = UIButton(type: .system)
+    private let help = UIStackView()
     private let controls = UIStackView()
     private let secondary = UIStackView()
     private var regularConstraints: [NSLayoutConstraint] = []
@@ -75,8 +94,9 @@ final class MeasureViewController: UIViewController {
     private let impact = UIImpactFeedbackGenerator(style: .medium)
     private let notice = UINotificationFeedbackGenerator()
 
-    init(units: MeasureUnits, record: Bool = false) {
+    init(units: MeasureUnits, record: Bool = false, typing: Bool = false) {
         self.units = units
+        self.typing = typing
         self.recorder = record ? ARVideoRecorder() : nil
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -120,7 +140,8 @@ final class MeasureViewController: UIViewController {
         ])
 
         coaching.session = sceneView.session
-        coaching.goal = .anyPlane
+        // Only until the phone is being tracked. Waiting for a plane locks people out where there is none.
+        coaching.goal = .tracking
         coaching.activatesAutomatically = true
         coaching.delegate = self
         fill(coaching)
@@ -156,6 +177,7 @@ final class MeasureViewController: UIViewController {
         super.viewWillDisappear(animated)
         if isBeingDismissed {
             UIApplication.shared.isIdleTimerDisabled = false
+            setTorch(false)
             sceneView.session.pause()
             if !finished {
                 recorder?.cancel()
@@ -178,6 +200,7 @@ final class MeasureViewController: UIViewController {
         NSLayoutConstraint.deactivate(compact ? regularConstraints : compactConstraints)
         NSLayoutConstraint.activate(compact ? compactConstraints : regularConstraints)
         secondary.axis = compact ? .vertical : .horizontal
+        help.axis = compact ? .vertical : .horizontal
     }
 
     private func startSession(reset: Bool) {
@@ -187,7 +210,23 @@ final class MeasureViewController: UIViewController {
             // LiDAR iPhones and iPads: estimated-plane raycasts follow the reconstructed mesh.
             config.sceneReconstruction = .mesh
         }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            // The LiDAR's own distances: they work in the dark and on bare walls.
+            config.frameSemantics.insert(.sceneDepth)
+        }
         sceneView.session.run(config, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
+        lastAimAt = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.introAtMost) { [weak self] in
+            self?.endIntro()
+        }
+    }
+
+    /// ARKit's "move your phone" intro has had its turn. From here the status line does the talking.
+    private func endIntro() {
+        coaching.activatesAutomatically = false
+        if coaching.isActive {
+            coaching.setActive(false, animated: true)
+        }
     }
 
     private static var hasLiDAR: Bool {
@@ -267,6 +306,24 @@ final class MeasureViewController: UIViewController {
         secondary.distribution = .fillEqually
         secondary.spacing = 12
 
+        // Shown when no surface has turned up for a while.
+        style(restartButton, title: "Start over", symbol: "arrow.clockwise", background: Palette.scrim, foreground: .white, size: 16)
+        style(typeButton, title: "Type the length", symbol: "keyboard", background: .white, foreground: Palette.ink, size: 16)
+        for button in [restartButton, typeButton] {
+            // Tight enough for both to stay on one line on the narrowest iPhone.
+            button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
+            button.configuration?.imagePadding = 7
+        }
+        restartButton.addTarget(self, action: #selector(restart), for: .touchUpInside)
+        typeButton.addTarget(self, action: #selector(typeInstead), for: .touchUpInside)
+        help.addArrangedSubview(restartButton)
+        help.addArrangedSubview(typeButton)
+        help.axis = .horizontal
+        help.distribution = .fillProportionally
+        help.spacing = 12
+        help.isHidden = true
+
+        controls.addArrangedSubview(help)
         controls.addArrangedSubview(addButton)
         controls.addArrangedSubview(secondary)
         controls.axis = .vertical
@@ -277,6 +334,13 @@ final class MeasureViewController: UIViewController {
         // Above the coaching overlay, so there is always a way out.
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(cancelButton)
+
+        style(lightButton, title: "Light", symbol: "flashlight.off.fill", background: Palette.scrim, foreground: .white, size: 18)
+        lightButton.accessibilityHint = "Turns the phone's light on, for dark rooms."
+        lightButton.addTarget(self, action: #selector(toggleLight), for: .touchUpInside)
+        lightButton.isHidden = !(Self.torchDevice?.hasTorch ?? false)
+        lightButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(lightButton)
     }
 
     private func style(_ button: UIButton, title: String, symbol: String, background: UIColor, foreground: UIColor, size: CGFloat) {
@@ -307,6 +371,13 @@ final class MeasureViewController: UIViewController {
             cancelButton.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
             cancelButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
             cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+
+            lightButton.topAnchor.constraint(equalTo: cancelButton.bottomAnchor, constant: 12),
+            lightButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            lightButton.widthAnchor.constraint(equalTo: cancelButton.widthAnchor),
+            lightButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+            restartButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
+            typeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
 
             panel.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
             panel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 12),
@@ -349,7 +420,9 @@ final class MeasureViewController: UIViewController {
     @objc private func addPoint() {
         guard !finished, !saving, !coaching.isActive else { return }
         guard let aim else {
-            say("No surface under the dot yet. Move slowly so the camera can find it.")
+            say(trackingNote ?? (isDark && !torchOn && !lightButton.isHidden
+                ? "Too dark to see a surface. Tap Light."
+                : "Nothing to measure from under the dot yet. Aim at an edge, seam or bolt."))
             notice.notificationOccurred(.warning)
             return
         }
@@ -430,6 +503,63 @@ final class MeasureViewController: UIViewController {
         }
     }
 
+    @objc private func toggleLight() {
+        setTorch(!torchOn)
+        impact.impactOccurred()
+    }
+
+    /// The camera ARKit is using, so its light can be turned on while AR runs.
+    private static var torchDevice: AVCaptureDevice? {
+        if #available(iOS 16.0, *), let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera, device.hasTorch {
+            return device
+        }
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    }
+
+    private func setTorch(_ on: Bool) {
+        guard on != torchOn, let device = Self.torchDevice, device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if on {
+                // Not full: a bright spot on steel hides the details the camera needs.
+                try device.setTorchModeOn(level: 0.5)
+            } else {
+                device.torchMode = .off
+            }
+            showTorch(on)
+        } catch {
+            say("The light isn't available right now.")
+        }
+    }
+
+    private func showTorch(_ on: Bool) {
+        torchOn = on
+        style(lightButton, title: "Light", symbol: on ? "flashlight.on.fill" : "flashlight.off.fill",
+              background: on ? Palette.accent : Palette.scrim, foreground: on ? Palette.ink : .white, size: 18)
+        lightButton.accessibilityValue = on ? "On" : "Off"
+    }
+
+    @objc private func restart() {
+        guard !finished, !saving else { return }
+        guard !points.isEmpty else {
+            startSession(reset: true)
+            return
+        }
+        let alert = UIAlertController(title: "Start over?", message: "The points you added will be lost.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Keep them", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Start over", style: .destructive) { [weak self] _ in
+            self?.clearPoints()
+            self?.startSession(reset: true)
+        })
+        present(alert, animated: true)
+    }
+
+    @objc private func typeInstead() {
+        guard !finished, !saving, points.isEmpty else { return }
+        finish(.typeInstead)
+    }
+
     @objc private func cancel() {
         guard !finished, !saving else { return }
         guard !points.isEmpty else {
@@ -453,9 +583,10 @@ final class MeasureViewController: UIViewController {
         switch outcome {
         case .done:
             break // done() already closed the recording
-        case .cancelled, .failed:
+        case .cancelled, .typeInstead, .failed:
             recorder?.cancel()
         }
+        setTorch(false)
         sceneView.session.pause()
         UIApplication.shared.isIdleTimerDisabled = false
         let callback = onFinish
@@ -517,38 +648,130 @@ final class MeasureViewController: UIViewController {
         }
     }
 
-    private func frameUpdate() {
+    private func frameUpdate(_ frame: ARFrame) {
         guard !finished, let camera = sceneView.pointOfView else { return }
         let eye = camera.simdWorldPosition
-        updateAim(eye: eye)
+        if let light = frame.lightEstimate?.ambientIntensity {
+            isDark = light < (isDark ? 300 : 200) // a well-lit room is about 1000
+        }
+        updateAim(frame, eye: eye)
+        updateHelp()
         updateScene(eye: eye)
         updateLabels(eye: eye, front: camera.simdWorldFront)
         updateStatus()
     }
 
-    private func updateAim(eye: SIMD3<Float>) {
-        let centre = CGPoint(x: sceneView.bounds.midX, y: sceneView.bounds.midY)
-        guard let hit = raycast(from: centre) else {
+    /// The help row, once nothing has been under the dot for a while.
+    private func updateHelp() {
+        if aim != nil || coaching.isActive || interrupted {
+            lastAimAt = Date()
+        }
+        let now = Date().timeIntervalSince(lastAimAt) > Self.stuckAfter
+        // Typing replaces the measurement, so only before the first point.
+        let canType = typing && points.isEmpty
+        if typeButton.isHidden == canType {
+            typeButton.isHidden = !canType
+        }
+        guard now != stuck || secondary.isHidden != (now && points.isEmpty) else { return }
+        stuck = now
+        help.isHidden = !now
+        secondary.isHidden = now && points.isEmpty // nothing to undo or finish yet; leaves room in landscape
+        if now {
+            UIAccessibility.post(notification: .announcement, argument: "No surface found yet. Help is on the screen.")
+        }
+    }
+
+    /// Is the phone's own position known well enough to measure from? Without that every length is a guess,
+    /// however good the reading under the dot is.
+    private func isTracked(_ frame: ARFrame) -> Bool {
+        switch frame.camera.trackingState {
+        case .normal, .limited(.excessiveMotion): return true
+        default: return false
+        }
+    }
+
+    private func updateAim(_ frame: ARFrame, eye: SIMD3<Float>) {
+        guard isTracked(frame), let hit = findSurface(frame) else {
             aim = nil
+            aimIsRough = false
             reticleNode.isHidden = true
             crosshair.locked = false
             return
         }
-        let column = hit.worldTransform.columns.3
+        aimIsRough = hit.rough
+        crosshair.rough = hit.rough
+        let column = hit.transform.columns.3
         let p = SIMD3<Float>(column.x, column.y, column.z)
         // Ease toward small moves so the dot doesn't jitter; jump when aimed somewhere new.
-        if let previous = aim, simd_distance(previous, p) < 0.04 {
-            aim = simd_mix(previous, p, SIMD3<Float>(repeating: 0.35))
+        if let previous = aim, simd_distance(previous, p) < (hit.rough ? 0.1 : 0.04) {
+            aim = simd_mix(previous, p, SIMD3<Float>(repeating: hit.rough ? 0.2 : 0.35))
         } else {
             aim = p
         }
         guard let aim else { return }
-        var transform = hit.worldTransform
+        var transform = hit.transform
         transform.columns.3 = SIMD4<Float>(aim.x, aim.y, aim.z, 1)
         reticleNode.simdTransform = transform
         reticleNode.simdScale = SIMD3<Float>(repeating: thickness(at: aim, eye: eye))
         reticleNode.isHidden = false
         crosshair.locked = true
+    }
+
+    /// What is under the dot, best first: a surface ARKit knows, the LiDAR distance, the rest of a wall it
+    /// has partly seen, then the details it is tracking there. The last two are rough.
+    private func findSurface(_ frame: ARFrame) -> (transform: simd_float4x4, rough: Bool)? {
+        let centre = CGPoint(x: sceneView.bounds.midX, y: sceneView.bounds.midY)
+        if let hit = raycast(from: centre) {
+            return (hit.worldTransform, false)
+        }
+        guard let query = sceneView.raycastQuery(from: centre, allowing: .existingPlaneInfinite, alignment: .any) else { return nil }
+        let back = frame.camera.transform.columns.2
+        if let depth = lidarDepth(frame),
+           let p = MeasureAim.point(origin: query.origin, direction: query.direction, depth: depth, forward: -SIMD3<Float>(back.x, back.y, back.z)) {
+            return (MeasureAim.facing(position: p, direction: query.direction), false)
+        }
+        for hit in sceneView.session.raycast(query) {
+            guard let plane = hit.anchor as? ARPlaneAnchor else { continue }
+            let at = plane.transform.inverse * hit.worldTransform.columns.3
+            if MeasureAim.nearPlane(hit: SIMD3<Float>(at.x, at.y, at.z), centre: plane.center, extent: plane.extent) {
+                return (hit.worldTransform, true)
+            }
+        }
+        if let details = frame.rawFeaturePoints?.points,
+           let p = MeasureAim.point(origin: query.origin, direction: query.direction, details: details) {
+            return (MeasureAim.facing(position: p, direction: query.direction), true)
+        }
+        return nil
+    }
+
+    /// The LiDAR distance at the centre of the screen, from the readings it is sure of.
+    private func lidarDepth(_ frame: ARFrame) -> Float? {
+        guard let data = frame.sceneDepth, let sure = data.confidenceMap else { return nil }
+        let map = data.depthMap
+        guard CVPixelBufferGetPixelFormatType(map) == kCVPixelFormatType_DepthFloat32,
+              CVPixelBufferGetWidth(map) == CVPixelBufferGetWidth(sure), CVPixelBufferGetHeight(map) == CVPixelBufferGetHeight(sure) else { return nil }
+        CVPixelBufferLockBaseAddress(map, .readOnly)
+        CVPixelBufferLockBaseAddress(sure, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(sure, .readOnly)
+            CVPixelBufferUnlockBaseAddress(map, .readOnly)
+        }
+        guard let depths = CVPixelBufferGetBaseAddress(map), let levels = CVPixelBufferGetBaseAddress(sure) else { return nil }
+        let width = CVPixelBufferGetWidth(map), height = CVPixelBufferGetHeight(map)
+        let depthRow = CVPixelBufferGetBytesPerRow(map), levelRow = CVPixelBufferGetBytesPerRow(sure)
+        // The picture is cropped to fill the screen; its centre stays the screen's centre.
+        let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
+        let middle = CGPoint(x: 0.5, y: 0.5).applying(frame.displayTransform(for: orientation, viewportSize: sceneView.bounds.size).inverted())
+        let cx = Int(middle.x * CGFloat(width)), cy = Int(middle.y * CGFloat(height))
+        var readings: [Float] = []
+        for y in (cy - 2)...(cy + 2) where y >= 0 && y < height {
+            let row = depths.advanced(by: y * depthRow).assumingMemoryBound(to: Float32.self)
+            let level = levels.advanced(by: y * levelRow).assumingMemoryBound(to: UInt8.self)
+            for x in (cx - 2)...(cx + 2) where x >= 0 && x < width && Int(level[x]) >= ARConfidenceLevel.medium.rawValue {
+                readings.append(row[x])
+            }
+        }
+        return MeasureAim.steadyDepth(readings)
     }
 
     /// Detected planes and estimated planes. LiDAR devices try estimated planes first, because those
@@ -628,8 +851,14 @@ final class MeasureViewController: UIViewController {
             text = "AR paused. Point back at where you were measuring."
         } else if let hint, hint.until > Date() {
             text = hint.text
+        } else if aim == nil, isDark, !torchOn, !lightButton.isHidden {
+            text = "It's dark here. Tap Light so the camera can see the wall."
         } else if let trackingNote {
             text = trackingNote
+        } else if stuck {
+            text = "Can't find a surface here. Aim at an edge, seam, bolt or box, or put a strip of tape on the wall."
+        } else if aim != nil, aimIsRough {
+            text = "Rough spot. You can add a point, but check this length with a tape."
         } else if aim == nil {
             text = "Aim the dot at the wall, floor or conduit, and move slowly."
         } else if points.isEmpty {
@@ -777,7 +1006,7 @@ extension MeasureViewController: ARSessionDelegate {
             recorder.append(frame, orientation: view.window?.windowScene?.interfaceOrientation ?? .portrait)
             updateRecLabel(frame)
         }
-        frameUpdate()
+        frameUpdate(frame)
     }
 
     func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
@@ -813,6 +1042,7 @@ extension MeasureViewController: ARSessionDelegate {
 
     func sessionWasInterrupted(_ session: ARSession) {
         interrupted = true
+        showTorch(false) // iOS turns the light off with the camera
         updateStatus()
     }
 
@@ -834,6 +1064,8 @@ extension MeasureViewController: ARCoachingOverlayViewDelegate {
     }
 
     func coachingOverlayViewDidDeactivate(_ coachingOverlayView: ARCoachingOverlayView) {
+        // Once is enough: coming back in the middle of a run would hide the controls again.
+        coachingOverlayView.activatesAutomatically = false
         setMeasuringVisible(true)
     }
 
@@ -903,8 +1135,15 @@ private final class PillLabel: UILabel {
     }
 }
 
-/// The 2D aiming dot at the centre of the screen: dashed while no surface is under it.
+/// The 2D aiming dot at the centre of the screen: dashed while no surface is under it, yellow on a rough one.
 private final class CrosshairView: UIView {
+    var rough = false {
+        didSet {
+            if rough != oldValue {
+                update()
+            }
+        }
+    }
     var locked = false {
         didSet {
             if locked != oldValue {
@@ -948,6 +1187,7 @@ private final class CrosshairView: UIView {
 
     private func update() {
         ring.lineDashPattern = locked ? nil : [6, 5]
+        ring.strokeColor = (locked && rough ? Palette.accent : UIColor.white).cgColor
         alpha = locked ? 1 : 0.7
     }
 }

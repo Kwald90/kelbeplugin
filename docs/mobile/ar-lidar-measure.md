@@ -10,10 +10,10 @@ This doc is the short "how to finish and test it" guide. The deep reference (fra
 order, snapshot, privacy) is in [`docs/mobile/README.md`](README.md) under **FishtapeMeasure**, and
 the field write-up is in [`docs/field/wire-runs.md`](../field/wire-runs.md).
 
-> **The native (Swift) side is written but UNBUILT and UNTESTED here.** It cannot be compiled on
-> this PC — ARKit + Capacitor need Xcode on a Mac. Everything below marked **[Mac]** must be done
-> and tested on a LiDAR-equipped iPhone or iPad. The JS/web side is tested (`node --test`) and its
-> fallback is safe.
+> **The native (Swift) side ships in the TestFlight builds.** Its first real try (2026-12-29) found no
+> surface in a smithy; v0.37.1 fixes that and still needs a try on a real phone. ARKit + Capacitor need
+> Xcode on a Mac, and the Simulator has no AR. The JS side is tested (`node --test`), and so is the
+> native fallback maths (`mobile/scripts/measure-aim-test.sh`).
 
 ## What is already in the repo
 
@@ -21,6 +21,7 @@ the field write-up is in [`docs/field/wire-runs.md`](../field/wire-runs.md).
 | --- | --- |
 | Capacitor plugin (CAPPlugin + CAPBridgedPlugin) | `mobile/ios/App/App/FishtapeMeasure/FishtapeMeasurePlugin.swift` |
 | Full-screen AR measuring view (ARKit/SceneKit, LiDAR mesh when available) | `mobile/ios/App/App/FishtapeMeasure/MeasureViewController.swift` |
+| Where the dot lands when there is no flat surface | `mobile/ios/App/App/FishtapeMeasure/MeasureAim.swift` |
 | Length formatting (matches the web `fmtLength`) | `mobile/ios/App/App/FishtapeMeasure/MeasureFormat.swift` |
 | Plugin registration | `mobile/ios/App/App/MainViewController.swift` → `capacitorDidLoad()` registers `FishtapeMeasurePlugin()` |
 | Xcode membership | `mobile/ios/App/App.xcodeproj/project.pbxproj` already references all three Swift files and the `FishtapeMeasure` group |
@@ -35,9 +36,9 @@ the field write-up is in [`docs/field/wire-runs.md`](../field/wire-runs.md).
 
 ```
 isAvailable() -> { available: boolean }        // ARWorldTrackingConfiguration.isSupported
-measurePath({ units: 'metric' | 'imperial' })
+measurePath({ units: 'metric' | 'imperial', typing?: boolean })
   -> { totalM, segments: [{ lengthM }], points: [{ x, y, z }], snapshot: 'data:image/jpeg;base64,...' }
-     rejects with code 'cancelled' when the user backs out
+     rejects with code 'cancelled' when the user backs out (data.next 'type' = "Type the length")
 ```
 
 Lengths are always metres in ARKit world space; `units` only sets the labels drawn in the AR view.

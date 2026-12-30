@@ -126,9 +126,9 @@ wire and not good enough for cutting to the millimetre.
 
 Tips (also shown before the first AR session):
 
-- Use good, even light. Tracking drops in dim rooms and on shiny surfaces.
-- Plain white drywall is the hardest surface. Put a few strips of painter's tape on it, or aim at
-  edges, boxes and studs.
+- Use good, even light. In a dark shop tap **Light** (iPhone and iPad app).
+- Bare walls are the hardest: plain drywall, dark or shiny steel. Aim at a seam, bolt, box or edge, or
+  put a few strips of painter's tape on the wall.
 - Move slowly and keep the phone 30 cm to 1 m (1 to 3 ft) from the surface.
 - Measure in short legs (under about 3 m / 10 ft) with a point at every bend.
 - Check a known length first.
@@ -157,20 +157,21 @@ The JS side already uses this contract (see `docs/BUILD-PLAN.md`):
 
 ```ts
 isAvailable(): Promise<{ available: boolean }>
-measurePath(options: { units: 'metric' | 'imperial' }): Promise<{
+measurePath(options: { units: 'metric' | 'imperial', typing?: boolean }): Promise<{
   totalM: number,                       // metres, sum of the legs
   segments: { lengthM: number }[],      // one per leg, in order
   points: { x: number, y: number, z: number }[],   // metres, ARKit world space, segments.length + 1 of them
   snapshot?: string,                    // 'data:image/jpeg;base64,...' (optional, keep it under ~400 KB)
 }>
-// rejects with 'cancelled' (string, or an error whose message/code is 'cancelled') when the user backs out
+// rejects with 'cancelled' (string, or an error whose message/code is 'cancelled') when the user backs out.
+// With typing: true, data.next is 'type' when they chose "Type the length"; the caller opens its typed length.
 ```
 
 Notes for whoever builds it on the Mac:
 
-- Show a full-screen `ARSCNView` or `ARView` with the ARKit coaching overlay. Raycast from the screen
-  centre to estimated or existing planes (`.estimatedPlane`, any alignment). On LiDAR devices, enable
-  scene reconstruction or scene depth for better hits on plain walls.
+- Show a full-screen `ARSCNView` with the ARKit coaching overlay only until the phone is tracked. Never
+  make the controls wait for a plane: a shop of dark steel may not have one. Raycast from the screen
+  centre first, then the fallbacks in [mobile](../mobile/README.md) under "What the AR screen does".
 - Draw the points and lines in the scene, and show the running total and the live leg in `units`.
   Provide Undo, Done and Cancel.
 - The JS side tolerates a missing `totalM` or `segments` and rebuilds them from `points`. It needs

@@ -60,6 +60,7 @@ fi
 rm -rf "$(dirname "$PROBE")"
 
 echo "== Fishtape TestFlight build $BUILD_NUMBER"
+bash "$MOBILE/scripts/measure-aim-test.sh" | tail -1
 cd "$MOBILE"
 npm ci --no-audit --no-fund > "$OUT/npm-$BUILD_NUMBER.log" 2>&1
 FISHTAPE_ENV=production npm run sync 2>&1 | grep -E "copy-web|Sync finished"

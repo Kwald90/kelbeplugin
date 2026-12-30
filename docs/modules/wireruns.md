@@ -48,7 +48,7 @@ Records sync through `/api/v1/sync/push` and `/api/v1/sync/pull` (see [sync](syn
 - Server: read `drawings`, `jobs` or `estimates`; write `drawings` (`server/src/collections.js:100`). Video upload needs the `wireruns` feature and write on `wireRuns`; reading video needs read on `wireRuns` (`server/src/routes/v1/wirerun-media.js:35`, `:44`, `:182`).
 
 ## Tests
-- Unit: `wireruns.test.mjs`, `wirerun-video.test.mjs`
+- Unit: `wireruns.test.mjs`, `wirerun-video.test.mjs`; on the Mac `mobile/scripts/measure-aim-test.sh` (AR fallback maths)
 - E2E: `wirerun-video.e2e.mjs`
 - Server: `wirerun-media.test.js`, `records.test.js`, `isolation.test.js`, `unit.test.js`
 

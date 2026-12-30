@@ -9,12 +9,13 @@ import UIKit
 /// `window.Capacitor.Plugins.FishtapeMeasure`:
 ///
 ///     isAvailable() -> { available: boolean }
-///     measurePath({ units: 'metric' | 'imperial', record?: boolean })
+///     measurePath({ units: 'metric' | 'imperial', record?: boolean, typing?: boolean })
 ///       -> { totalM, segments: [{ lengthM }], points: [{ x, y, z }], snapshot: 'data:image/jpeg;base64,...',
 ///            pointTimesMs?: [number],          // with record: ms into the video when each point was added
 ///            video?: { path, bytes, durationMs, mimeType: 'video/mp4' },   // with record: an MP4 in tmp
 ///            videoNote?: string }              // with record, when there is no video: why
-///       rejects with message and code 'cancelled' when the user backs out.
+///       rejects with message and code 'cancelled' when the user backs out; with `typing`, data.next is
+///       'type' when they chose "Type the length" because no surface could be found.
 ///     discardRecording({ path }) -> {}        // delete a recording once the web view has read it
 ///
 /// With `record`, the AR camera feed is written to an H.264 MP4 while measuring (ARVideoRecorder in
@@ -51,14 +52,15 @@ public class FishtapeMeasurePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let units = MeasureUnits(rawValue: call.getString("units") ?? "") ?? .metric
         let record = call.getBool("record") ?? false
+        let typing = call.getBool("typing") ?? false
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            DispatchQueue.main.async { self.present(call, units: units, record: record) }
+            DispatchQueue.main.async { self.present(call, units: units, record: record, typing: typing) }
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
                     if granted {
-                        self.present(call, units: units, record: record)
+                        self.present(call, units: units, record: record, typing: typing)
                     } else {
                         self.cameraDenied(call)
                     }
@@ -80,7 +82,7 @@ public class FishtapeMeasurePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @MainActor
-    private func present(_ call: CAPPluginCall, units: MeasureUnits, record: Bool) {
+    private func present(_ call: CAPPluginCall, units: MeasureUnits, record: Bool, typing: Bool) {
         guard activeScreen == nil else {
             call.reject("AR measuring is already open.", "busy")
             return
@@ -89,13 +91,15 @@ public class FishtapeMeasurePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("The app isn't ready to show the camera yet. Try again.", "no_view")
             return
         }
-        let screen = MeasureViewController(units: units, record: record)
+        let screen = MeasureViewController(units: units, record: record, typing: typing)
         screen.onFinish = { outcome in
             switch outcome {
             case .done(let result):
                 call.resolve(result)
             case .cancelled:
                 call.reject("cancelled", "cancelled")
+            case .typeInstead:
+                call.reject("cancelled", "cancelled", nil, ["next": "type"])
             case .failed(let message, let code):
                 call.reject(message, code)
             }

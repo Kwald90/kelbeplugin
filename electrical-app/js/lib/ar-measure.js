@@ -32,8 +32,8 @@ const RECORD_MAX_SIDE = 1280;
 const RECORD_FPS = 30;
 
 export const AR_TIPS = [
-  'Good, even light. AR loses track in dim rooms and on shiny surfaces.',
-  'Plain white drywall is the hardest surface. Put a few strips of tape on it or aim at edges, outlets and studs.',
+  'Good, even light. In a dark shop tap Light (iPhone and iPad app).',
+  'Bare walls are the hardest: plain drywall, dark or shiny steel. Aim at a seam, bolt, box or edge, or put a few strips of tape on the wall.',
   'Move the phone slowly and keep it 30 cm to 1 m (1 to 3 ft) from the surface.',
   'Measure in short legs (under about 3 m / 10 ft) with a point at every bend.',
   'Check a known length first, such as a 1220 mm (4 ft) sheet of drywall.',
@@ -90,13 +90,18 @@ export function getArSupport({ refresh = false } = {}) {
  * Measure a path. Resolves to { totalM, segments, points, snapshot?, pointTimesMs?, video?, videoNote? };
  * rejects with an error where isCancelled(e) is true when the user backs out.
  * `record` asks for a video of the camera while measuring (see the top of this file).
+ * `typing`: the screen can open a typed length. The native tape then offers "Type the length" when it can't
+ * find a surface, and the cancelled error has next: 'type'.
  * Call it straight from a tap handler: WebXR needs the user's gesture to start.
  */
-export async function measurePath({ units = 'metric', record = false } = {}) {
+export async function measurePath({ units = 'metric', record = false, typing = false } = {}) {
   const plugin = nativePlugin();
   if (plugin) {
     let raw;
-    try { raw = await plugin.measurePath({ units, record: !!record }); } catch (e) { throw isCancelled(e) ? cancelledError() : e; }
+    try { raw = await plugin.measurePath({ units, record: !!record, typing: !!typing }); } catch (e) {
+      if (!isCancelled(e)) throw e;
+      throw Object.assign(cancelledError(), typing && e?.data?.next === 'type' ? { next: 'type' } : {});
+    }
     const out = normalizeResult(raw);
     if (out.videoRef) {
       const ref = out.videoRef;

@@ -90,7 +90,7 @@ export default {
         });
         return;
       }
-      measurePath({ units: getUnits() }).then((path) => {
+      measurePath({ units: getUnits(), typing: kind === 'length' }).then((path) => {
         if (kind === 'area') {
           const pts = path?.points || [];
           if (pts.length < 3) { ui.toast('Tap at least three corners for an area', 'error', 4500); return; }
@@ -102,7 +102,7 @@ export default {
           saveSheet({ kind: 'length', lengthM: path.totalM, method: 'ar' });
         }
       }).catch((e) => {
-        if (isCancelled(e)) return;
+        if (isCancelled(e)) { if (e.next === 'type') typeLength(); return; }
         console.error(e);
         ui.toast(e?.message || 'AR measuring stopped', 'error', 4500);
       });
