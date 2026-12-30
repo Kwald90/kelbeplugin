@@ -239,7 +239,7 @@ describe('Release 1: no money reaches an electrician or a foreman', { skip }, ()
       mut({ collection: 'signatures', id: 'sig-est-m', op: 'upsert', data: { docType: 'estimate', docId: 'est-m', method: 'on-device', dataUrl: pad, snapshot: estSnap, digest: digest(estSnap) } }),
     ] } });
     for (const x of r.body.results) assert.equal(x.status, 'ok', JSON.stringify(x));
-    await t.superPool.query("UPDATE items SET data = data || '{\"avgCostCents\": 333}' WHERE tenant_id = $1 AND id = 'it-m'", [A.tenantId]);
+    await t.superPool.query("UPDATE items SET data = data || '{\"avgCostCents\": 334455}' WHERE tenant_id = $1 AND id = 'it-m'", [A.tenantId]);
     // The hold is written only by the receivables job (system:receivables): the office's write kept none.
     const c = await t.superPool.query("SELECT data->'credit' AS credit FROM clients WHERE tenant_id = $1 AND id = 'cl-m'", [A.tenantId]);
     assert.equal(c.rows[0].credit.hold, undefined);
@@ -261,7 +261,7 @@ describe('Release 1: no money reaches an electrician or a foreman', { skip }, ()
       ];
       for (const r of reads) assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
       const text = reads.map((r) => JSON.stringify(r.body)).join('\n');
-      for (const m of [...MONEY, MONEY[9] + 1, MONEY[9] + 2, 333]) assert.ok(!text.includes(String(m)), `${m} reached a field role`);
+      for (const m of [...MONEY, MONEY[9] + 1, MONEY[9] + 2, 334455]) assert.ok(!text.includes(String(m)), `${m} reached a field role`);
       for (const k of ['limitCents', 'valueCents', 'estCostCents', 'estCostOverrideCents', 'overheadAnnualCents', 'rateHistory', 'benefitsCentsPerHour', 'unitCostCents', 'avgCostCents', 'totalCents', 'taxCents']) {
         assert.ok(!text.includes(`"${k}"`), `${k} reached a field role`);
       }
