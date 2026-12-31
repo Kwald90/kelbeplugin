@@ -1101,6 +1101,22 @@ try {
     await noOverflow(hq, 'one person on a phone'); await hq.shot('86-hq-phone-dark');
     await go(hq, '#/activity'); await has(hq, /Sam Sparks/, 'Sam'); await noOverflow(hq, 'the list on a phone'); await hq.shot('87-hq-everybody-phone');
   });
+  await step('HQ edits a member: a new role, and the company sees it', async () => {
+    await hq.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await hq.evaluate('document.documentElement.dataset.theme = "light"; true'); await go(hq, `#/tenants/${tg}`); await has(hq, /Add member/, 'the button');
+    const openSam = async () => { await hq.evaluate('document.querySelector("main button[title=\\"Edit Sam Sparks\\"]").click(); true'); await hq.waitFor('!!document.querySelector("select[name=role]")', 'the sheet'); await sleep(300); };
+    const samRole = async () => (await row('SELECT role FROM memberships WHERE tenant_id = $1 AND user_id = $2', [tg, samId]))[0].role;
+    const was = await samRole(); const next = was === 'foreman' ? 'office' : 'foreman';
+    const setRole = async (to) => {
+      await openSam(); if (to === next) await hq.shot('87b-hq-edit-member');
+      await hq.evaluate(`(() => { const s = document.querySelector('select[name=role]'); s.value = '${to}'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`); await hq.click('Save');
+      for (let i = 0; i < 40 && (await samRole()) !== to; i++) await sleep(150);
+      if ((await samRole()) !== to) throw new Error(`still ${await samRole()}`); await sleep(600);
+    };
+    await setRole(next); await hq.evaluate('[...document.querySelectorAll("h2.section")].find((e) => e.textContent === "Members").scrollIntoView(); true'); await noOverflow(hq, 'the company page'); await hq.shot('87c-hq-members');
+    await setRole(was);
+    const [{ n }] = await row("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id = $1 AND action = 'hq.member_change'", [tg]); if (n !== 2) throw new Error(`${n} audit entries`);
+  });
   await step('turning it off in Account deletes what was kept, and HQ says so', async () => {
     await go(sam, '#/account'); await has(sam, /Help from Fishtape/, 'the switch');
     await sam.evaluate('document.querySelector("main .segmented[aria-label^=Help]").scrollIntoView({ block: "center" }); true'); await sam.shot('88-account');

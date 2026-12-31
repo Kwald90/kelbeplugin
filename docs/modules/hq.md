@@ -8,7 +8,7 @@ HQ is the admin site Fishtape staff use to run the platform. It is a separate si
 ## Screens
 Hash router in `hq/js/app.js:50`; pages are listed in `PAGES` at `hq/js/app.js:10` and each is `hq/js/pages/<id>.js`.
 - `#/overview` : companies, users, MRR, trials, incidents and health at a glance
-- `#/tenants`, `#/tenants/<id>` : company list and detail (plan, status, export, delete, support access, QuickBooks pause/release)
+- `#/tenants`, `#/tenants/<id>` : company list and detail (members, plan, status, export, delete, support access, QuickBooks pause/release)
 - `#/health` : developer health (this API process, other environments)
 - `#/compliance` : controls, access review, incidents, vendors, policies
 - `#/billing` : Fishtape subscriptions, plan mix, failed payments
@@ -28,7 +28,7 @@ Unknown ids fall back to Overview (`hq/js/app.js:54`).
 ## Server routes/API
 All route files are registered in `server/src/app.js:235-292` with no prefix; paths are absolute. In `FISHTAPE_API_MODE=hq` the tenant data routes are not registered at all (`server/src/app.js:231-246`, `server/src/config.js:47`).
 - `routes/hq.js` (`/api/hq/me`, `/overview`, `/flags`, `/restore-tests`, `/activity`, audit verify) : who am I, overview, feature flags, restore-test results, HQ activity, audit chain checks (hq.js:25-201)
-- `routes/hq-tenants.js` (`/api/hq/tenants*`, `/api/hq/support-access/:grantId`) : list, search, create, status, plan, seat sync, export, two-step delete and restore, QuickBooks pause/release, time-boxed read-only support access (hq-tenants.js:45-368)
+- `routes/hq-tenants.js` (`/api/hq/tenants*`, `/api/hq/support-access/:grantId`) : list, search, create, members, status, plan, seat sync, export, two-step delete and restore, QuickBooks pause/release, time-boxed read-only support access (hq-tenants.js:45-368)
 - `routes/hq-users.js` (`/api/hq/users*`, `/api/hq/audit/*`) : users, unlock, revoke sessions, force reset, audit search, verify all chains (hq-users.js:58-189)
 - `routes/hq-billing.js` (`/api/v1/billing*`, `/api/hq/billing`) : a company owner's plan, Checkout, portal, seat sync; HQ subscription view (hq-billing.js:25-75)
 - `routes/hq-finance.js` (`/api/hq/finance*`, `/api/hq/invoices*`) : cached Stripe summary, refresh, CSV export, invoice resend, uncollectible, credit note, refund (hq-finance.js:35-103)
@@ -54,6 +54,7 @@ All route files are registered in `server/src/app.js:235-292` with no prefix; pa
 - `gate()` at `hq/js/app.js:112` : calls `/api/hq/me`; maps `mfa_required`, `mfa_enrolment_required`, `forbidden` to sign-in steps
 - `showSignIn()` at `hq/js/signin.js:9` : sign-in card, same auth endpoints as the app
 - `requireHqAdmin()` at `server/src/services/hq-common.js:75` : only `hq_admin` may change things
+- `services/members.js` : add, change and remove a company's people. Shared by the app's Team screen (`routes/v1/admin.js`) and HQ, so both keep an active owner and sign out whoever leaves
 - `hqAudit()` at `server/src/services/hq-common.js:86` : platform chain, or the company's chain when about one
 - `setPlatformSecret()` at `server/src/services/platform-secrets.js:59` : envelope-seals a key with its name as associated data
 - `listPlatformSecrets()` at `server/src/services/platform-secrets.js:83` : set or not, hint, env fallback; never the value
@@ -66,6 +67,7 @@ All route files are registered in `server/src/app.js:235-292` with no prefix; pa
 ## Permissions
 - Every HQ route uses `config.auth: 'hq'`. The guard requires a live session that passed MFA, a `platform_role`, MFA enrolled, and not a crew session (`server/src/auth/guard.js:179-183`).
 - Two platform roles: `hq_staff` looks and supports; `hq_admin` changes things (`requireHqAdmin`, `hq-common.js:75`). The page gets `isAdmin` from `me.role === 'hq_admin'` (`hq/js/app.js:68`); the server check is the one that counts.
+- Members (`POST|PATCH|DELETE /api/hq/tenants/:id/members[/:memberId]`) : HQ admin only, written to the company's own log as `hq.member_add`, `hq.member_change`, `hq.member_remove`. The last active owner can't be lowered, turned off or removed: make the new owner first. HQ staff accounts can be lowered or removed here, never added or raised; staff look inside a company through support access.
 - Platform key writes are HQ admin only and audited; the value is never logged or returned (`hq-platform-keys.js:21-49`).
 
 ## Tests

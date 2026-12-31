@@ -1,4 +1,4 @@
-// One company: plan, seats, billing, members (with MFA), QuickBooks health with pause and
+// One company: plan, seats, billing, members (with MFA; role, on or off, add, remove), QuickBooks health with pause and
 // release, plan editor with overrides, suspend/reactivate, export, two-step delete, and
 // time-boxed read-only support access.
 import { FEATURE_PLAN, PLANS } from '/js/plans.js';
@@ -8,6 +8,7 @@ import { TONE, ago, daysUntil, planName } from '../fmt.js';
 const COLLECTIONS = ['clients', 'leads', 'jobs', 'schedule', 'estimates', 'invoices', 'payments', 'items', 'employees', 'timeEntries', 'drawings',
   'wireRuns', 'bends', 'panels', 'permits', 'inspections', 'certifications', 'checklists', 'sops', 'sequences', 'enrolments', 'outbox', 'locations',
   'stockMoves', 'benderProfiles', 'settings', 'auditLog'];
+const ROLES = { owner: 'Owner', admin: 'Admin', office: 'Office', foreman: 'Foreman', electrician: 'Electrician', apprentice: 'Apprentice' };
 const QBO_PAUSE = { user: 'by the company', plan: 'plan below Pro', budget: 'workspace read budget used up', tenant_budget: 'its read budget used up', brake: 'safety brake', hq: 'by Fishtape support' };
 
 export default {
@@ -62,18 +63,20 @@ export default {
           tone: t.signup.creditError ? 'danger' : null,
         }) : null));
 
+      const canEdit = isAdmin && t.status !== 'closed';
       host.append(...ui.section('Members', ui.table({
         columns: [
           { key: 'name', label: 'Name', render: (m) => h('a', { href: `#/activity/${id}/${m.userId}`, title: 'How they use the app' }, h('strong', null, m.name)), sort: (m) => m.name },
           { key: 'email', label: 'Email', render: (m) => m.email || h('span', { class: 'muted' }, 'PIN only') },
-          { key: 'role', label: 'Role', render: (m) => m.role, sort: (m) => m.role },
+          { key: 'role', label: 'Role', render: (m) => ROLES[m.role] || m.role, sort: (m) => m.role },
           { key: 'status', label: 'Status', render: (m) => ui.badge(m.status, m.status === 'active' ? 'success' : m.status === 'invited' ? 'info' : 'neutral') },
           { key: 'mfa', label: 'Two-step', render: (m) => (m.mfaEnrolled ? ui.badge('On', 'success') : ['owner', 'admin'].includes(m.role) ? ui.badge('Missing', 'danger') : ui.badge('Off', 'neutral')) },
           { key: 'login', label: 'Last sign-in', render: (m) => (m.lastLoginAt ? ago(m.lastLoginAt) : 'never'), sort: (m) => m.lastLoginAt || '' },
+          ...(canEdit ? [{ key: 'edit', label: '', align: 'right', render: (m) => ui.button('Edit', { size: 'sm', icon: 'edit', title: `Edit ${m.name}`, onClick: () => editMember(m) }) }] : []),
         ],
         rows: t.members,
         empty: ui.empty({ icon: 'users', title: 'No members' }),
-      })));
+      }), canEdit ? h('div', { class: 'row', style: { marginTop: '12px' } }, ui.button('Add member', { icon: 'plus', onClick: addMember })) : null));
 
       if (t.quickbooks) host.append(...ui.section('QuickBooks', quickbooksCard()));
       host.append(...ui.section('Plan and features', planEditor()));
@@ -93,6 +96,46 @@ export default {
 
     function banner(tone, title, text) {
       return h('div', { class: ['hq-banner', tone] }, ui.icon('alert', 20), h('div', null, h('strong', null, title), text ? h('span', { class: 'hq-small' }, text) : null));
+    }
+
+    // ---- members: role, on or off, out ------------------------------------------------
+    const roleField = (value) => ({ label: 'Role', name: 'role', type: 'select', value, options: Object.entries(ROLES).map(([v, label]) => ({ value: v, label })), hint: 'Owners and admins have to set up two-step sign-in before they can go on.' });
+    const memberUrl = (m) => `/api/hq/tenants/${id}/members/${m.id}`;
+
+    function editMember(m) {
+      const invited = m.status === 'invited';
+      ui.formSheet({
+        title: m.name,
+        fields: [
+          roleField(m.role),
+          invited ? null : { label: 'Sign-in', name: 'status', type: 'select', value: m.status === 'disabled' ? 'disabled' : 'active', options: [{ value: 'active', label: 'On' }, { value: 'disabled', label: 'Off: signed out and can’t get in' }] },
+        ].filter(Boolean),
+        extra: h('p', { class: 'muted hq-small' }, `${m.email || 'PIN only'}. The company sees this change in its log.`),
+        danger: { label: 'Remove from company', onClick: () => takeOut(m) },
+        onSubmit: (v) => {
+          const change = { ...(v.role !== m.role ? { role: v.role } : {}), ...(!invited && v.status !== (m.status === 'disabled' ? 'disabled' : 'active') ? { status: v.status } : {}) };
+          if (Object.keys(change).length) saveMember(m, change);
+        },
+      });
+    }
+
+    async function saveMember(m, change) {
+      if (change.role === 'owner' && !(await ui.confirmDialog(`${m.name} will be able to do everything in ${t.name}: settings, people, billing and closing the company.${m.mfaEnrolled ? '' : ' They are asked to set up two-step sign-in the next time they open Fishtape.'}`, { title: `Make ${m.name} an owner?`, okLabel: 'Make owner', danger: false }))) return;
+      act(() => patch(memberUrl(m), change), `${m.name} saved`)();
+    }
+
+    async function takeOut(m) {
+      if (!(await ui.confirmDialog(`${m.name} is signed out of ${t.name} and can’t open it any more. What they made stays, and so does their Fishtape account.`, { title: `Remove ${m.name}?`, okLabel: 'Remove' }))) return;
+      act(() => del(memberUrl(m)), `${m.name} removed`)();
+    }
+
+    function addMember() {
+      ui.formSheet({
+        title: 'Add member',
+        fields: [{ label: 'Name', name: 'name', required: true }, { label: 'Email', name: 'email', type: 'email', required: true, hint: 'Someone new gets an email to set a password.' }, roleField('office')],
+        submitLabel: 'Add',
+        onSubmit: (v) => { act(() => post(`/api/hq/tenants/${id}/members`, { name: v.name, email: v.email, role: v.role }), `${v.name} added`)(); },
+      });
     }
 
     // ---- QuickBooks: health (counts only), pause/resume and release ------------------
@@ -173,6 +216,7 @@ export default {
       return h('div', { class: 'card stack' },
         h('div', { class: 'form-grid' }, h('label', { class: 'field' }, h('span', null, 'Plan'), planSel), h('label', { class: 'field' }, h('span', null, 'Trial ends'), trial)),
         h('p', { class: 'muted hq-small', style: { margin: 0 } }, 'Overrides win over the plan. Billing webhooks may change the plan when the company pays; use an override for a lasting comp.'),
+        h('p', { class: 'muted hq-small', style: { margin: 0 } }, 'The plan only allows a feature. An owner or admin of the company turns it on in Settings, Modules.'),
         grid,
         h('div', { class: 'row' }, h('span', { class: 'grow' }), isAdmin ? null : h('span', { class: 'muted hq-small' }, 'HQ admins change plans.'), save,
           isAdmin && t.billing.hasSubscription ? ui.button('Sync seats to Stripe', { onClick: act(() => post(`/api/hq/tenants/${id}/billing/sync-seats`), 'Seats synced') }) : null));

@@ -1,29 +1,20 @@
 // Company administration: members and roles, crew PINs, shared devices and crew
 // sign-in, API keys, tenant secrets.
-import { ApiError, badRequest, conflict, forbidden, notFound } from '../../errors.js';
+import { ApiError, badRequest, forbidden, notFound } from '../../errors.js';
 import { COLLECTIONS } from '../../collections.js';
 import { appendAudit, requestFacts } from '../../services/audit.js';
-import { EMAIL_RE, normaliseEmail } from '../../services/tenants.js';
 import { ROLE_NAMES, ADMIN_ROLES } from '../../auth/permissions.js';
 import { validScopes } from '../../auth/access.js';
 import { createApiKey, publicKey } from '../../auth/apikeys.js';
 import { registerDevice, revokeDevice } from '../../auth/devices.js';
 import { hashSecret, pinProblem, verifySecret } from '../../auth/passwords.js';
 import { DEVICE_COOKIE, createSession, cookieOptions } from '../../auth/sessions.js';
-import { issuePasswordLink } from '../../services/resets.js';
-import { pointsRecordedByOthers } from '../../services/location.js';
-import { endMemberConnections } from '../../connectors/service.js';
+import { addMember, changeMember, loadMember, removeMember } from '../../services/members.js';
 import { deleteSecret, isSecretName, listSecrets, setSecret } from '../../services/secrets.js';
 import { authLimit, setSessionCookie, tenantCtx } from '../util.js';
 
 const uuidParam = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
 
-/** Linking a member to an employee record whose location points another account recorded. */
-async function refuseLocationHandover(tx, employeeId, userId) {
-  if (await pointsRecordedByOthers(tx, employeeId, userId)) {
-    throw conflict('That employee record holds location history recorded by another person, which only they can see. Link it again once retention has removed it.');
-  }
-}
 const SCOPES = validScopes(COLLECTIONS);
 
 const memberView = (m) => ({
@@ -40,18 +31,6 @@ export default async function adminRoutes(app, { config, db, email }) {
     await appendAudit(tx, tx.tenantId, { actor: req.principal.actor, request: requestFacts(req), ...e });
     return out;
   }, { write: true });
-
-  async function loadMember(q, tenantId, id) {
-    const { rows } = await q.query(
-      `SELECT m.*, u.email, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.id = $1 AND m.tenant_id = $2`, [id, tenantId]);
-    if (!rows[0]) throw notFound('No such member.');
-    return rows[0];
-  }
-
-  async function activeOwners(q, tenantId) {
-    const { rows } = await q.query("SELECT count(*)::int AS n FROM memberships WHERE tenant_id = $1 AND role = 'owner' AND status = 'active'", [tenantId]);
-    return rows[0].n;
-  }
 
   // ---- members ------------------------------------------------------------
 
@@ -74,30 +53,7 @@ export default async function adminRoutes(app, { config, db, email }) {
     const p = req.principal;
     const b = req.body;
     if (b.role === 'owner' && p.role !== 'owner') throw forbidden('Only an owner can add another owner.');
-    const addr = b.email ? normaliseEmail(b.email) : null;
-    if (addr && !EMAIL_RE.test(addr)) throw badRequest('That email address does not look right.');
-    let invite = null;
-    const member = await audited(req, async (tx) => {
-      let userId = null;
-      if (addr) userId = (await tx.query('SELECT id FROM users WHERE email = $1', [addr])).rows[0]?.id || null;
-      if (!userId) {
-        const u = await tx.query('INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id', [addr, b.name]);
-        userId = u.rows[0].id;
-        if (addr) invite = { userId, addr };
-      }
-      const dup = await tx.query('SELECT 1 FROM memberships WHERE tenant_id = $1 AND user_id = $2', [tx.tenantId, userId]);
-      if (dup.rows.length) throw conflict('That person is already a member.');
-      if (b.employeeId) {
-        const taken = await tx.query('SELECT 1 FROM memberships WHERE tenant_id = $1 AND employee_id = $2', [tx.tenantId, b.employeeId]);
-        if (taken.rows.length) throw conflict('That employee record is already linked to another member.');
-        await refuseLocationHandover(tx, b.employeeId, userId);
-      }
-      const { rows } = await tx.query(
-        `INSERT INTO memberships (tenant_id, user_id, role, employee_id, status) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [tx.tenantId, userId, b.role, b.employeeId || null, invite ? 'invited' : 'active']);
-      if (invite) await issuePasswordLink(tx, { config, email }, { userId, to: addr, invite: true });
-      return loadMember(tx, tx.tenantId, rows[0].id);
-    }, (m) => ({ action: 'member.add', collection: 'memberships', recordId: m.id, summary: `${m.display_name} added as ${m.role}` }));
+    const member = await audited(req, (tx) => addMember(tx, b, { config, email }), (m) => ({ action: 'member.add', collection: 'memberships', recordId: m.id, summary: `${m.display_name} added as ${m.role}` }));
     reply.code(201);
     return memberView(member);
   });
@@ -112,25 +68,9 @@ export default async function adminRoutes(app, { config, db, email }) {
     const p = req.principal;
     const b = req.body || {};
     const m = await audited(req, async (tx) => {
-      const cur = await loadMember(tx, tx.tenantId, req.params.id);
-      const touchesOwner = cur.role === 'owner' || b.role === 'owner';
-      if (touchesOwner && p.role !== 'owner') throw forbidden('Only an owner can change an owner, or make someone an owner.');
-      const losingOwner = cur.role === 'owner' && cur.status === 'active' && ((b.role && b.role !== 'owner') || b.status === 'disabled');
-      if (losingOwner && (await activeOwners(tx, tx.tenantId)) <= 1) throw conflict('A company needs at least one active owner.');
-      if (b.employeeId) {
-        const taken = await tx.query('SELECT 1 FROM memberships WHERE tenant_id = $1 AND employee_id = $2 AND id <> $3', [tx.tenantId, b.employeeId, cur.id]);
-        if (taken.rows.length) throw conflict('That employee record is already linked to another member.');
-        if (b.employeeId !== cur.employee_id) await refuseLocationHandover(tx, b.employeeId, cur.user_id);
-      }
-      await tx.query(
-        `UPDATE memberships SET role = COALESCE($3, role), employee_id = CASE WHEN $4 THEN $5 ELSE employee_id END,
-                status = COALESCE($6, status), updated_at = now() WHERE id = $1 AND tenant_id = $2`,
-        [cur.id, tx.tenantId, b.role ?? null, 'employeeId' in b, b.employeeId ?? null, b.status ?? null]);
-      if (b.status === 'disabled') {
-        await tx.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND tenant_id = $2 AND revoked_at IS NULL', [cur.user_id, tx.tenantId]);
-        await endMemberConnections(tx, cur.user_id, p.userId);
-      }
-      return loadMember(tx, tx.tenantId, cur.id);
+      const cur = await loadMember(tx, req.params.id);
+      if ((cur.role === 'owner' || b.role === 'owner') && p.role !== 'owner') throw forbidden('Only an owner can change an owner, or make someone an owner.');
+      return changeMember(tx, cur, b, p.userId);
     }, (m) => ({ action: 'member.update', collection: 'memberships', recordId: m.id, summary: `${m.display_name}: ${m.role}, ${m.status}`, meta: { changes: Object.keys(b) } }));
     return memberView(m);
   });
@@ -145,7 +85,7 @@ export default async function adminRoutes(app, { config, db, email }) {
     if (problem) throw new ApiError(400, 'weak_pin', problem);
     const hashed = await hashSecret(req.body.pin);
     await audited(req, async (tx) => {
-      const m = await loadMember(tx, tx.tenantId, req.params.id);
+      const m = await loadMember(tx, req.params.id);
       if (!p.isManager && m.user_id !== p.userId) throw forbidden('You can only set your own PIN.');
       if (ADMIN_ROLES.includes(m.role) && !ADMIN_ROLES.includes(p.role) && m.user_id !== p.userId) throw forbidden('Only an owner or admin can set an owner/admin PIN.');
       await tx.query('UPDATE memberships SET pin_hash = $3, pin_failed = 0, pin_locked_until = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2', [m.id, tx.tenantId, hashed]);
@@ -160,13 +100,9 @@ export default async function adminRoutes(app, { config, db, email }) {
   }, async (req, reply) => {
     const p = req.principal;
     await audited(req, async (tx) => {
-      const m = await loadMember(tx, tx.tenantId, req.params.id);
+      const m = await loadMember(tx, req.params.id);
       if (m.role === 'owner' && p.role !== 'owner') throw forbidden('Only an owner can remove an owner.');
-      if (m.role === 'owner' && m.status === 'active' && (await activeOwners(tx, tx.tenantId)) <= 1) throw conflict('A company needs at least one active owner.');
-      await tx.query('DELETE FROM memberships WHERE id = $1 AND tenant_id = $2', [m.id, tx.tenantId]);
-      await tx.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND tenant_id = $2 AND revoked_at IS NULL', [m.user_id, tx.tenantId]);
-      await endMemberConnections(tx, m.user_id, p.userId);
-      return m;
+      return removeMember(tx, m, p.userId);
     }, (m) => ({ action: 'member.remove', collection: 'memberships', recordId: m.id, summary: `${m.display_name} removed` }));
     reply.code(204);
   });

@@ -1,5 +1,5 @@
 // /api/hq/tenants*: companies for HQ. List and search, detail, create (+ owner invite),
-// suspend/reactivate, plan/trial/overrides, export, delete in two steps (export first,
+// suspend/reactivate, members (add, role, on or off, remove), plan/trial/overrides, export, delete in two steps (export first,
 // then a grace period before the worker purges), audited, time-boxed, read-only support
 // access, and QuickBooks pause/resume (HQ staff) and release (HQ admin). HQ admins change
 // things; HQ staff look and support.
@@ -15,6 +15,8 @@ import { hqActor, hqAudit, hqSettings, iso, requireHqAdmin, uuidParams } from '.
 import { activeGrant, exportTenant, hasQboTables, listTenants, loadTenant, qboHealth, searchTenants, supportReadable, supportRecords, tenantDetail, tenantView } from '../services/hq-tenants.js';
 import { requestFacts } from '../services/audit.js';
 import { enqueue } from '../services/queue.js';
+import { ROLE_NAMES } from '../auth/permissions.js';
+import { addMember, changeMember, loadMember, removeMember } from '../services/members.js';
 
 const PLAN_VALUES = ['trial', ...PLAN_IDS];
 
@@ -127,6 +129,65 @@ export default async function hqTenantRoutes(app, { config, db, email }) {
       });
       return tenantView(await loadTenant(c, t.id));
     });
+  });
+
+  // ---- members -----------------------------------------------------------------
+  // Same rules as the company's own Team screen (services/members.js), in the company's audit log. HQ staff
+  // can be lowered or removed here, never added or raised: their way in is support access, with a reason.
+
+  const memberParams = uuidParams('id', 'memberId');
+  const ROLE_ORDER = ['owner', 'admin', 'office', 'foreman', 'electrician', 'apprentice'];
+  const memberOut = (m) => ({ id: m.id, userId: m.user_id, name: m.display_name, email: m.email, role: m.role, status: m.status });
+  /** Run fn as a write in that company, with an audit event its owner can read. */
+  async function inCompany(req, fn, event) {
+    requireHqAdmin(req);
+    const t = await db.withHq((c) => mustExist(c, req.params.id));
+    if (t.status === 'closed') throw conflict('This company is scheduled for deletion. Restore it first.');
+    return db.withTenant({ tenantId: t.id, userId: req.principal.userId }, async (tx) => {
+      const out = await fn(tx);
+      await hqAudit(tx, req, t.id, { collection: 'memberships', recordId: out.id, ...event(out) });
+      return out;
+    }, { write: true });
+  }
+
+  app.post('/api/hq/tenants/:id/members', {
+    config: hq,
+    schema: {
+      tags, summary: 'Add someone to a company; a new email gets an invite (HQ admin; audited in the company\'s log)', params: uuidParams('id'),
+      body: { type: 'object', required: ['name', 'email', 'role'], additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' }, email: { type: 'string', minLength: 3, maxLength: 254 }, role: { type: 'string', enum: ROLE_NAMES } } },
+    },
+  }, async (req, reply) => {
+    const m = await inCompany(req, (tx) => addMember(tx, { ...req.body, name: req.body.name.trim() }, { config, email, noStaff: true }), (x) => ({ action: 'hq.member_add', summary: `Fishtape added ${x.display_name} as ${x.role}` }));
+    reply.code(201);
+    return memberOut(m);
+  });
+
+  app.patch('/api/hq/tenants/:id/members/:memberId', {
+    config: hq,
+    schema: {
+      tags, summary: 'Change a member\'s role, or turn them off or on (HQ admin; audited in the company\'s log)', params: memberParams,
+      body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { role: { type: 'string', enum: ROLE_NAMES }, status: { type: 'string', enum: ['active', 'disabled'] } } },
+    },
+  }, async (req) => {
+    let was;
+    return memberOut(await inCompany(req, async (tx) => {
+      was = await loadMember(tx, req.params.memberId);
+      const b = req.body;
+      if (was.platform_role && ((b.role && ROLE_ORDER.indexOf(b.role) < ROLE_ORDER.indexOf(was.role)) || (b.status === 'active' && was.status !== 'active'))) throw forbidden('Fishtape staff can’t be given more access to a company from here.');
+      if (b.status === 'active' && was.status === 'invited') throw conflict('They have not accepted the invite yet.');
+      return changeMember(tx, was, b, req.principal.userId);
+    }, (m) => ({
+      action: 'hq.member_change', meta: { from: { role: was.role, status: was.status }, to: { role: m.role, status: m.status } },
+      summary: `Fishtape changed ${m.display_name}: ${[m.role !== was.role && `${was.role} -> ${m.role}`, m.status !== was.status && (m.status === 'disabled' ? 'turned off' : 'turned on')].filter(Boolean).join(', ') || 'no change'}`,
+    })));
+  });
+
+  app.delete('/api/hq/tenants/:id/members/:memberId', {
+    config: hq,
+    schema: { tags, summary: 'Take someone out of a company and sign them out there (HQ admin; audited in the company\'s log)', params: memberParams },
+  }, async (req, reply) => {
+    await inCompany(req, async (tx) => removeMember(tx, await loadMember(tx, req.params.memberId), req.principal.userId), (m) => ({ action: 'hq.member_remove', summary: `Fishtape removed ${m.display_name} (${m.role})` }));
+    reply.code(204);
   });
 
   // ---- plan, trial, overrides ----------------------------------------------------

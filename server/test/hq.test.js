@@ -86,6 +86,81 @@ describe('HQ access', { skip }, () => {
   });
 });
 
+describe('members of a company', { skip }, () => {
+  const url = (m = '', tenant = A.tenantId) => `/api/hq/tenants/${tenant}/members${m && `/${m}`}`;
+  const member = async (id) => (await t.superPool.query('SELECT role, status FROM memberships WHERE id = $1', [id])).rows[0];
+  const idOf = async (tenantId, userId) => (await t.superPool.query('SELECT id FROM memberships WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])).rows[0]?.id;
+
+  test('hand a company over: make someone owner, then take the old owner out', async () => {
+    const C = await ownerTenant(t, app, 'Handover Electric');
+    const next = await addMember(t, app, C.tenantId, { role: 'office' });
+    const old = await idOf(C.tenantId, C.userId);
+    // The only owner can't be removed, lowered or turned off.
+    for (const [method, body] of [['DELETE'], ['PATCH', { role: 'office' }], ['PATCH', { status: 'disabled' }]]) {
+      const r = await hq(admin.token, url(old, C.tenantId), { method, body });
+      assert.equal(r.status, 409, `${method}: ${JSON.stringify(r.body)}`);
+      assert.match(r.body.error.message, /at least one active owner/);
+    }
+    const up = await hq(admin.token, url(next.membershipId, C.tenantId), { method: 'PATCH', body: { role: 'owner' } });
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.equal(up.body.role, 'owner');
+    assert.equal((await hq(admin.token, url(old, C.tenantId), { method: 'DELETE' })).status, 204);
+    assert.equal(await idOf(C.tenantId, C.userId), undefined);
+    assert.equal((await call(app, { url: '/api/v1/members', token: C.token })).status, 401, 'signed out of the company');
+    assert.equal((await t.superPool.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [C.userId])).rows[0].n, 1, 'the account stays');
+    // The company's own log says who did what.
+    const [change] = await events(C.tenantId, 'hq.member_change');
+    assert.equal(change.actor_type, 'hq');
+    assert.match(change.summary, /office -> owner/);
+    assert.equal((await events(C.tenantId, 'hq.member_remove')).length, 1);
+  });
+
+  test('turning someone off signs them out; turning them on lets them back in', async () => {
+    const m = await addMember(t, app, A.tenantId, { role: 'foreman' });
+    assert.equal((await call(app, { url: '/api/v1/clients', token: m.token })).status, 200);
+    assert.equal((await hq(admin.token, url(m.membershipId), { method: 'PATCH', body: { status: 'disabled' } })).status, 200);
+    assert.equal((await call(app, { url: '/api/v1/clients', token: m.token })).status, 401);
+    assert.equal((await hq(admin.token, url(m.membershipId), { method: 'PATCH', body: { status: 'active' } })).body.status, 'active');
+    assert.ok((await login(app, m.email, m.password, { tenantId: A.tenantId })).token);
+    assert.equal((await hq(admin.token, url(m.membershipId), { method: 'DELETE' })).status, 204);
+  });
+
+  test('add someone new: an invite, once, and no turning them on before they accept', async () => {
+    const body = { name: 'New Hire', email: 'New.Hire@alpha.example', role: 'electrician' };
+    const r = await hq(admin.token, url(), { method: 'POST', body });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.status, 'invited');
+    assert.equal((await t.superPool.query("SELECT template FROM email_outbox WHERE to_address = 'new.hire@alpha.example'")).rows[0].template, 'invite');
+    assert.equal((await hq(admin.token, url(), { method: 'POST', body })).status, 409, 'already a member');
+    assert.equal((await hq(admin.token, url(r.body.id), { method: 'PATCH', body: { status: 'active' } })).status, 409);
+    assert.equal((await hq(admin.token, url(), { method: 'POST', body: { ...body, email: 'nonsense' } })).status, 400);
+    assert.equal((await hq(admin.token, url(r.body.id), { method: 'DELETE' })).status, 204);
+  });
+
+  test('HQ staff accounts are never added or raised, only lowered or removed', async () => {
+    assert.equal((await hq(admin.token, url(), { method: 'POST', body: { name: 'Me', email: admin.email, role: 'owner' } })).status, 403);
+    const { rows } = await t.superPool.query("INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'office') RETURNING id", [A.tenantId, staff.userId]);
+    assert.equal((await hq(admin.token, url(rows[0].id), { method: 'PATCH', body: { role: 'owner' } })).status, 403);
+    assert.equal((await hq(admin.token, url(rows[0].id), { method: 'PATCH', body: { status: 'disabled' } })).status, 200);
+    assert.equal((await hq(admin.token, url(rows[0].id), { method: 'PATCH', body: { status: 'active' } })).status, 403);
+    assert.equal((await hq(admin.token, url(rows[0].id), { method: 'DELETE' })).status, 204);
+  });
+
+  test('HQ admins only, and only a member of that company', async () => {
+    const m = await addMember(t, app, B.tenantId, { role: 'office', signIn: false });
+    for (const token of [staff.token, A.token, undefined]) {
+      const want = token ? 403 : 401;
+      assert.equal((await hq(token, url(m.membershipId, B.tenantId), { method: 'PATCH', body: { role: 'owner' } })).status, want);
+      assert.equal((await hq(token, url(m.membershipId, B.tenantId), { method: 'DELETE' })).status, want);
+      assert.equal((await hq(token, url('', B.tenantId), { method: 'POST', body: { name: 'X', email: 'x@bravo.example', role: 'office' } })).status, want);
+    }
+    assert.equal((await hq(admin.token, url(m.membershipId), { method: 'DELETE' })).status, 404, "another company's member");
+    assert.deepEqual(await member(m.membershipId), { role: 'office', status: 'active' });
+    assert.equal((await hq(admin.token, url(m.membershipId, B.tenantId), { method: 'PATCH', body: { role: 'boss' } })).status, 400);
+    await t.superPool.query('DELETE FROM memberships WHERE id = $1', [m.membershipId]);
+  });
+});
+
 describe('tenant lifecycle', { skip }, () => {
   let created;
 
