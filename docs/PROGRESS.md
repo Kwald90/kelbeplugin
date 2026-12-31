@@ -23,7 +23,9 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   An invoice filed before v0.35.3, voided and put back, kept the old reading: only an order code on each item. Picking the columns by hand
   then read one item of five, and would have been used on every later invoice with those headings. Put-back now fills in part numbers and
   descriptions the older reader missed and keeps the jobs. Picked columns are used only when they read at least as well as the reader does
-  alone. **More** always offers **Read it again**, and the column screen starts from the headings Fishtape uses. Open: nothing.
+  alone. **More** always offers **Read it again**, and the column screen starts from the headings Fishtape uses.
+  Live 2026-12-31 03:12 UTC (`ed87147f4`), and on TestFlight 1.0 (20261231.313). Open: a filed invoice's part number can't be edited, bills are
+  marked paid one at a time and only in Purchasing, and NET30 on some invoices isn't read as a due date.
 
 ## 2026-12-29
 
