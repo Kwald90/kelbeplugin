@@ -23,6 +23,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   off, remove) and **Add member**. HQ admins only, and the company sees each change in its own log. Same rules as the app's Team screen, now
   shared in `services/members.js`: a company keeps an active owner, and whoever leaves is signed out there. HQ staff accounts are never added
   or raised this way. Plan and features now says that the plan only allows a feature and the company turns it on in Settings, Modules.
+  Live 2026-12-31 03:37 UTC (`8ccaa4707`). Nothing in the iPhone app changed, so no TestFlight build.
 
 - **An invoice put back reads its descriptions; picked columns can't make a reading worse** ([parts](modules/parts.md)). v0.37.2.
   An invoice filed before v0.35.3, voided and put back, kept the old reading: only an order code on each item. Picking the columns by hand
