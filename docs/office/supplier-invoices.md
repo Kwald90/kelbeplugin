@@ -67,6 +67,8 @@ Suppliers call their columns different things. If Fishtape can't tell, it asks *
 which**. Answer once and it is remembered for every later invoice with those headings. **Setup**
 lists what it remembers, and you can make it forget one.
 
+If your answer reads less of the page than Fishtape does by itself, it keeps its own reading and tells you.
+
 ### Scans and photos
 
 A photo holds no text, so either type the lines in or connect your own AI account: **Setup**, then
@@ -119,7 +121,9 @@ Fishtape; the program itself does not run from the drive.
 ## Fixing a mistake
 
 - Wrong job or part on a filed invoice: open it and change it there, one item or several at once. Prices and job costs follow.
-- Filed by mistake: **Void**, then **Put it back on the list**.
+- Filed by mistake: **Void**, then **Put it back on the list**. Part numbers and descriptions that were missed the first time are filled in.
+- A part number or description is missing or wrong on a waiting invoice: tap **More**, then **Read it again** (**Start over** if someone
+  changed it). Or tap the item and type it in.
 - Added the wrong file, or the same invoices twice: on **Parts & prices**, tap **Files** and open the file. **Remove all** takes the
   whole file out, or tick some invoices and tap **Remove**. **Put back** undoes it.
 - A few invoices from the list: tap **Select**, tick them, then **Remove**.

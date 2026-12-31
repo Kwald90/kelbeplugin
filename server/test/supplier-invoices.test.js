@@ -24,7 +24,7 @@ import { setAnthropicClientFactory } from '../src/ai/client.js';
 import { costMicroUsd } from '../src/ai/usage.js';
 import { setGeminiFetch } from '../src/ai/gemini-client.js';
 import { setFetch } from '../src/integrations/http.js';
-import { headKey, headerCandidates, unpackRows } from '../../electrical-app/js/lib/invoice-table.js';
+import { headKey, headerCandidates, signatureOf, unpackRows } from '../../electrical-app/js/lib/invoice-table.js';
 import { buildXlsx } from '../../electrical-app/js/lib/xlsx.js';
 
 const URL0 = '/api/v1/supplier-invoices';
@@ -203,6 +203,35 @@ describe('supplier invoices from files', { skip }, () => {
     assert.deepEqual(p.body.open, ['totals']);
     const back = await call(app, { method: 'DELETE', url: `${URL0}/${d.id}/reading`, token: A.token });
     assert.equal(back.body.corrected, false); assert.equal(back.body.lines.length, INVOICES.anixterStyle.expect.lines.length);
+  });
+
+  test('columns that read less than Fishtape does by itself are not used and not remembered', async () => {
+    const d = await take(A, bilingualPdf('700100777'), 'columns.pdf');
+    const cand = headerCandidates(unpackRows(d.tables[0].rows)).find((c) => c.columns.some((x) => x.text === 'ITEM PART NUMBER /'));
+    const roles = { 'ITEM PART NUMBER /': 'partNo', 'COMMANDÉE': 'ordered', 'EXPÉDIÉ': 'shipped', 'UNIT PRICE /': 'price', 'EXTENDED AMT': 'amount' };
+    const r = await post(A.token, `/${d.id}/layout`, { signature: signatureOf(cand.columns), columns: Object.fromEntries(cand.columns.map((c) => [headKey(c.text), roles[c.text] || 'ignore'])) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.refused, r.body.others, r.body.addsUp], [true, 0, true]);
+    assert.deepEqual(r.body.lines.map((l) => [l.partNo, l.description]), d.lines.map((l) => [l.partNo, l.description]));
+    const setup = (await call(app, { url: `${URL0}/setup`, token: A.token })).body;
+    assert.ok(!setup.layouts.some((l) => l.signature === signatureOf(cand.columns)));
+  });
+
+  test('a filed invoice put back gets the part numbers and descriptions an older reader missed, and keeps its jobs', async () => {
+    const d = await take(A, bilingualPdf('700100888'), 'old-reading.pdf');
+    const keep = ({ qty, amountCents, uom, price, per }) => ({ qty, amountCents, uom, price, per, jobId: 'job-1' });
+    const old = { supplier: 'Anixter', number: d.number, date: d.date, subtotalCents: 161950, taxes: d.taxes, totalCents: d.totalCents, charges: d.charges,
+      lines: d.lines.map((l, i) => (i === 1 ? { ...keep(l), partNo: 'MINE-1', description: 'What I call it' } : { ...keep(l), description: l.partNo, checked: false })) };
+    const put = await call(app, { method: 'PUT', url: `${URL0}/${d.id}/reading`, token: A.token, body: old });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const f = await post(A.token, `/${d.id}/file`, { jobId: 'job-1', force: true });
+    assert.equal(f.status, 201, JSON.stringify(f.body));
+    const { rows: [b] } = await t.db.withTenant({ tenantId: A.tenantId }, (tx) => tx.query('SELECT version, data FROM bills WHERE tenant_id = $1 AND id = $2', [A.tenantId, f.body.billId]));
+    assert.equal((await push(A.token, [{ collection: 'bills', id: f.body.billId, baseVersion: Number(b.version), data: { ...b.data, status: 'void' } }])).body.results[0].status, 'ok');
+    const back = await post(A.token, `/${d.id}/restore`);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual(back.body.lines.map((l) => [l.partNo, l.description, l.jobId, l.checked]), [
+      ['IO-700A0BC1-01', 'THHN 10 SOL CU GY 1000C', 'job-1', true], ['MINE-1', 'What I call it', 'job-1', true], ['7ZZ-0603', '6-3C CABLE STR AL 90C 600V BLK', 'job-1', true]]);
   });
 
   test('taken off the list and put back', async () => {

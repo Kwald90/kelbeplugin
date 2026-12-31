@@ -31,7 +31,7 @@ import { assertModuleOn, requireModule } from '../../services/modules.js';
 import { headerName } from '../../services/files.js';
 import { invoiceAi, readInvoiceWithAi } from '../../services/invoice-ai.js';
 import {
-  MAX_FILE_BYTES, MAX_REMOVE, createFolderKey, fileInvoices, folderKeyOwner, listFiles, listFolderKeys, putBack, receiveInvoice, removeInvoices, resetReading, revokeFolderKey, saveLayout, saveReading, touchFolderKey,
+  MAX_FILE_BYTES, MAX_REMOVE, createFolderKey, fileInvoices, fillUnread, folderKeyOwner, listFiles, listFolderKeys, putBack, receiveInvoice, removeInvoices, resetReading, revokeFolderKey, saveLayout, saveReading, touchFolderKey,
 } from '../../services/supplier-invoices.js';
 import { fileSupplierEmail, rereadInvoice } from '../../services/supplier-mail.js';
 import { usdRate } from '../../services/fx.js';
@@ -121,7 +121,7 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
     body: { type: 'object', additionalProperties: false, required: ['signature', 'columns'], properties: { signature: { type: 'string', minLength: 1, maxLength: 600 }, columns: { type: 'object', minProperties: 2, maxProperties: 60, additionalProperties: { type: 'string', maxLength: 20 } }, vendorId: orNull(REC) } },
   }), async (req) => inTenant(req, async (tx) => {
     const r = await saveLayout(tx, req.principal, req.params.id, req.body);
-    return { ...(await one(tx, req.params.id)), others: r.others };
+    return { ...(await one(tx, req.params.id)), others: r.others, ...(r.refused ? { refused: true } : {}) };
   }, { write: true }));
 
   app.post('/api/v1/supplier-invoices/:id/read-ai', opts('Read an invoice with the company’s own AI account', { params: idParams }, { max: 20 }), async (req) => {
@@ -146,6 +146,7 @@ export default async function supplierInvoiceRoutes(app, { db, records, config }
     if (r.status === 'filed' && r.bill_id && (await tx.query("SELECT 1 FROM bills WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL AND status IS DISTINCT FROM 'void'", [tx.tenantId, r.bill_id])).rows.length) throw new ApiError(409, 'still_filed', 'Void its bill first, then put it back.');
     if (r.file_sha256 && (await tx.query("SELECT 1 FROM supplier_emails WHERE tenant_id = $1 AND file_sha256 = $2 AND status <> 'dismissed' AND id <> $3", [tx.tenantId, r.file_sha256, r.id])).rows.length) throw new ApiError(409, 'added_again', 'The same file was added again since, so it is already on the list.');
     await tx.query("UPDATE supplier_emails SET status = 'unreadable', dedupe_key = NULL, bill_id = NULL, job_id = NULL WHERE tenant_id = $1 AND id = $2", [tx.tenantId, r.id]);
+    await fillUnread(tx, r);
     await rereadInvoice(tx, r.id);
     return one(tx, r.id);
   }, { write: true }));

@@ -38,10 +38,10 @@ A filed invoice never changes the price book by itself. The part page offers **U
 `server/src/routes/v1/supplier-invoices.js`. Signed-in sessions with the invoices permission, no API keys, except the folder route.
 - `POST /api/v1/supplier-invoices` : add a file (raw body, `x-file-name`, `x-source: scan`); 200 with `duplicate` when it is already there
 - `PUT` and `DELETE /api/v1/supplier-invoices/:id/reading` : save corrections; drop them and read again
-- `POST /api/v1/supplier-invoices/:id/layout` : which column is which, for this and later invoices with the same headings
+- `POST /api/v1/supplier-invoices/:id/layout` : which column is which, for this and later invoices with the same headings. `refused: true` when the reader does better without them (`readsBetter` in `lib/invoice-table.js`): then they are neither used nor kept
 - `POST /api/v1/supplier-invoices/:id/read-ai` : read with the company's own AI account (20 a minute, under its monthly cap)
 - `POST /api/v1/supplier-invoices/:id/file` : file as a bill; `force` when something is still open
-- `POST /api/v1/supplier-invoices/:id/restore` : put back one taken off the list, or one whose bill is void
+- `POST /api/v1/supplier-invoices/:id/restore` : put back one taken off the list, or one whose bill is void; lines without a part number get today's reading (`fillUnread`)
 - `GET /api/v1/supplier-invoices/files`, `GET .../files/:id` : the files added and the invoices of one
 - `POST .../files/:id/remove`, `POST .../remove` (`{ ids }`, up to 500) : take them out. One on the list comes off it, a filed one has its bill
   voided; one that is paid, billed to a customer or in a closed month stays, and the answer says why (`kept`). Nothing is erased. Audited

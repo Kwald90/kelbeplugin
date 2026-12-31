@@ -15,7 +15,7 @@ import { MAX_PAGES } from '../email/pdf-text.js';
 import { ROLE_BY_ID, headKey } from '../../../electrical-app/js/lib/invoice-table.js';
 import { appendAudit } from './audit.js';
 import { enqueue } from './queue.js';
-import { MAX_FILE_BYTES, rereadInvoice } from './supplier-mail.js';
+import { MAX_FILE_BYTES, analyse, rereadInvoice } from './supplier-mail.js';
 
 export { MAX_FILE_BYTES };
 export const FOLDER_KEY_RE = /^ftf_[A-Za-z0-9_-]{43}$/;
@@ -238,8 +238,28 @@ export async function resetReading(tx, id) {
 }
 
 /**
+ * An invoice put back after filing keeps what a person set on it. Lines an older reader left without a part number
+ * get the number and description today's reader finds, when it finds the same lines (same count, quantity and amount).
+ */
+export async function fillUnread(tx, row) {
+  const old = row.draft?.lines;
+  if (!Array.isArray(old) || !old.some((l) => !l.partNo)) return 0;
+  const now = (await analyse(tx, { ...row, draft: null })).parsed.lines;
+  if (now.length !== old.length || !now.every((l, i) => l.amountCents === old[i].amountCents && Number(l.qty) === Number(old[i].qty))) return 0;
+  let filled = 0;
+  const lines = old.map((l, i) => {
+    const f = now[i];
+    if (l.partNo || !f.partNo || !f.checked) return l;
+    filled++;
+    return { ...l, partNo: f.partNo, ...(f.mfrNo ? { mfrNo: f.mfrNo } : {}), ...(f.description ? { description: f.description } : {}), checked: true, flags: [] };
+  });
+  if (filled) await tx.query('UPDATE supplier_emails SET draft = $3 WHERE tenant_id = $1 AND id = $2', [tx.tenantId, row.id, JSON.stringify({ ...row.draft, lines })]);
+  return filled;
+}
+
+/**
  * Remember which column is which for this heading, read this invoice again with it, and queue every other
- * waiting invoice nobody has corrected. Returns { row, others }.
+ * waiting invoice nobody has corrected. Returns { row, others, refused? }: refused when the reader does better by itself.
  */
 export async function saveLayout(tx, p, id, { signature, columns, vendorId = null }) {
   await waitingRow(tx, id);
@@ -247,12 +267,19 @@ export async function saveLayout(tx, p, id, { signature, columns, vendorId = nul
   const roles = Object.values(columns);
   if (!roles.some((r) => r === 'partNo' || r === 'description') || !roles.some((r) => r === 'amount' || r === 'price')) throw new ApiError(422, 'columns_missing', 'Say at least which column is the part number or description, and which is the price or line total.');
   if (vendorId && !(await tx.query('SELECT 1 FROM vendors WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL', [tx.tenantId, vendorId])).rows.length) throw new ApiError(422, 'no_vendor', 'That supplier no longer exists.');
+  const before = (await tx.query('SELECT columns, vendor_id, updated_by, updated_at FROM supplier_layouts WHERE tenant_id = $1 AND signature = $2', [tx.tenantId, signature])).rows[0];
   await tx.query(
     `INSERT INTO supplier_layouts (tenant_id, signature, columns, vendor_id, updated_by) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (tenant_id, signature) DO UPDATE SET columns = EXCLUDED.columns, vendor_id = COALESCE(EXCLUDED.vendor_id, supplier_layouts.vendor_id), updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [tx.tenantId, signature, JSON.stringify(columns), vendorId, p.userId || null]);
   await tx.query('UPDATE supplier_emails SET draft = NULL, read_by = NULL WHERE tenant_id = $1 AND id = $2', [tx.tenantId, id]);
   const row = await rereadInvoice(tx, id);
+  if (row?.parsed?.layout?.refused === signature) {
+    // The reader does better without these columns, so they are not kept for later invoices either.
+    if (before) await tx.query('UPDATE supplier_layouts SET columns = $3, vendor_id = $4, updated_by = $5, updated_at = $6 WHERE tenant_id = $1 AND signature = $2', [tx.tenantId, signature, JSON.stringify(before.columns), before.vendor_id, before.updated_by, before.updated_at]);
+    else await tx.query('DELETE FROM supplier_layouts WHERE tenant_id = $1 AND signature = $2', [tx.tenantId, signature]);
+    return { row, others: 0, refused: true };
+  }
   const others = (await tx.query("SELECT id FROM supplier_emails WHERE tenant_id = $1 AND id <> $2 AND status IN ('needs_job', 'unreadable') AND draft IS NULL AND jsonb_array_length(tables) > 0 LIMIT 200", [tx.tenantId, id])).rows;
   for (const o of others) await enqueue(tx, { kind: 'supplier_invoice_reread', tenantId: tx.tenantId, payload: { tenantId: tx.tenantId, id: o.id }, dedupeKey: `supplier_invoice_reread:${o.id}`, maxAttempts: 3 });
   return { row, others: others.length };

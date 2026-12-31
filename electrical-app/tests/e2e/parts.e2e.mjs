@@ -625,8 +625,18 @@ try {
     await own.evaluate('document.querySelector(".pt-charge").scrollIntoView({ block: "center" }); true'); await sleep(400); await noOverflow(own, 'the charges on a phone'); await own.shot('29d-phone-charges');
     await own.send('Emulation.clearDeviceMetricsOverride'); await sleep(300);
     await own.waitFor('document.querySelector(".pt-saved").textContent === "Saved"', 'saved');
+    // Columns picked on one of the four heading rows read less than Fishtape does alone: its own reading stays.
+    await tap(own, 'More'); await sheetHas(own, /Start over/, 'start over on a changed one'); await tap(own, 'Which column is which', TOP); await sheetHas(own, /The row with the headings/);
+    await own.evaluate(`(() => { const s = [...document.querySelectorAll('.sheet select')].find((x) => [...x.options].some((o) => /^NO. BON DE/.test(o.text))); s.value = [...s.options].find((o) => /^NO. BON DE/.test(o.text)).value; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    for (const [name, role] of [['ITEM PART NUMBER /', 'partNo'], ['COMMANDÉE', 'ordered'], ['EXPÉDIÉ', 'shipped'], ['UNIT PRICE /', 'price'], ['EXTENDED AMT', 'amount']]) await own.fill(`select[aria-label="${name} is"]`, role);
+    await own.shot('29e-wrong-columns');
+    await tap(own, 'Read it again', TOP);
+    await own.waitFor('/used its own reading/.test(document.body.innerText)', 'the word that its own reading stayed');
+    await own.waitFor('document.querySelectorAll(".pt-line").length === 3 && /GROUND CLAMP BRONZE/.test(document.querySelectorAll(".pt-line")[1].innerText)', 'all three lines with their words');
+    await tap(own, 'More'); await sheetHas(own, /Read it again/, 'read it again on an unchanged one'); await own.shot('29f-read-again'); await tap(own, 'Read it again', TOP);
+    await own.waitFor('/Read again/.test(document.body.innerText) && document.querySelectorAll(".pt-line").length === 3', 'read again');
     await tap(own, 'More'); await tap(own, 'Not a supplier invoice', TOP); await own.waitFor('location.hash === "#/parts"', 'off the list');
-    return 'read as a charge, and one added and taken off by hand';
+    return 'read as a charge, one added and taken off by hand, and wrong columns refused';
   });
 
   await step('take a file out again, whole or in part, and put it back', async () => {

@@ -601,8 +601,25 @@ function reelsToCharge(lines, charges) {
 /**
  * Text and table of one document -> one reading, the shape parseSupplierText returns plus
  * `layout` (the headings found), `readBy` ('table' | 'text') and `backorders`.
+ * Columns a person picked win, unless the reader does better by itself: then `layout.refused` is their signature.
  */
-export function readDocument({ text = '', rows = null, layouts = null, hints = {} } = {}) {
+export function readDocument({ layouts = null, ...o } = {}) {
+  const picked = readOnce({ ...o, layouts });
+  if (!picked.layout?.remembered) return picked;
+  const own = readOnce({ ...o, layouts: null });
+  return own.layout && readsBetter(own, picked) ? { ...own, layout: { ...own.layout, refused: picked.layout.signature } } : picked;
+}
+
+/** Does `a` read the page better than `b`? Only when `a` adds up, and `b` doesn't or leaves out what the parts are. */
+function readsBetter(a, b) {
+  const sure = (d) => d.lines.length > 0 && d.addsUp && d.lines.every((l) => l.checked);
+  if (!sure(a)) return false;
+  if (!sure(b)) return true;
+  const parts = (d) => d.lines.filter((l) => l.partNo).length, said = (d) => d.lines.filter((l) => l.description && l.description !== l.partNo).length;
+  return a.lines.length >= b.lines.length && parts(a) >= parts(b) && said(a) > said(b);
+}
+
+function readOnce({ text = '', rows = null, layouts = null, hints = {} } = {}) {
   let doc = parseSupplierText(text || (rows ? rowsText(rows) : ''), hints);
   doc.readBy = 'text';
   const t = rows && rows.length ? readTable(rows, layouts) : null;

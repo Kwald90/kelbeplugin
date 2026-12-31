@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { INVOICES, bilingualPdf, boldTwicePdf, makerApartPdf, reelCreditPdf, scanPdf } from './support/supplier-invoices.js';
 import { invoicePdf } from './support/pdf.js';
 import { pdfRead, pdfText, rowsFromItems } from '../src/email/pdf-text.js';
-import { readDocument, packRows, unpackRows, headKey, headerCandidates } from '../../electrical-app/js/lib/invoice-table.js';
+import { readDocument, packRows, unpackRows, headKey, headerCandidates, signatureOf } from '../../electrical-app/js/lib/invoice-table.js';
 
 const read = async (pdf, layouts) => { const r = await pdfRead(pdf); return { r, d: readDocument({ text: r.text, rows: r.rows, layouts }) }; };
 
@@ -101,6 +101,16 @@ describe('headings in two languages, and bold printed twice', () => {
     assert.deepEqual([d.subtotalCents, d.charges, d.chargesCents], [161950, [{ label: 'Reel charges', cents: 15000 }], 15000]);
     assert.deepEqual(d.taxes.map((t) => [t.id, t.cents]), [['PST', 11337], ['GST', 8848]]);
     assert.deepEqual([d.number, d.po, d.supplier.key, d.totalCents, d.addsUp, d.warnings], ['700100200', 'J-4410 SHED', 'anixter', 197135, true, []]);
+  });
+
+  test('columns picked on one of the four rows never beat a reading that adds up', async () => {
+    const own = await read(bilingualPdf());
+    const cand = headerCandidates(own.r.rows).find((c) => c.columns.some((x) => x.text === 'ITEM PART NUMBER /'));
+    const roles = { 'ITEM PART NUMBER /': 'partNo', 'COMMANDÉE': 'ordered', 'EXPÉDIÉ': 'shipped', 'UNIT PRICE /': 'price', 'EXTENDED AMT': 'amount' };
+    const signature = signatureOf(cand.columns), columns = Object.fromEntries(cand.columns.map((c) => [headKey(c.text), roles[c.text] || 'ignore']));
+    const { d } = await read(bilingualPdf(), { [signature]: { columns } });
+    assert.deepEqual(d.lines.map(line), own.d.lines.map(line));
+    assert.deepEqual([d.addsUp, d.layout.refused, d.layout.remembered], [true, signature, false]);
   });
 
   test('reels sent back: a credit that adds up with nothing bought on it', async () => {

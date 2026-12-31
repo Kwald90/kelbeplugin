@@ -17,6 +17,14 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-30
+
+- **An invoice put back reads its descriptions; picked columns can't make a reading worse** ([parts](modules/parts.md)). v0.37.2.
+  An invoice filed before v0.35.3, voided and put back, kept the old reading: only an order code on each item. Picking the columns by hand
+  then read one item of five, and would have been used on every later invoice with those headings. Put-back now fills in part numbers and
+  descriptions the older reader missed and keeps the jobs. Picked columns are used only when they read at least as well as the reader does
+  alone. **More** always offers **Read it again**, and the column screen starts from the headings Fishtape uses. Open: nothing.
+
 ## 2026-12-29
 
 - **AR tape works without a flat surface** ([wireruns](modules/wireruns.md), [measure](modules/measure.md), [mobile](mobile/README.md)).

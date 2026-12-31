@@ -7,7 +7,7 @@ import { moneyFormatter } from './money.js';
 import { jobLabel } from './job-focus.js';
 import { isLocked, locksFrom, zoneFor } from './closing.js';
 import { purchasingAllowed, vendorChoices, vendorName } from './purchasing.js';
-import { COLUMN_ROLES, headKey, headerCandidates, signatureOf, unpackRows } from './invoice-table.js';
+import { COLUMN_ROLES, findHeader, headKey, headerCandidates, signatureOf, unpackRows } from './invoice-table.js';
 import { KIND_TEXT, PER_LABEL, STOCK, TAX_KINDS, applyJob, byJob, check, draftFrom, editLine, newLine, openText, readingBody, settleJobs, toCadRate } from './parts-review.js';
 import { lineName, normPart, partIndex, priceCheck, productNo, splitLine, supplierFamily, unitCost } from './parts.js';
 import { sureJob } from './parts-inbox-ui.js';
@@ -223,7 +223,10 @@ function columnsSheet(ctx, inv, onDone) {
   const found = [];
   inv.tables.forEach((t) => {
     const rows = unpackRows(t.rows);
-    for (const c of headerCandidates(rows, 4)) found.push({ rows, index: c.index, columns: c.columns, cells: rows[c.index].cells });
+    // The headings Fishtape reads by itself come first: they can stand on several rows.
+    const own = findHeader(rows);
+    if (own) found.push({ rows, index: own.index + own.span - 1, columns: own.columns, cells: own.columns });
+    for (const c of headerCandidates(rows, 4)) if (!own || signatureOf(c.columns) !== own.signature) found.push({ rows, index: c.index, columns: c.columns, cells: rows[c.index].cells });
   });
   if (inv.layout) {
     const same = found.findIndex((f) => signatureOf(f.columns) === inv.layout.signature);
@@ -262,7 +265,8 @@ function columnsSheet(ctx, inv, onDone) {
     try {
       const d = await api.post(`${SI}/${inv.id}/layout`, { signature: f.signature || signatureOf(f.columns), columns, vendorId: inv.vendorId || null });
       forget(); onDone(d);
-      ui.toast(d.others ? `Read again, and ${d.others} other waiting invoice${d.others === 1 ? '' : 's'} too` : 'Read again', 'success', 3500);
+      if (d.refused) ui.toast('Those columns read less of this page, so Fishtape used its own reading', 'info', 5000);
+      else ui.toast(d.others ? `Read again, and ${d.others} other waiting invoice${d.others === 1 ? '' : 's'} too` : 'Read again', 'success', 3500);
     } catch (e) { ui.toast(e.message, 'error', 5000); go.disabled = false; }
   } });
   const forget = () => sheet.close();
@@ -560,14 +564,14 @@ export function renderInvoice(root, ctx, id) {
       inv.attachments.length ? { id: 'ai', title: 'Read with AI', subtitle: 'On your own Claude, ChatGPT or Gemini account', icon: 'zap', tone: 'amber' } : null,
       inv.tables.length ? { id: 'cols', title: 'Which column is which', subtitle: 'When items or prices landed in the wrong place', icon: 'grid', tone: 'blue' } : null,
       draft.currency === 'USD' ? { id: 'cad', title: 'It’s in Canadian dollars', subtitle: 'The amounts are not US dollars', icon: 'dollar', tone: 'green' } : { id: 'usd', title: 'It’s in US dollars', subtitle: 'Set the exchange rate and file it in Canadian', icon: 'dollar', tone: 'green' },
-      inv.corrected ? { id: 'reset', title: 'Start over', subtitle: 'Drop the changes and read the file again', icon: 'undo', tone: 'gray' } : null,
+      inv.attachments.length || inv.tables.length ? { id: 'reset', title: inv.corrected ? 'Start over' : 'Read it again', subtitle: inv.corrected ? 'Drop the changes and read the file again' : 'From the file, with the newest reader', icon: 'undo', tone: 'gray' } : null,
       { id: 'dismiss', title: 'Not a supplier invoice', subtitle: 'Take it off the list', icon: 'trash', tone: 'red' }].filter(Boolean) });
     if (act === 'ai') readAi();
     if (act === 'cols') columnsSheet(ctx, inv, (d) => { take(d); drawAll(); });
     if (act === 'usd') setCurrency('USD');
     if (act === 'cad') setCurrency('CAD');
     if (act === 'dismiss') dismiss();
-    if (act === 'reset') { clearTimeout(timer); dirty = false; if (saving) await saving; try { take(await api.del(`${SI}/${id}/reading`)); drawAll(); } catch (e) { ui.toast(e.message, 'error'); } }
+    if (act === 'reset') { clearTimeout(timer); dirty = false; if (saving) await saving; try { take(await api.del(`${SI}/${id}/reading`)); drawAll(); ui.toast('Read again', 'success'); } catch (e) { ui.toast(e.message, 'error'); } }
   }
 
   function drawAll() {

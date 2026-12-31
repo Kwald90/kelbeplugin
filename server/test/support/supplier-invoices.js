@@ -157,12 +157,12 @@ const bilingualTop = (number, title = 'INVOICE') => [
   ...at(70, ['Anixter Canada', 68], ['PURCHASE ORDER #', 435]), ...at(82, ['J-4410 SHED', 435]), ...at(100, ['SOLD TO', 68]), ...at(110, ['SAMPLE ELECTRIC LTD', 68]),
 ];
 /** The number on top, its description under it, the reel as an item and again as a charge after the sales total. */
-export const bilingualPdf = () => pdfFromPages([
-  [...bilingualTop('700100200'), ...BILINGUAL(200),
+export const bilingualPdf = (number = '700100200') => pdfFromPages([
+  [...bilingualTop(number), ...BILINGUAL(200),
     ...bilingualItem(246, ['00001', 'IO-700A0BC1-01', '1000', '$950.5000/KM', '$950.50'], ['51020304', 'THHN 10 SOL CU GY 1000C', '--', '--', 'US STOCK']),
     ...bilingualItem(320, ['00002', 'ZX-8841', '4', '$12.2500/EA', '$49.00'], ['ZX-8841', 'GROUND CLAMP BRONZE', '1/2 TO 1 IN ROD', '--', 'STOCK ANYTOWN']),
     ...at(700, ['Page 1 of 2', 287])],
-  [...bilingualTop('700100200'), ...BILINGUAL(200),
+  [...bilingualTop(number), ...BILINGUAL(200),
     ...bilingualItem(246, ['00003', '7ZZ-0603', '200', '$3.1000/MT', '$620.00'], ['6-3C CABLE STR AL', '90C 600V BLK', '"A LONG SPECIFICATION THAT', 'SAYS IT ALL AGAIN"']),
     ...bilingualItem(300, ['00004', '99RL-3030', '2', '$75.0000/EA', '$150.00'], ['30" REEL DEPOSIT', '--']),
     ...at(400, ['MONTANT DES VENTES - SALES TOTAL', 351], ['$1,619.50', 589, true]), ...at(410, ['TOURETS - REEL CHARGES', 351], ['$150.00', 589, true]),
