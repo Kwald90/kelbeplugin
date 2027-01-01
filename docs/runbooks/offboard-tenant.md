@@ -76,6 +76,18 @@ Twilio, Resend, Meta, Anthropic) at those providers, and to check Fishtape is go
 
 ## 3. Delete (after the notice period in the agreement, 30 days by default)
 
+**Uploaded files first.** Deleting the company row (by hand or by HQ's automatic `tenant_purge`) removes the
+rows that say which files on disk are theirs, but not the files. The terms promise the files go too, so list
+them **before** the delete date, and remove exactly those names after the rows are gone:
+
+```bash
+sql -Atc "SELECT substr(storage_key, 1, 2) || '/' || storage_key FROM files WHERE tenant_id = '$T'" > /root/files-$T.txt      # in FILES_DIR
+sql -Atc "SELECT f FROM walkthrough_media, unnest(ARRAY[original_file, output_file, poster_file]) f
+          WHERE tenant_id = '$T' AND f IS NOT NULL" > /root/media-$T.txt                                       # in MEDIA_DIR
+```
+
+The purge job should do this itself (docs/BACKLOG.md).
+
 Every tenant table references `tenants` with `ON DELETE CASCADE`, so deleting the company row
 removes all of its data in one step. `audit_events` has no foreign key on purpose (the log outlives
 the tenant): it stays for 1 year after closure, then goes in the second step below.

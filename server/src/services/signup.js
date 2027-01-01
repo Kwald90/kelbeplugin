@@ -38,7 +38,7 @@
 // prices with fishtape_* ids and lookup keys (see ensureDepositPrice), never anything else.
 // The Stripe client is injected (config.billing.stripe) so tests never touch the network.
 import { randomUUID } from 'node:crypto';
-import { PLANS, CURRENCY, monthlyCents } from '../../../electrical-app/js/plans.js';
+import { PLANS, CURRENCY, periodOf, priceCents } from '../../../electrical-app/js/plans.js';
 import { ApiError } from '../errors.js';
 import { BRAND } from '../brand.js';
 import { isUuid } from '../db.js';
@@ -55,8 +55,8 @@ export const DEPOSIT_CENTS = 100;
 export const DEPOSIT_LOOKUP_KEY = 'fishtape_signup_deposit_cad';
 export const DEPOSIT_PRODUCT_ID = 'fishtape_signup_deposit';
 /** Bump each one when its text changes; stored with each sign-up. The terms are still a draft. */
-export const TERMS_VERSION = '2026-10-19-draft';
-export const PRIVACY_VERSION = '2026-12-27';
+export const TERMS_VERSION = '2027-01-01';
+export const PRIVACY_VERSION = '2027-01-01';
 export const WELCOME_TTL_S = 7 * 24 * 3600;
 export const MAX_USERS = 500;
 const WELCOME_PREFIX = 'ftw_';
@@ -144,6 +144,8 @@ export function checkSignupForm(b) {
   };
   if (!out.companyName) throw fieldError('/companyName', 'is required');
   if (!PROVINCES.includes(out.province)) throw fieldError('/province', 'must be a province or territory code');
+  // The terms are in English only, so Quebec stays closed until there is a French version (site/terms.html).
+  if (out.province === 'QC') throw fieldError('/province', 'is not open for sign-up', 'Fishtape is not available in Quebec yet.');
   if (!out.name) throw fieldError('/name', 'is required');
   if (!EMAIL_RE.test(out.email)) throw fieldError('/email', 'must be a valid email address', 'That email address does not look right.');
   if (!SELF_SERVE_PLANS.includes(out.plan)) throw fieldError('/plan', 'must be starter, pro or business');
@@ -154,9 +156,9 @@ export function checkSignupForm(b) {
   return out;
 }
 
-export function welcomeEmail({ to, name, link, planName, trialEndsAt, depositCents, monthly }) {
+export function welcomeEmail({ to, name, link, planName, trialEndsAt, depositCents, price, period = 'month' }) {
   const first = String(name || '').split(/\s+/)[0] || 'there';
-  const after = monthly != null ? ` Then ${money(monthly)}/month plus tax, less the ${money(depositCents)} deposit on your first invoice.` : '';
+  const after = price != null ? ` Then ${money(price)}/${period} plus tax, less the ${money(depositCents)} deposit on your first invoice.` : '';
   return {
     to, template: 'signup-welcome',
     subject: `Welcome to ${BRAND.name}: confirm your email`,
@@ -349,7 +351,7 @@ export function createSignups({ config, db, email, billing = createBilling({ con
       });
       const link = `${config.publicOrigin}/#/welcome?token=${encodeURIComponent(token)}`;
       await email.send(tx, {
-        ...welcomeEmail({ to: cur.email, name: cur.display_name, link, planName, trialEndsAt, depositCents: paid, monthly: monthlyCents(cur.plan, cur.user_count) }),
+        ...welcomeEmail({ to: cur.email, name: cur.display_name, link, planName, trialEndsAt, depositCents: paid, price: priceCents(cur.plan, cur.user_count), period: periodOf(cur.plan) }),
         tenantId,
       });
       await notifyHq(tx, `New sign-up: ${cur.company_name.slice(0, 80)} (${planName} trial)`,

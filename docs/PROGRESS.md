@@ -19,6 +19,11 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 
 ## 2027-01-01
 
+- **Terms of Service published** (site, [billing](modules/billing.md)). v0.40.1. fishtapehq.com/terms is now the full agreement, in plain words:
+  trial and $1 deposit, renewing and cancelling, whose data it is, checking calculators and AI, QuickBooks, the iPhone app, liability
+  (3 months of fees, at least $100), Alberta law. Reviewed by two AI agents (facts against the code, Canadian law), not by a lawyer. The
+  privacy policy now says the activity log is kept for a year and that the assistant can read records from QuickBooks. Sign-up refuses
+  Quebec until the terms exist in French, and the welcome email gives a yearly plan its yearly price. Open: see docs/BACKLOG.md.
 - **A real cost report for a job, and printing that works from a phone and in dark mode** ([parts](modules/parts.md)). v0.40.0. Print on a
   job's breakdown gives a project cost report: total, how it adds up, by supplier, by month, labour and travel on their own, every part and
   every invoice, each section adding up to the cent. Printing from the browser's own menu gives the same report. Two faults fixed for every

@@ -164,7 +164,7 @@ test('sitemap and robots', () => {
   const sitemap = out.find((o) => o.file === 'sitemap.xml').content;
   const locs = [...sitemap.matchAll(/<loc>https:\/\/fishtapehq\.com([^<]*)<\/loc>/g)].map((m) => m[1]);
   assert.ok(locs.includes('/') && locs.includes('/about') && locs.includes('/features/wire-runs') && locs.includes('/for/ontario') && locs.includes('/services') && locs.includes('/status'));
-  assert.ok(!locs.includes('/terms'), 'noindex drafts stay out');
+  assert.ok(locs.includes('/terms'), 'the published terms are listed');
   assert.ok(locs.includes('/privacy'), 'the published privacy policy is listed');
   for (const l of locs) assert.ok(fileForPath(l), l);
   assert.equal(new Set(locs).size, locs.length);

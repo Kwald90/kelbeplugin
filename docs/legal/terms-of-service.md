@@ -1,5 +1,7 @@
 # Fishtape terms of service (DRAFT)
 
+> **Replaced 2027-01-01.** The terms in force are the public page, `site/terms.html`. This older draft is kept for history only.
+
 > **Draft, not published.** This is a counsel-review draft, not a published or legally reviewed
 > agreement. See [README.md](README.md). These terms are not in force until counsel has reviewed
 > them, the placeholders are filled in, and a subscriber accepts them at sign-up.

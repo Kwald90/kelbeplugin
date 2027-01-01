@@ -32,7 +32,7 @@ export const HAND_WRITTEN = [
   { file: 'pricing.html', path: '/pricing' },
   { file: 'signup.html', path: '/signup' },
   { file: 'status.html', path: '/status' },
-  { file: 'terms.html', path: '/terms', noindex: true },
+  { file: 'terms.html', path: '/terms' },
   { file: 'privacy.html', path: '/privacy' },
 ];
 

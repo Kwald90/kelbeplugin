@@ -1,5 +1,9 @@
 # Public legal documents (DRAFTS — pending counsel review)
 
+> **In force:** the Terms of Service (`site/terms.html`, 2027-01-01) and the Privacy Policy (`site/privacy.html`). Both were
+> written and reviewed with AI, not by a lawyer. When you change either page, change its date and `TERMS_VERSION` or
+> `PRIVACY_VERSION` in `server/src/services/signup.js`. The files below are older working drafts.
+
 This folder holds **drafts** of the public-facing legal documents tenants (subscribers) are given:
 a privacy notice, terms of service, a data processing addendum, and a sub-processor list.
 

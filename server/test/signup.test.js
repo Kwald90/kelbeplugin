@@ -84,6 +84,7 @@ describe('the sign-up form', { skip }, () => {
       [{ plan: 'enterprise' }, 'validation_failed', null],
       [{ users: 0 }, 'validation_failed', null],
       [{ province: 'XX' }, 'validation_failed', null],
+      [{ province: 'QC' }, 'validation_failed', null],
       [{ companyName: '   ' }, 'validation_failed', '/companyName'],
       [{ extra: PII.email }, 'validation_failed', null],
     ];
