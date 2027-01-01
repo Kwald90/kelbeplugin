@@ -222,7 +222,7 @@ function spread(lines, cents) {
 }
 
 /**
- * Paying a bill (status paid): Dr Accounts payable, Cr what paid it (bank unless the bill says), on
+ * Paying a bill (status paid): Dr Accounts payable, Cr what paid it (`payment.method`, else bank), on
  * the payment's date (`payment.date`, set by Mark paid). A bill paid in a payment run (a cheque or EFT
  * from Accounting → Pay bills, `payment.paymentId`) posts nothing here: the run posted one entry for
  * the whole cheque (source 'cheque:<id>'), so the bank line matches the bank statement.
@@ -236,7 +236,7 @@ export function postBillPayment(b) {
   return {
     date: day(b.payment?.date) || day(b.paidOn) || day(b.paidAt) || day(b.updatedAt) || day(b.date),
     memo: `Paid bill${b.number ? ` ${b.number}` : ''}`,
-    lines: compact([dr('ap', total, base), cr(PAID_WITH_KEY[b.paidWith] || 'bank', total, base)]),
+    lines: compact([dr('ap', total, base), cr(PAID_WITH_KEY[b.payment?.method] || PAID_WITH_KEY[b.paidWith] || 'bank', total, base)]),
   };
 }
 

@@ -101,6 +101,7 @@ describe('headings in two languages, and bold printed twice', () => {
     assert.deepEqual([d.subtotalCents, d.charges, d.chargesCents], [161950, [{ label: 'Reel charges', cents: 15000 }], 15000]);
     assert.deepEqual(d.taxes.map((t) => [t.id, t.cents]), [['PST', 11337], ['GST', 8848]]);
     assert.deepEqual([d.number, d.po, d.supplier.key, d.totalCents, d.addsUp, d.warnings], ['700100200', 'J-4410 SHED', 'anixter', 197135, true, []]);
+    assert.deepEqual([d.terms, d.dueDate || null], ['NET EONM', null], 'the terms under their heading, not the heading beside it');
   });
 
   test('columns picked on one of the four rows never beat a reading that adds up', async () => {
@@ -128,6 +129,7 @@ describe('headings in two languages, and bold printed twice', () => {
     ]);
     assert.deepEqual(d.backorders.map((b) => [b.partNo, b.description]), [['QQC ZB9-2', 'NOT SHIPPED YET']]);
     assert.deepEqual([d.number, d.subtotalCents, d.taxes, d.totalCents, d.addsUp], ['ZZ 0400123', 67802, [{ id: 'GST', label: 'GST', cents: 3390 }, { id: 'PST', label: 'PST', cents: 4746 }], 75938, true]);
+    assert.equal(d.terms, '2% 10TH FOLLOW NET30', 'printed under the items, beside the totals');
   });
 
   test('the maker in a column of its own; boxes of stars and notices are not the description', async () => {

@@ -168,7 +168,7 @@ function Invoke-Scan {
   $key = (New-Object Management.Automation.PSCredential('key', $secure)).GetNetworkCredential().Password
   $sent = @{}
   if (Test-Path -LiteralPath $SentFile) { Get-Content -LiteralPath $SentFile -Encoding UTF8 | ForEach-Object { $sent[$_] = $true } }
-  $files = Get-ChildItem -LiteralPath $config.folder -File -Recurse -Depth 3 | Where-Object { $Types -contains $_.Extension.ToLower() -and $_.Length -gt 0 -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddSeconds(-10) -and -not $_.Name.StartsWith('~$') }
+  $files = Get-ChildItem -LiteralPath $config.folder -File -Recurse -Depth 3 | Where-Object { $Types -contains $_.Extension.ToLower() -and $_.Length -gt 0 -and $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddSeconds(-10) -and -not $_.Name.StartsWith('~$') }
   foreach ($f in $files) {
     $id = "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
     if ($sent.ContainsKey($id)) { continue }

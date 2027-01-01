@@ -98,6 +98,23 @@ bills. You can undo a whole import.
 **Overview** shows what you spent, by month, by job and by supplier, what is on no job, what you still have to
 pay, and the biggest price changes. Pick a period, a supplier or a job.
 
+## Paying suppliers
+
+**To pay** lists every filed invoice that isn't paid yet, by supplier, with the total and what is overdue.
+
+1. Tap the invoices you paid. Or tap a supplier's box for all of theirs, **Next 50**, or **Tick all**. On a computer, hold Shift to tick a range.
+   Narrow the list first by supplier, or by date: **Up to the end of November**.
+2. Have a statement? Tap **From a list** and paste the invoice numbers. Dates and amounts beside them don't matter. It tells you
+   which numbers it couldn't find.
+3. Tap **Mark paid**, pick the date, and add how you paid and the cheque number if you want to keep it.
+
+Made a mistake? Tap **Undo** at the top of the page. Later, open **Paid**, tick them and tap **Mark unpaid**. You can also mark one
+invoice paid on its own page. This only keeps track: Fishtape doesn't send any money. If QuickBooks is connected, pay them there, and they
+show as paid here by themselves.
+
+**When they are due** comes from the invoice: a printed due date, or terms like NET30. If it prints neither, tap **Set terms** beside the
+supplier. That also dates their unpaid invoices that have no due date of their own.
+
 ## Jobs
 
 **Jobs** shows what each job bought. Open one for the total with tax, every part with quantity, price
@@ -121,6 +138,7 @@ Fishtape; the program itself does not run from the drive.
 ## Fixing a mistake
 
 - Wrong job or part on a filed invoice: open it and change it there, one item or several at once. Prices and job costs follow.
+- Wrong part number or description on a filed invoice: open it and tap **Edit** on the item. Its price history moves to the new number.
 - Filed by mistake: **Void**, then **Put it back on the list**. Part numbers and descriptions that were missed the first time are filled in.
 - A part number or description is missing or wrong on a waiting invoice: tap **More**, then **Read it again** (**Start over** if someone
   changed it). Or tap the item and type it in.

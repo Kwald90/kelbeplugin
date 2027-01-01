@@ -155,6 +155,7 @@ const bilingualItem = (y, [no, part, qty, price, amount], under) => [
 const bilingualTop = (number, title = 'INVOICE') => [
   ...at(30, [title, 500]), ...at(40, ['INVOICE #', 365], ['INVOICE DATE', 445]), ...at(52, [number, 365], ['03/14/2026', 445]),
   ...at(70, ['Anixter Canada', 68], ['PURCHASE ORDER #', 435]), ...at(82, ['J-4410 SHED', 435]), ...at(100, ['SOLD TO', 68]), ...at(110, ['SAMPLE ELECTRIC LTD', 68]),
+  ...at(130, ['NO DU CLIENT - CUSTOMER #', 18], ['NO. DE PROJET -', 140], ['TERMES - PMT TERMS', 239], ['NO DE LIC T.V.Q. - PROV.ST.LIC.NO', 406]), ...at(134, ['CUSTOMER PROJECT #', 132]), ...at(147, ['100200', 16], ['NET EONM', 226], ['000000-0', 326]),
 ];
 /** The number on top, its description under it, the reel as an item and again as a charge after the sales total. */
 export const bilingualPdf = (number = '700100200') => pdfFromPages([
@@ -187,7 +188,7 @@ export const boldTwicePdf = () => pdfFromPages([[
   ...makerItem(250, ['5', 'QQB', '4410', '2', '3', '10.00', 'E', '30.00'], '(88123) 1" PVC BUSHING', 'NON-CANCELLABLE/NON-RETURNABLE'),
   ...makerItem(290, ['6', 'QQC', 'ZB9-2', '6', '0', '15.02', 'E', '0.00'], 'NOT SHIPPED YET'),
   ...twice(makerItem(320, ['40', 'QQD', 'M9X312', '0', '40', '11.50', 'E', '460.00'], 'BUSBAR 3P 12', 'DUE TO A POTENTIAL CANADA POST STRIKE, PLEASE MAKE', 'ARRANGEMENTS TO GET INVOICES & STATEMENTS SENT OUT')),
-  ...at(690, ['TOTAL GOODS INCLUDING PST', 20], ['$725.48', 191]),
+  ...at(690, ['TOTAL GOODS INCLUDING PST', 20], ['$725.48', 191]), ...at(700, ['TERMS FOR PROMPT PAYMENT', 20], ['2% 10TH FOLLOW NET30', 150]),
   ...twice(at(695, ['Unless there are different or additional terms and', 275], ['TOTAL GOODS', 470])), ...at(695, ['678.02', 590, true]),
   ...twice(at(711, ['PAY BEFORE', 42], ['REMIT ONLY', 126], ['SAVE', 219], ['Buyer agrees that', 275], ['GST/HST', 465])), ...at(711, ['33.90', 590, true]),
   ...at(723, ['04/10/26', 37], ['745.82', 116], ['13.56', 208], ["will be governed by the supplier's terms", 275]), ...twice(at(727, ['PST', 477])), ...at(727, ['47.46', 590, true]),

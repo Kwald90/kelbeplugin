@@ -655,6 +655,8 @@ function aroundTable(doc, rows, t, hints) {
   const top = t ? t.header.index : rows.length, sheet = !rows.some((r) => r.y != null);
   const g = gridFields(rows, { to: t ? top : Math.min(rows.length, 60) });
   if (t && !g.number) { const below = gridFields(rows, { from: top + t.header.span }); if (below.number?.rank >= 2) g.number = below.number; }
+  // Some print the terms under the items, beside the totals.
+  if (t && !g.terms) { const below = gridFields(rows, { from: top + t.header.span }); if (/\bnet(?:\b|\d)/i.test(below.terms?.value || '')) g.terms = below.terms; }
   // The strip above the table is surer than a loose match in the text; a bare "Date" or "No." only fills a gap.
   const over = (field, min) => { const f = g[field]; if (f && (f.rank >= min || !doc[field])) doc[field] = f.value; };
   over('number', 1); over('orderNumber', 2); over('account', 3);

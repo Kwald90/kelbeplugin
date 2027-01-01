@@ -195,7 +195,8 @@ describe('QuickBooks alert emails and the job', { skip }, () => {
     await t.superPool.query("INSERT INTO qbo_api_usage (month, tenant_id, environment, coreplus_calls) VALUES ($1, $2, 'production', 320000)", [month, tenants[0]]);
     const first = await runQboAlerts({ db: t.db, notifyEmail: NOTIFY, env: ENV, rules: [rule('qbo_budget')] });
     assert.equal(first.emailed, 2, 'the workspace at 70% and Alpha over half its budget');
-    await t.superPool.query("UPDATE email_outbox SET created_at = now() - interval '3 hours'");
+    // Three hours ago, but never before the 1st: an email from last month does not count.
+    await t.superPool.query("UPDATE email_outbox SET created_at = greatest(now() - interval '3 hours', date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')");
     assert.equal((await runQboAlerts({ db: t.db, notifyEmail: NOTIFY, env: ENV, rules: [rule('qbo_budget')] })).emailed, 0, 'not again this month');
     await t.superPool.query('DELETE FROM email_outbox');
     const quiet = await runQboAlerts({ db: t.db, notifyEmail: '', env: ENV, rules: [rule('qbo_budget')] });

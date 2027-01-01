@@ -251,6 +251,7 @@ describe('supplier invoices from files', { skip }, () => {
     const bill = await record(A.tenantId, 'bills', f.body.billId);
     assert.deepEqual(bill.lines.map((l) => [l.partNo || null, l.mfrNo || null, l.amountCents, l.costType]), [['IO-700A0BC1-01', '51020304', 95050, 'material'], ['ZX-8841', null, 4900, 'material'], ['7ZZ-0603', null, 62000, 'material'], [null, null, 15000, 'other']]);
     assert.equal(bill.totalCents, 197135);
+    assert.deepEqual([bill.date, bill.dueDate], ['2026-03-14', '2026-04-30'], 'NET EONM on it: the end of the next month');
     const back = await take(A, reelCreditPdf(), 'reels-back.pdf');
     assert.deepEqual([back.open, back.note], [['credit'], 'This is a credit.']);
     const g = await post(A.token, `/${back.id}/file`, { jobId: 'job-1', force: true });
@@ -273,6 +274,9 @@ describe('supplier invoices from files', { skip }, () => {
     const back = await post(A.token, `/${d.id}/restore`);
     assert.equal(back.status, 200, JSON.stringify(back.body));
     assert.deepEqual([back.body.lines.map((l) => l.partNo), back.body.totalCents, back.body.open], [d.lines.map((l) => l.partNo), 75938, []]);
+    const f = await post(A.token, `/${back.body.id}/file`, { jobId: 'job-1', force: true });
+    assert.equal(f.status, 201, JSON.stringify(f.body));
+    assert.equal((await record(A.tenantId, 'bills', f.body.billId)).dueDate, '2026-04-13', 'NET30 on it: thirty days');
   });
 
   test('filed by mistake: void the bill, put the invoice back, file it again', async () => {

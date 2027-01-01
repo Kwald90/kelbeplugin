@@ -104,11 +104,13 @@ export function vendorChoices(vendors, keepId = null) {
   return vendors.filter((v) => vendorActive(v) || v.id === keepId).sort((a, b) => vendorName(a).localeCompare(vendorName(b)));
 }
 
-/** A bill's due date from the supplier's terms ("Net 30", "net 15 days"), or null when they name no days. */
+/** A bill's due date from terms ("Net 30", "NET30", "End of month", "NET EOM", "NET EONM": end of next month), or null when they say none. */
 export function dueFromTerms(terms, date) {
-  const m = /\bnet\s*(\d{1,3})\b/i.exec(String(terms || ''));
-  if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
+  const t = String(terms || ''), m = /\bnet\s*(\d{1,3})\b/i.exec(t);
+  const end = m ? null : /\b(?:eonm|end of (?:the )?next month)\b/i.test(t) ? 1 : /\b(?:eom|end of (?:the )?month)\b/i.test(t) ? 0 : null;
+  if ((!m && end == null) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
   const [y, mo, d] = date.split('-').map(Number);
+  if (end != null) return new Date(Date.UTC(y, mo + end, 0)).toISOString().slice(0, 10);
   return new Date(Date.UTC(y, mo - 1, d + Number(m[1]))).toISOString().slice(0, 10);
 }
 

@@ -53,7 +53,7 @@ export function overviewView(ctx) {
       { label: 'Invoices', value: now.invoices.toLocaleString(), hint: `from ${plural(now.suppliers.length, 'supplier')}`, dataset: { tile: 'invoices' } },
       job ? null : { label: 'On no project', value: ui.fmtMoney(loose.cents), hint: loose.lines ? plural(loose.lines, 'item') : 'Everything has a project', href: loose.lines && jobTotals(null, src).lines ? jobHref(null) : null, dataset: { tile: 'loose' } },
       now.shelfCents > 0 ? { label: 'Taken from the shelf', value: ui.fmtMoney(now.shelfCents), hint: job ? 'for this project, bought before' : 'and put on projects', href: ctx.on('shelf') ? '#/shelf/taken' : null, dataset: { tile: 'shelf' } } : null,
-      pay.toPay ? { label: 'To pay suppliers', value: ui.fmtMoney(pay.toPayCents), hint: pay.overdue ? `${ui.fmtMoney(pay.overdueCents)} overdue` : plural(pay.toPay, 'invoice'), tone: pay.overdue ? 'danger' : null, dataset: { tile: 'pay' } } : null]));
+      pay.toPay ? { label: 'To pay suppliers', value: ui.fmtMoney(pay.toPayCents), hint: pay.overdue ? `${ui.fmtMoney(pay.overdueCents)} overdue` : plural(pay.toPay, 'invoice'), tone: pay.overdue ? 'danger' : null, href: '#/parts/pay', dataset: { tile: 'pay' } } : null]));
     if (!now.lines && !now.shelfCents) { body.append(ui.empty({ compact: true, icon: 'search', title: 'Nothing bought in this period', text: 'Pick a longer period, or every supplier and project.' })); return; }
 
     const buckets = chartBuckets(now.months), todo = [];

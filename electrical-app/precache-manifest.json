@@ -208,6 +208,8 @@
   "./js/lib/parts-jobs-ui.js",
   "./js/lib/parts-overview-ui.js",
   "./js/lib/parts-overview.js",
+  "./js/lib/parts-pay-ui.js",
+  "./js/lib/parts-pay.js",
   "./js/lib/parts-review.js",
   "./js/lib/parts-setup-ui.js",
   "./js/lib/parts-shelf-ui.js",

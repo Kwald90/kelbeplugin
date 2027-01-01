@@ -201,3 +201,48 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 .pt-pickrow.is-gone .ios-row-title { color: var(--text-muted); text-decoration: line-through; }
 .pt-pickrow:last-child .ios-row-body { border-bottom: 0; }
 .pt-pickrow:not(:last-child) .ios-row-body { border-bottom: .5px solid var(--separator); }
+
+/* ---- to pay: tick many, mark them paid ---- */
+.pt-tabs .segment { white-space: nowrap; }
+.pt-payview { max-width: 320px; margin: 0 0 var(--s3); }
+.pt-paytools { display: grid; grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(0, auto)); gap: var(--s2); margin-bottom: var(--s3); }
+.pt-paytools .search-field { margin: 0; }
+.pt-payfilter { min-width: 0; max-width: 220px; min-height: var(--tap); padding: 0 var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-subhead); text-overflow: ellipsis; }
+.pt-payquick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); font-size: var(--fs-subhead); }
+.pt-payquick > .muted { margin-right: auto; padding-left: var(--s1); font-variant-numeric: tabular-nums; }
+.pt-payquick .btn { min-height: 36px; }
+.pt-payhead { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) 0 0; }
+.pt-payhead-main, .pt-payrow-main { display: flex; flex: 1; align-items: center; min-width: 0; min-height: 52px; gap: var(--s1); cursor: pointer; -webkit-user-select: none; user-select: none; }
+.pt-payhead .pt-tick, .pt-payrow .pt-tick { margin-left: 4px; }
+.pt-payhead .pt-tick:empty { width: 12px; margin: 0; }
+.pt-payhead-name { font-size: var(--fs-callout); font-weight: 600; overflow-wrap: anywhere; }
+.pt-payrow { display: flex; align-items: stretch; background: var(--surface); }
+.pt-payrow:not(:last-child) { border-bottom: .5px solid var(--separator); }
+.pt-payrow.is-picked { background: var(--accent-soft); }
+.pt-payrow.is-fixed .pt-payrow-main { cursor: default; } .pt-payrow.is-fixed .pt-tick { color: var(--text-muted); cursor: default; }
+@media (hover: hover) { .pt-payrow:not(.is-picked, .is-fixed):hover { background: var(--surface-2, var(--surface)); } }
+.pt-payrow:has(input:focus-visible) { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
+.pt-payrow-text { display: grid; flex: 1; min-width: 0; padding: var(--s2) 0; }
+.pt-payrow-no { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s2); font-size: var(--fs-callout); font-weight: 500; overflow-wrap: anywhere; }
+.pt-payrow-sub { overflow: hidden; color: var(--text-muted); font-size: var(--fs-footnote); line-height: var(--lh-footnote); text-overflow: ellipsis; }
+.pt-payrow-amt { display: grid; flex: none; justify-items: end; padding-left: var(--s2); font-size: var(--fs-callout); font-weight: 600; font-variant-numeric: tabular-nums; }
+.pt-payrow-amt small { color: var(--text-muted); font-size: var(--fs-footnote); font-weight: 400; }
+.pt-payrow-open { display: grid; place-items: center; flex: none; width: var(--tap); color: var(--text-muted); }
+.pt-payrow-open:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; border-radius: var(--r-sm); }
+.pt-paybar-note { display: flex; justify-content: center; align-items: baseline; gap: var(--s3); width: max-content; max-width: 100%; margin: 0 auto var(--s2); padding: 6px var(--s4); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-2, 0 2px 8px rgb(0 0 0 / .12)); color: var(--text); font-size: var(--fs-subhead); }
+.pt-paybar-note span { color: var(--text-muted); } .pt-paybar-note .num { color: var(--text); font-weight: 600; }
+.pt-paysum { margin-top: var(--s2); } .pt-paysum ul { margin: 0 0 var(--s3); padding: 0; list-style: none; }
+.pt-paysum li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(92px, auto); gap: var(--s3); padding: var(--s2) 0; border-bottom: .5px solid var(--separator); font-size: var(--fs-subhead); }
+.pt-paysum li strong { text-align: right; } .pt-paysum li.is-total { border-bottom: 0; font-weight: 600; } .pt-paysum p { margin: 0; font-size: var(--fs-footnote); }
+@media (max-width: 760px) {
+  .pt-paytools { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pt-paytools .search-field { grid-column: 1 / -1; }
+  .pt-payfilter { width: 100%; padding: 0 var(--s2); }
+  .pt-payview { max-width: none; }
+  /* Six tabs: each as wide as its word, so none is cut short. They slide on a very narrow phone. */
+  .pt-tabs.segmented { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .pt-tabs.segmented::-webkit-scrollbar { display: none; }
+  .pt-tabs .segmented-thumb { display: none; }
+  .pt-tabs .segment { flex: 1 0 auto; padding: 0 5px; }
+  .pt-tabs .segment[aria-checked="true"] { background: var(--control-thumb); box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
+  .pt-payquick > .muted { width: 100%; }
+}

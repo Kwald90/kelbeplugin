@@ -552,7 +552,8 @@ function renderBill(root, ctx, id) {
         : 'Pay this bill in QuickBooks: it is marked paid here when QuickBooks sync runs again.') : null,
       // Paid in a payment run (Accounting → Pay bills): the cheque is the payment; voiding it reopens the bill.
       doc.status === 'paid' && doc.payment?.paymentId ? h('p', { class: 'muted pu-note', dataset: { paidByRun: '1' } },
-        `Paid by ${doc.payment.method === 'cheque' && doc.payment.number ? `cheque ${doc.payment.number}` : 'EFT'}${doc.payment.date ? ` on ${ui.fmtDate(doc.payment.date)}` : ''}. To undo it, void the payment in Accounting → Pay bills.`) : null);
+        `Paid by ${doc.payment.method === 'cheque' && doc.payment.number ? `cheque ${doc.payment.number}` : 'EFT'}${doc.payment.date ? ` on ${ui.fmtDate(doc.payment.date)}` : ''}. To undo it, void the payment in Accounting → Pay bills.`)
+        : doc.kind === 'bill' && doc.status === 'paid' && doc.payment?.date ? h('p', { class: 'muted pu-note' }, `Paid on ${ui.fmtDate(doc.payment.date)}${PAID_WITH_LABEL[doc.payment.method] ? ` by ${PAID_WITH_LABEL[doc.payment.method].toLowerCase()}${doc.payment.number ? ` ${doc.payment.number}` : ''}` : doc.payment.number ? `, reference ${doc.payment.number}` : ''}.`) : null);
     // What else can be done, and where it leads: rows under the status (Void and Delete go last, in red).
     const rows = [
       doc.kind === 'bill' && doc.status === 'paid' && !paidBy && !doc.payment?.paymentId ? ui.listRow({ icon: 'undo', tone: 'gray', title: 'Mark unpaid', onClick: () => setStatus('open', { payment: null }) }) : null,

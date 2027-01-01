@@ -447,7 +447,7 @@ async function createBill(tx, records, row, a, { jobId, vendorId = null, by = nu
   const parsed = inCanadian(a.parsed);
   const lines = await withItems(tx, parsed.lines, vId, vendor ? a.vendors : [...a.vendors, { id: vId, name: a.parsed.supplier?.name || '' }]);
   const bill = billFromEmail({ ...parsed, date, lines }, {
-    vendorId: vId, jobId, settings: a.settings, dueDate: a.parsed.dueDate || dueFromTerms(vendor?.terms, date), supplierEmailId: row.id, messageId: row.message_id,
+    vendorId: vId, jobId, settings: a.settings, dueDate: a.parsed.dueDate || dueFromTerms(a.parsed.terms, date) || dueFromTerms(vendor?.terms, date), supplierEmailId: row.id, messageId: row.message_id,
     receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null, receipt, source: row.source || 'email', file: row.source && row.source !== 'email' ? row.subject : null,
   });
   if (draft) { bill.status = 'draft'; }

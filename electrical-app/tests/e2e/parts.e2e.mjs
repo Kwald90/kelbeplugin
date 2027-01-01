@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 const WT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRATCH = process.argv[2] || mkdtempSync(join(tmpdir(), 'fishtape-parts-e2e-'));
 mkdirSync(SCRATCH, { recursive: true });
-const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails', 'ai'].includes(process.argv[3]) ? process.argv[3] : 'all';
+const PART = ['invoices', 'projects', 'shelf', 'activity', 'emails', 'ai', 'pay'].includes(process.argv[3]) ? process.argv[3] : 'all';
 const SERVER = join(WT, 'server');
 const APPDIR = join(WT, 'electrical-app');
 const SLOW = Number(process.env.E2E_SLOW) || 1; // E2E_SLOW=4 waits four times as long, for a busy computer
@@ -975,6 +975,89 @@ try {
     const [m] = await row("SELECT data FROM stock_moves WHERE tenant_id = $1 AND data->>'jobId' = 'job-a'", [tg]);
     if (m?.data.qty !== 1 || m.data.unitCostCents !== 185) throw new Error(J(m));
     await go(sam, '#/toolbox'); await sam.waitFor('document.querySelectorAll("[data-tool]").length === 4', 'the tools'); if (/\$/.test(await main(sam))) throw new Error('a price in the toolbox'); await sam.shot('122-crew-toolbox');
+  });
+  }
+  // To pay (docs/modules/parts.md): 130 filed invoices from two suppliers, fifty at a time, undo, a statement, terms. Alone only.
+  if (PART === 'pay') {
+  const phone = (p, dark = false) => p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }).then(() => p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })).then(() => sleep(350));
+  const desk = (p) => p.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }).then(() => p.send('Emulation.setEmulatedMedia', { features: [] })).then(() => sleep(350));
+  const ticked = (p) => p.evaluate('[...document.querySelectorAll("[data-pay-row] input:checked")].length');
+  const barSays = (p, re) => p.waitFor(`new RegExp(${J(re.source)}).test(document.querySelector(".pt-paybar")?.innerText || "")`, `the bar: ${re.source}`);
+  const states = async () => Object.fromEntries((await row("SELECT data->>'status' AS s, count(*)::int AS n FROM bills WHERE tenant_id = $1 AND id LIKE 'pay-%' AND deleted_at IS NULL GROUP BY 1", [tg])).map((x) => [x.s, x.n]));
+  /** Synced, and the server refused nothing. */
+  const saved = async (p) => { await synced(p); const no = await p.evaluate('JSON.stringify(kelbe.store.queue.filter((e) => e.state === "rejected").map((e) => [e.id, e.error]).slice(0, 2))'); if (no !== '[]') throw new Error(`refused: ${no}`); };
+  const same = (a, b, what) => { if (J(a) !== J(b)) throw new Error(`${what}: ${J(a)}, not ${J(b)}`); };
+  const payData = (i) => { const north = i <= 90, d = new Date(Date.UTC(2025, 0, 2 + i * 2)).toISOString().slice(0, 10), cents = 1000 + i * 100; return { number: north ? `NS ${String(960000 + i).padStart(7, '0')}` : String(766000000 + i), vendorId: north ? 'pay-north' : 'pay-bright', date: d, dueDate: d, status: 'open', jobId: 'job-a', lines: [{ description: `P-${i} · PART NUMBER ${i}`, partNo: `P-${i}`, qty: 1, uom: 'EA', per: 1, price: cents / 100, amountCents: cents, costType: 'material' }], taxes: [], subtotalCents: cents, taxCents: 0, totalCents: cents, source: { kind: 'upload', po: `BARN ${i}` } }; };
+
+  await step('To pay lists every unpaid invoice by supplier', async () => {
+    for (const [id, name] of [['pay-north', 'North Supply'], ['pay-bright', 'Bright Electric']]) await superDb.query("INSERT INTO vendors (tenant_id, id, data, created_by, updated_by) VALUES ($1, $2, $3, 'system:e2e', 'system:e2e')", [tg, id, { name, active: true }]);
+    for (let i = 1; i <= 130; i++) await superDb.query("INSERT INTO bills (tenant_id, id, data, created_by, updated_by) VALUES ($1, $2, $3, 'system:e2e', 'system:e2e')", [tg, `pay-${i}`, payData(i)]);
+    await signInOwner(own, people.owner);
+    await own.waitFor('kelbe.sync?.status().state === "synced"', 'signed in', 30000); await saved(own);
+    await go(own, '#/parts'); await tap(own, 'To pay'); await own.waitFor('location.hash === "#/parts/pay" && document.querySelectorAll("[data-pay-group]").length >= 2', 'the suppliers');
+    await has(own, /130 invoices · \$9,815\.00 overdue \(130\)/, 'the total');
+    await own.shot('130-to-pay');
+  });
+
+  await step('the next fifty, marked paid together, then undone', async () => {
+    await own.fill('select[aria-label="Supplier"]', 'pay-north'); await sleep(250);
+    await tap(own, 'Next 50'); await barSays(own, /50 ticked[\s\S]*\$1,775\.00/); same(await ticked(own), 50, 'ticked'); await own.shot('131-fifty');
+    await own.click('Mark 50 paid', '.pt-paybar'); await sheetHas(own, /North Supply/); await sheetHas(own, /doesn’t send any money/);
+    await own.fill('.sheet select[name=method]', 'cheque'); await own.fill('.sheet input[name=number]', '1042'); await own.shot('132-pay-sheet'); await own.click('Mark 50 paid', TOP); await gone(own);
+    await own.waitFor('document.querySelector(\'[data-pay-done="50"]\')', 'the word that they are paid'); await saved(own); same(await states(), { open: 80, paid: 50 }, 'on the server'); await own.shot('133-done');
+    const [b] = await row("SELECT data FROM bills WHERE tenant_id = $1 AND id = 'pay-1'", [tg]);
+    if (b.data.payment.method !== 'cheque' || b.data.payment.number !== '1042' || b.data.lines.length !== 1) throw new Error(J(b.data));
+    await tap(own, 'Undo'); await saved(own); same(await states(), { open: 130 }, 'after undo');
+    await sleep(400); await tap(own, 'Next 50'); await sleep(200); await tap(own, 'Next 50'); await barSays(own, /90 ticked/); await tap(own, 'Clear', '.pt-paybar'); await sleep(200); same(await ticked(own), 0, 'after Clear');
+    return '50 paid in one go, and back';
+  });
+
+  await step('a whole supplier with one tap, a range with Shift, and one left out', async () => {
+    await own.fill('select[aria-label="Supplier"]', ''); await sleep(250);
+    await own.evaluate('document.querySelector(\'[data-pay-group="pay-bright"] .pt-payhead input\').click(); true'); await barSays(own, /40 ticked/);
+    await own.evaluate('document.querySelector(\'[data-pay-row="pay-95"] input\').click(); true'); await barSays(own, /39 ticked/);
+    if (!(await own.evaluate('document.querySelector(\'[data-pay-group="pay-bright"] .pt-payhead input\').indeterminate'))) throw new Error('the supplier box does not say "some"');
+    await own.evaluate('(() => { const a = document.querySelector(\'[data-pay-row="pay-3"] input\'), b = document.querySelector(\'[data-pay-row="pay-7"] input\'); a.click(); b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true })); return true; })()'); await barSays(own, /44 ticked/); await own.shot('134-mixed');
+    // Looking at one and coming back keeps the ticks.
+    await own.evaluate('document.querySelector(\'[data-pay-row="pay-3"] .pt-payrow-open\').click(); true'); await has(own, /P-3/, 'the invoice'); await go(own, '#/parts/pay'); await barSays(own, /44 ticked/);
+    await tap(own, 'Clear', '.pt-paybar');
+  });
+
+  await step('numbers pasted from a statement', async () => {
+    await tap(own, 'From a list'); await sheetHas(own, /Paste the invoice numbers/);
+    await own.fill('.sheet textarea', '2025-01-04  NS 0960001  $11.00\n0960002  12.00\n766000100\n5559999'); await own.click('Tick them', TOP); await sheetHas(own, /3 ticked, 1 not/); await sheetHas(own, /5559999/); await own.shot('135-from-a-list');
+    await own.evaluate('document.querySelector(".sheet [aria-label=Close], .sheet .sheet-close, .sheet-head button")?.click(); true'); await gone(own); await barSays(own, /3 ticked/);
+    await own.click('Mark 3 paid', '.pt-paybar'); await own.click('Mark 3 paid', TOP); await gone(own); await saved(own); same(await states(), { open: 127, paid: 3 }, 'on the server');
+  });
+
+  await step('the Paid list, by payment, and one put back', async () => {
+    await own.evaluate('[...document.querySelectorAll(".pt-payview button, .pt-payview [role=radio], .pt-payview [role=tab]")].find((b) => b.innerText.trim() === "Paid").click(); true'); await own.waitFor('document.querySelectorAll("[data-pay-row]").length === 3', 'three paid'); await own.shot('136-paid');
+    await own.evaluate('document.querySelector(\'[data-pay-row="pay-100"] input\').click(); true'); await own.click('Mark 1 unpaid', '.pt-paybar'); await saved(own); same(await states(), { open: 128, paid: 2 }, 'on the server');
+    await own.evaluate('[...document.querySelectorAll(".pt-payview button, .pt-payview [role=radio], .pt-payview [role=tab]")].find((b) => b.innerText.trim() === "To pay").click(); true'); await sleep(300);
+  });
+
+  await step('a supplier’s terms set the due dates', async () => {
+    await own.evaluate('document.querySelector(\'[data-pay-group="pay-bright"] .pt-text-btn\').click(); true'); await sheetHas(own, /When are they due/); await own.shot('137-terms'); await own.click('Save', TOP); await gone(own); await saved(own);
+    const [b] = await row("SELECT data FROM bills WHERE tenant_id = $1 AND id = 'pay-130'", [tg]); const want = new Date(Date.parse(b.data.date) + 30 * 86400000).toISOString().slice(0, 10);
+    same(b.data.dueDate, want, 'thirty days'); const [v] = await row("SELECT data FROM vendors WHERE tenant_id = $1 AND id = 'pay-bright'", [tg]); same(v.data.terms, 'Net 30', 'terms kept');
+  });
+
+  await step('one invoice: its part number and description, its due date, paid and not paid', async () => {
+    await go(own, '#/parts/bills/pay-110'); await own.waitFor('!!document.querySelector(\'[data-line-words="0"]\')', 'Edit on the line'); await own.shot('138-invoice');
+    await own.evaluate('document.querySelector(\'[data-line-words="0"]\').click(); true'); await sheetHas(own, /Part number and description/); await own.fill('.sheet input[name=partNo]', 'QO120'); await own.fill('.sheet textarea[name=description]', 'BREAKER 1P 20A PLUG ON'); await own.shot('139-words'); await own.click('Save', TOP); await gone(own); await saved(own);
+    let [b] = await row("SELECT data FROM bills WHERE tenant_id = $1 AND id = 'pay-110'", [tg]); same([b.data.lines[0].partNo, b.data.lines[0].description, b.data.lines[0].amountCents, b.data.lines[0].qty], ['QO120', 'QO120 · BREAKER 1P 20A PLUG ON', 12000, 1], 'the line');
+    await has(own, /BREAKER 1P 20A PLUG ON/); await go(own, '#/parts/prices'); await has(own, /QO120/, 'under its right number');
+    await go(own, '#/parts/bills/pay-110'); await tap(own, 'Mark paid'); await sheetHas(own, /Paid on/); await own.click('Mark paid', TOP); await gone(own); await has(own, /Mark unpaid/, 'paid'); await saved(own); await own.shot('140-invoice-paid');
+    await tap(own, 'Mark unpaid'); await has(own, /To pay/, 'to pay again'); await saved(own); [b] = await row("SELECT data FROM bills WHERE tenant_id = $1 AND id = 'pay-110'", [tg]); same([b.data.status, b.data.payment], ['open', null], 'put back');
+  });
+
+  await step('on a phone, light and dark', async () => {
+    await phone(own); await go(own, '#/parts/pay'); await sleep(300); await noOverflow(own, 'To pay on a phone'); await own.shot('141-phone');
+    const cut = await own.evaluate('[...document.querySelectorAll(".segmented, [role=tablist], .ios-segmented")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "hidden").length'); if (cut) throw new Error('a row of tabs is cut off');
+    const short = await own.evaluate('(() => { const t = document.querySelector(".pt-tabs"); return [t.scrollWidth - t.clientWidth, ...[...t.querySelectorAll(".segment-label")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)]; })()'); if (short[0] > 1 || short.length > 1) throw new Error(`tabs do not fit: ${J(short)}`);
+    await tap(own, 'Next 50'); await barSays(own, /50 ticked/); await sleep(250); await own.shot('142-phone-ticked'); await own.click('Mark 50 paid', '.pt-paybar'); await sheetHas(own, /Paid on/); await sleep(300); await own.shot('143-phone-sheet');
+    await own.click('Mark 50 paid', TOP); await gone(own); await saved(own); await sleep(300); await own.shot('144-phone-done'); await phone(own, true); await own.shot('145-phone-dark'); await tap(own, 'Next 50'); await sleep(250); await own.shot('146-phone-dark-ticked'); await tap(own, 'Clear', '.pt-paybar');
+    await go(own, '#/parts/bills/pay-129'); await sleep(400); await noOverflow(own, 'one invoice on a phone'); await own.shot('147-phone-invoice'); await desk(own);
   });
   }
   // Alone only: it connects a (made-up) mail account. Nothing leaves: the sending worker doesn't run here.

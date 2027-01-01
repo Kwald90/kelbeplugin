@@ -17,12 +17,15 @@ A filed invoice never changes the price book by itself. The part page offers **U
   to pay; biggest price changes. Filters for period, supplier and job
 - `#/parts/charge/:jobId` : bill the customer for a job's parts at cost plus a markup, whole or one line, never twice
 - `#/parts` : drop files, choose files or scan with the camera; the invoices to check; File all; **Select** to take several off; the latest filed
+- `#/parts/pay` : every unpaid invoice by supplier. Tick one, a supplier, the next 50, all that show, or numbers pasted from a statement;
+  mark them paid together with a date, how and a reference; **Undo**. **Paid** lists them by payment and puts them back. Terms per supplier; CSV
 - `#/parts/files` : every file added, with how many of its invoices are on the list, filed, doubles or removed
 - `#/parts/files/:id` : the invoices of one file: remove all of it or the ticked ones, and put them back
 - `#/parts/invoices/:id` : one invoice before filing. The original beside what was read: supplier, number,
   date, PO, job, lines (edit, split, link to the price book, put on another job), charges, taxes, total. **One job** or
   **Choose per item** on top: per item, every line has a full-size job button, and each job's share shows as it grows
-- `#/parts/bills/:id` : the same invoice after filing. Jobs (one item, or several ticked) and part links can still be changed; Void
+- `#/parts/bills/:id` : the same invoice after filing. Jobs (one item, or several ticked), part links, part
+  number, description and due date can still be changed; **Mark paid** and back; Void
 - `#/parts/prices` : every part with its last price and change; search, supplier, sort, CSV
 - `#/parts/item/:key` : one part: last, previous, lowest, 12-month spend, chart by supplier, every purchase,
   the numbers suppliers know it by, merge with another item
@@ -56,6 +59,11 @@ A filed invoice never changes the price book by itself. The part page offers **U
 ## Code
 - `electrical-app/js/modules/parts.js` : routes and tabs
 - `electrical-app/js/lib/parts-files-ui.js` : the files, one file, and the remove dialog the list also uses
+- `electrical-app/js/lib/parts-pay.js`, `parts-pay-ui.js` : To pay. Marking paid writes `status` and `payment` (`date`, `method`, `number`) on the
+  bill and nothing else, so it works in a closed month. A bill an Accounting payment run paid (`payment.paymentId`) is undone there. With
+  QuickBooks connected (`billPaidBy` in `qbo-ui.js`) nothing can be ticked: QuickBooks says what is paid
+- Due date when filing: the one printed, else from the terms printed on it (NET30, NET EOM, NET EONM), else from `vendors.terms`
+  (`dueFromTerms()` in `purchasing.js`), else the invoice date. Changing a supplier's terms moves unpaid invoices that had no date of their own
 - The same invoice twice on the list (Excel and PDF): `duplicateOf()` in `supplier-mail.js` keeps the copy with fewer open questions, then the PDF;
   one a person corrected or filed always stays. The other is a double, and comes back when the kept one is removed
 - EECOL's Excel export: `totalsBeside()` in `invoice-table.js` ends the items at the first total standing beside the "pay before" box
@@ -121,9 +129,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
   needs a plan with jobs
 
 ## Tests
-- Unit: `electrical-app/tests/parts.test.mjs`, `parts-overview.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
+- Unit: `electrical-app/tests/parts.test.mjs`, `parts-pay.test.mjs`, `parts-overview.test.mjs`, `parts-review.test.mjs`, `supplier-mail.test.mjs`, `imports.test.mjs`
 - Server: `server/test/invoice-reader.test.js`, `supplier-invoices.test.js`, `supplier-invoice-parts.test.js`, `supplier-mail.test.js`, `mcp.test.js`
-- E2E: `electrical-app/tests/e2e/parts.e2e.mjs <folder> invoices`, `projects`, `activity` and `shelf` (run side by side)
+- E2E: `electrical-app/tests/e2e/parts.e2e.mjs <folder> invoices`, `projects`, `activity`, `shelf` and `pay` (run side by side)
 
 ## Related docs
 - [Supplier invoices](../office/supplier-invoices.md), [Supplier invoices by email](../office/supplier-email.md), [Job costing](../office/job-costing.md)
@@ -133,6 +141,7 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - Checked on real invoices from Anixter, EECOL and three other suppliers. Real files from Westburne and
   Cobbe's are still needed. Invoices filed before v0.35.3 keep what was read then; one that was taken off the list is read again
   when it is put back
+- EECOL prints a discount for paying early (2%, by the 10th of the next month). To pay does not work it out
 - AI reading is tested against stand-in servers, not yet with a real Claude, ChatGPT or Gemini key
 - Old `.xls` files are refused with a message to save as `.xlsx`; Word files are not read
 - A PDF is read to page 400 (`MAX_PAGES`); the rest shows on the list as one entry, not read

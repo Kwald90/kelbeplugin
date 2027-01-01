@@ -17,6 +17,16 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2026-12-31
+
+- **To pay: tick fifty invoices and mark them paid** ([parts](modules/parts.md), [purchasing](modules/purchasing.md)). v0.39.0. Parts & prices has
+  a **To pay** list: every unpaid supplier invoice by supplier, tick one, a supplier, the next 50, everything, a Shift range, or the numbers
+  pasted from a statement, then mark them paid together with a date, how and a cheque number. Undo right after; **Paid** puts any of them back.
+  One invoice can be marked paid on its own page, where its due date and each item's part number and description can now be edited too.
+  Terms printed on an invoice (NET30, NET EOM, NET EONM) set its due date; before, only a printed date did. A supplier's terms can be set from
+  the list. A bill marked paid by card is booked against the card, not the bank. The Windows folder helper asks Windows for UTC itself:
+  on one PC the conversion was an hour out on December 31, and new files waited an hour. Open: EECOL's early-payment discount isn't worked out.
+
 ## 2026-12-30
 
 - **HQ can edit a company's people** ([hq](modules/hq.md)). v0.38.0. The Members table on a company's page has **Edit** (role, sign-in on or

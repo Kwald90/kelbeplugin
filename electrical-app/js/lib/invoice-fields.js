@@ -35,7 +35,7 @@ const LABELS = [
   ['po', 2, new RegExp(`^(?:customers? |cust |your )(?:order|ref|reference)${N}?$`)],
   ['orderNumber', 3, new RegExp(`^(?:sales |our |web |shop )?order${N}$|^(?:sales|web) order$|^so${N}$|^confirmation${N}$`)],
   ['account', 3, new RegExp(`^(?:customer|cust|account|acct|client)${N}$|^(?:account|acct)$`)],
-  ['terms', 3, /^(?:payment )?terms$/],
+  ['terms', 3, /^(?:termes ?- ?)?(?:(?:payment|pmt) )?terms$/],
   // French, as printed on Canadian invoices.
   ['number', 3, /^(?:no|n°|numero|numéro) (?:de |de la )?facture$/],
   ['date', 3, /^date (?:de |de la )?(?:facture|facturation)$/],
@@ -75,7 +75,8 @@ const VALUE = {
   date: (s) => (DATEISH.test(s) && cut(s, 80).length <= 40 ? cut(s, 40) : null),
   dueDate: (s) => (DATEISH.test(s) && cut(s, 80).length <= 40 ? cut(s, 40) : null),
   po: (s) => { const t = cut(s, 80); return t && /[a-z0-9]/i.test(t) && !NOT_A_PO.test(t) ? t : null; },
-  terms: (s) => cut(s, 60) || null,
+  // The heading of the next box is not the terms.
+  terms: (s) => (/\d|\bnet|\b(?:due|upon|receipt|end|months?|days?|cod|cash|card|credit|prepaid|comptant)\b|c\.o\.d/i.test(s) ? cut(s, 60) || null : null),
 };
 
 /**
@@ -115,6 +116,9 @@ export function gridFields(rows, { from = 0, to = rows.length } = {}) {
     const text = cells.map((c) => c.s).join('  ');
     const inv = /\b(?:invoice|inv)\s*(?:#|no\.?|number)\s*:?\s*([A-Z0-9][A-Z0-9\-/]{2,24})\b/i.exec(text);
     if (inv) take('number', 2, numberIn(inv[1]), 'text');
+    // "TERMS FOR PROMPT PAYMENT 2% 10TH FOLLOW NET30"
+    const due = /\bterms\b(?: for prompt payment)?[\s:]*(.{0,60}?\bnet\s*(?:\d{1,3}|eon?m)\b)/i.exec(text);
+    if (due) take('terms', 2, cut(due[1], 60), 'text');
     const ord = /\border\s*(?:#|no\.?|number)\s*:?\s*([A-Z0-9][A-Z0-9\-/]{2,24})\b/i.exec(text);
     if (ord) take('orderNumber', 2, numberIn(ord[1]), 'text');
     const placed = /\b(?:placed|ordered|invoiced|issued)\s+on\s+([A-Z][a-z]{2,8}\.? \d{1,2},? \d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})/i.exec(text);

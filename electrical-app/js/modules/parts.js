@@ -1,6 +1,7 @@
 // Parts & prices (#/parts, docs/modules/parts.md): drop in any supplier's invoice, check what was read,
 // file it on a job (or line by line on several), and see every part's price over time and every job's cost.
 //   #/parts                    add invoices, the ones to check, the latest filed
+//   #/parts/pay                what is still to pay: tick many, mark them paid, undo; what was paid
 //   #/parts/overview           spending by month, project and supplier, top parts, price changes
 //   #/parts/prices             every part bought, with its last price
 //   #/parts/changes            what went up or down, and who charges less
@@ -19,11 +20,12 @@ import { renderBill, renderInvoice } from '../lib/parts-invoice-ui.js';
 import { jobsView, renderJob } from '../lib/parts-jobs-ui.js';
 import { copyPicked, resumeCopy } from '../lib/parts-copy.js';
 import { overviewView } from '../lib/parts-overview-ui.js';
+import { payView } from '../lib/parts-pay-ui.js';
 import { folderPicked, folderStatus, onFolder, resumeFolder } from '../lib/parts-folder.js';
 import { renderImport, renderSetup } from '../lib/parts-setup-ui.js';
 import { NO_JOB, billHref, ensurePartsStyles, online, shortDate, usTotal, vendorNames } from '../lib/parts-ui.js';
 
-const TABS = [{ id: 'inbox', label: 'Invoices', href: '#/parts' }, { id: 'overview', label: 'Overview', href: '#/parts/overview' }, { id: 'prices', label: 'Prices', href: '#/parts/prices' }, { id: 'changes', label: 'Changes', href: '#/parts/changes' }, { id: 'jobs', label: 'Jobs', href: '#/parts/jobs' }];
+const TABS = [{ id: 'inbox', label: 'Invoices', href: '#/parts' }, { id: 'pay', label: 'To pay', href: '#/parts/pay' }, { id: 'overview', label: 'Overview', href: '#/parts/overview' }, { id: 'prices', label: 'Prices', href: '#/parts/prices' }, { id: 'changes', label: 'Changes', href: '#/parts/changes' }, { id: 'jobs', label: 'Jobs', href: '#/parts/jobs' }];
 
 export default {
   id: 'parts',
@@ -53,15 +55,15 @@ export default {
 function renderHome(root, ctx, tab) {
   const { ui, nav, store } = ctx;
   const { h } = ui;
-  const view = { inbox: inboxView, overview: overviewView, prices: pricesView, changes: changesView, jobs: jobsView }[tab];
+  const view = { inbox: inboxView, pay: payView, overview: overviewView, prices: pricesView, changes: changesView, jobs: jobsView }[tab];
   const host = h('div');
   let cur = null;
   const draw = () => { cur?.off(); cur = view(ctx); ui.clear(host).append(cur.el); };
   root.append(ui.page({ title: 'Parts & prices', subtitle: 'What you bought, for how much, and for which job', className: 'pt-home', trailing: [ui.navButton({ icon: 'settings', label: 'Setup', href: '#/parts/setup' })], actions: [ui.button('Setup', { icon: 'settings', href: '#/parts/setup' })] },
     ui.segmented(TABS, tab, (t) => nav(TABS.find((x) => x.id === t).href), { label: 'Parts & prices', className: 'mx-seg pt-tabs' }), host));
   draw();
-  // The inbox keeps itself current; the others are worked out from records that sync brings.
-  const offs = tab === 'inbox' ? [] : ['bills', 'items', 'priceHistory', 'stockMoves'].map((c) => { let t = null; const off = store.on(c, () => { clearTimeout(t); t = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement.tagName !== 'INPUT') draw(); }, 250); }); return () => { clearTimeout(t); off(); }; });
+  // The inbox and To pay keep themselves current; the others are worked out from records that sync brings.
+  const offs = ['inbox', 'pay'].includes(tab) ? [] : ['bills', 'items', 'priceHistory', 'stockMoves'].map((c) => { let t = null; const off = store.on(c, () => { clearTimeout(t); t = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement.tagName !== 'INPUT') draw(); }, 250); }); return () => { clearTimeout(t); off(); }; });
   return () => { cur?.off(); offs.forEach((f) => f()); };
 }
 
