@@ -26,6 +26,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   Terms printed on an invoice (NET30, NET EOM, NET EONM) set its due date; before, only a printed date did. A supplier's terms can be set from
   the list. A bill marked paid by card is booked against the card, not the bank. The Windows folder helper asks Windows for UTC itself:
   on one PC the conversion was an hour out on December 31, and new files waited an hour. Open: EECOL's early-payment discount isn't worked out.
+  Live 2027-01-01 07:35 UTC (`556b8e2b6`), on TestFlight as build 20270101.735.
 
 ## 2026-12-30
 
