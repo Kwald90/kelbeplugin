@@ -12,6 +12,7 @@ import {
 } from '../lib/procurement.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/procurement.css"]')) return;
@@ -306,9 +307,5 @@ function printLog(ctx, { jobId, jobById }) {
           h('td', null, statusLabel(it.status), reason ? h('div', { class: 'pr-doc-risk' }, riskLabel(reason)) : null));
       }))) : h('p', null, 'No items in the log.')));
 
-  document.body.append(node);
-  document.body.classList.add('pr-printing');
-  const done = () => { node.remove(); document.body.classList.remove('pr-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'pr-printing');
 }

@@ -14,6 +14,7 @@ import {
 } from '../lib/faverification.js';
 import { jobFocus, onJobFocus, focusFilter } from '../lib/job-focus.js';
 import { jobScope, group, more, choice, dangerRow, sheetFoot, dayLabel, monthLabel, groupBy, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/faverification.css"]')) return;
@@ -304,9 +305,5 @@ function printCertificate(ctx, r) {
       h('div', null, h('div', { class: 'fa-sign-line' }), h('div', { class: 'fa-doc-small' }, `Date: ${r.date ? ui.fmtDate(r.date) : ''}`))),
     h('p', { class: 'fa-doc-foot' }, 'This record documents the verification performed to CAN/ULC S537. It records observed conditions; it is not a substitute for the full S537 report where one is required by the authority having jurisdiction.')));
 
-  document.body.append(node);
-  document.body.classList.add('fa-printing');
-  const done = () => { node.remove(); document.body.classList.remove('fa-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'fa-printing');
 }

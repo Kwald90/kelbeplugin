@@ -118,7 +118,8 @@ supplier. That also dates their unpaid invoices that have no due date of their o
 ## Jobs
 
 **Jobs** shows what each job bought. Open one for the total with tax, every part with quantity, price
-and cost, the suppliers and the invoices. Print it or download a CSV. Material with no job is under
+and cost, the suppliers and the invoices. **Print** makes a cost report, on paper or saved as a
+PDF: the total, how it adds up, cost by supplier and by month, labour and travel, every part, and every invoice. **CSV** downloads the parts. Material with no job is under
 **Stock and shop**. Labour is not in it: that is in [Job costing](job-costing.md).
 
 ## Billing the customer

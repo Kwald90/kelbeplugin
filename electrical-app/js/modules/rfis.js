@@ -10,6 +10,7 @@ import { newRfi, answerPatch, closePatch, reopenPatch, isOpen, isAnswered, isClo
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { jobScope, group, more, dangerRow, sheetFoot, dayLabel, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/rfis.css"]')) return;
@@ -230,13 +231,7 @@ function rfiDocHead(ui, co, kind) {
     h('div', null, h('div', { class: 'rfi-doc-brand' }, co.name || 'Company'), h('div', { class: 'rfi-doc-small' }, [co.address, co.phone, co.email].filter(Boolean).join(' · '))),
     h('div', { class: 'rfi-doc-right' }, h('div', { class: 'rfi-doc-kind' }, kind), h('div', null, ui.fmtDate(new Date()))));
 }
-function runPrint(node, cls) {
-  document.body.append(node);
-  document.body.classList.add(cls);
-  const done = () => { node.remove(); document.body.classList.remove(cls); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
-}
+const runPrint = (node, cls) => printCopy(node, cls);
 
 /** One RFI as a printable form. */
 function printOne(ctx, r) {

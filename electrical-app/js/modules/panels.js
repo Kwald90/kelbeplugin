@@ -17,6 +17,7 @@ import { jobFocus } from '../lib/job-focus.js';
 import { partNumber, breakerFamilyFor } from '../lib/breaker-partnumbers.js';
 import { BRAND } from '../brand.js';
 import { panelUrl, qrSvgNode } from '../lib/qr.js';
+import { printWith } from '../lib/print-copy.js';
 
 // The occupancy helpers moved to lib/panel-sheet.js; re-exported so existing imports keep working.
 export { halfOf, isQuadInner, occupancy, slotCount } from '../lib/panel-sheet.js';
@@ -715,10 +716,7 @@ function editorView(root, ctx, id) {
   const printLabel = () => {
     const page = root.querySelector('.panel-page') || root.lastElementChild;
     if (!page) { window.print(); return; }
-    page.classList.add('print-label-only');
-    const cleanup = () => { page.classList.remove('print-label-only'); window.removeEventListener('afterprint', cleanup); };
-    window.addEventListener('afterprint', cleanup);
-    window.print();
+    printWith(() => { page.classList.add('print-label-only'); return () => page.classList.remove('print-label-only'); });
   };
 
   /** What shows on the printed schedule — toggles, company-wide, applied live. */

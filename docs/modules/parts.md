@@ -30,7 +30,9 @@ A filed invoice never changes the price book by itself. The part page offers **U
 - `#/parts/item/:key` : one part: last, previous, lowest, 12-month spend, chart by supplier, every purchase,
   the numbers suppliers know it by, merge with another item
 - `#/parts/changes` : what went up or down, and parts another supplier charged less for
-- `#/parts/jobs`, `#/parts/jobs/:id`, `#/parts/jobs/none` : what each job (or stock) bought; print and CSV
+- `#/parts/jobs`, `#/parts/jobs/:id`, `#/parts/jobs/none` : what each job (or stock) bought; cost report (print or PDF) and CSV. On paper the page is the
+  report (`lib/parts-report.js`, `.print-only`), whoever prints: the button, Ctrl+P or a phone's Share menu. Labour and travel are told from
+  parts by the line's words (`isLabour`)
 - `#/parts/setup` : email address, watched folder, Windows helper keys, AI account, remembered layouts, imports, removed
 - `#/parts/import` : past purchases from a spreadsheet: which sheets, projects as jobs, new suppliers; undo in Setup
 - With [Shelf stock](shelf.md) on: items without a job go on the shelf when an invoice is filed, what a job took from the

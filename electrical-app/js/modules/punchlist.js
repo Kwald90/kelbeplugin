@@ -10,6 +10,7 @@ import { newPunchItem, resolvePatch, reopenPatch, isOpen, isOverdue, filterItems
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { jobScope, group, more, choice, dangerRow, sheetFoot, dayLabel, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/punchlist.css"]')) return;
@@ -231,9 +232,5 @@ function printReport(ctx, { jobId, jobById }) {
           h('td', null, it.dueDate ? ui.fmtDate(it.dueDate) : '—'),
           h('td', { class: 'pl-check' }, '☐')))))]) : h('p', null, 'No open deficiencies. The list is clear.')));
 
-  document.body.append(node);
-  document.body.classList.add('pl-printing');
-  const done = () => { node.remove(); document.body.classList.remove('pl-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'pl-printing');
 }

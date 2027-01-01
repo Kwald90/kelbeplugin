@@ -17,6 +17,15 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
 - Off-site backups: copy the production backups off the server and prove a restore
   ([deploy](modules/deploy.md), [offsite backups runbook](runbooks/offsite-backups.md)).
 
+## 2027-01-01
+
+- **A real cost report for a job, and printing that works from a phone and in dark mode** ([parts](modules/parts.md)). v0.40.0. Print on a
+  job's breakdown gives a project cost report: total, how it adds up, by supplier, by month, labour and travel on their own, every part and
+  every invoice, each section adding up to the cent. Printing from the browser's own menu gives the same report. Two faults fixed for every
+  screen: dark mode printed near-white text on white paper (dark colours are now `@media screen` only, in `tools/gen-tokens.mjs`), and on
+  iPhone, iPad and Android browsers the print copy was taken away after half a second, before the phone had laid it out, so the screen was
+  printed instead. All print copies now go through `lib/print-copy.js`. The breakdown also shows labour and travel apart from parts.
+
 ## 2026-12-31
 
 - **To pay: tick fifty invoices and mark them paid** ([parts](modules/parts.md), [purchasing](modules/purchasing.md)). v0.39.0. Parts & prices has

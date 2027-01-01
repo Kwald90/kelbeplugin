@@ -183,10 +183,10 @@ select.bend-input { font-size: var(--fs-base); }
 /* The pipe as a shaded steel tube: stacked strokes from a dark edge to a light highlight read as a
    round cylinder. Colours are pipe-specific (galvanized grey) so the tube looks solid in both themes. */
 .bend-svg { --pipe-edge: #6c747c; --pipe-body: #9aa2aa; --pipe-light: #c4cbd1; --pipe-hi: #eef1f4; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .bend-svg { --pipe-edge: #2b3137; --pipe-body: #4a525a; --pipe-light: #6d757e; --pipe-hi: #9ba3ac; }
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.is-printing) .bend-svg { --pipe-edge: #2b3137; --pipe-body: #4a525a; --pipe-light: #6d757e; --pipe-hi: #9ba3ac; }
 }
-:root[data-theme="dark"] .bend-svg { --pipe-edge: #2b3137; --pipe-body: #4a525a; --pipe-light: #6d757e; --pipe-hi: #9ba3ac; }
+@media screen { :root[data-theme="dark"]:not(.is-printing) .bend-svg { --pipe-edge: #2b3137; --pipe-body: #4a525a; --pipe-light: #6d757e; --pipe-hi: #9ba3ac; } }
 .bend-svg .bd-pipe, .bend-svg .bd-pipe-2, .bend-svg .bd-pipe-3, .bend-svg .bd-pipe-hi { fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .bend-svg .bd-pipe { stroke: var(--pipe-edge); }
 .bend-svg .bd-pipe-2 { stroke: var(--pipe-body); }

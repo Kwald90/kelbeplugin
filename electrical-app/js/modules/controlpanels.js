@@ -14,6 +14,7 @@ import {
 import { moneyFormatter } from '../lib/money.js';
 import { jobFocus, onJobFocus, focusFilter } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/controlpanels.css"]')) return;
@@ -361,11 +362,7 @@ function printPanel(ui, p, { store, job, money }) {
 
     p.notes ? [h('h2', null, 'Notes'), h('p', { class: 'cp-doc-notes' }, p.notes)] : null));
 
-  document.body.append(node);
-  document.body.classList.add('cp-printing');
-  const done = () => { node.remove(); document.body.classList.remove('cp-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'cp-printing');
 
   function metaRow(k, v) { return h('tr', null, h('th', null, k), h('td', null, v)); }
 }

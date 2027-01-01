@@ -11,6 +11,7 @@ import { photoStrip } from '../lib/safety-capture.js';
 import { noteUse, rankByUse } from '../lib/usage-rank.js';
 import { bendArt } from '../lib/bend-art.js';
 import { resultPeek } from '../lib/result-peek.js';
+import { printCopy } from '../lib/print-copy.js';
 
 /** Load the shared photo-strip styles (css/safety.css) the first time a bend photo UI is shown. */
 function ensureSafetyStyles() {
@@ -982,11 +983,7 @@ function bendSheet(cur, meta) {
 
 function printBend(cur, meta) {
   const node = h('div', { class: 'bend-print' }, bendSheet(cur, meta));
-  document.body.append(node);
-  document.body.classList.add('printing-bend');
-  const done = () => { node.remove(); document.body.classList.remove('printing-bend'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 500); }, 50);
+  printCopy(node, 'printing-bend');
 }
 
 // ---------------------------------------------------------------------------

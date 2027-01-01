@@ -169,7 +169,9 @@ describe('paying bills, the bank, tax returns, year end', { skip }, () => {
 
   test('the year-end close: profit to retained earnings, the P&L still shows the year, reopen', async () => {
     const y = ok(await get(office.token, '/yearend'));
-    assert.deepEqual(y.ends, ['2025-12-31']);
+    // Every finished year since, newest first: one more each January 1.
+    assert.equal(y.ends.at(-1), '2025-12-31');
+    assert.deepEqual(y.ends, y.ends.map((_, i) => `${2024 + y.ends.length - i}-12-31`), 'no year missing');
     const net = 100000 - 60000 - 495;
     assert.equal(ok(await get(office.token, '/yearend/preview?through=2025-12-31')).netCents, net);
     assert.equal((await post(A.token, '/yearend', { through: '2025-12-30' })).status, 400, 'not a year end');

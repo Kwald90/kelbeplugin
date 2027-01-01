@@ -583,7 +583,7 @@ body.canvas-open .toast { pointer-events: none; }
   /* height: auto, or the iOS app's print sheet sizes the page to the screen and adds a blank page */
   html, body { height: auto; }
   body { overflow: visible; background: #fff; color: #000; }
-  .rail, .tabbar, .action-bar, .page > .navbar, .wheel-fab, .wheel, .wheel-scrim, .no-print, .toasts { display: none !important; }
+  .rail, .tabbar, .action-bar, .page > .navbar, .wheel-fab, .wheel, .wheel-scrim, .no-print, .toasts, .page-head .actions, .page-search, .search-field { display: none !important; }
   /* The shell is position:fixed on screen; WebKit/Safari clips a fixed ancestor to the first page
      when printing (blank or truncated output), so un-fix it and let the content flow onto paper. */
   .app { position: static; display: block; height: auto; overflow: visible; }
@@ -599,7 +599,7 @@ body.canvas-open .toast { pointer-events: none; }
    app sets this (installNativePrint); browsers use real window.print() and the @media print block
    above, so the web print path is untouched. Keep these in sync with @media print. */
 html.is-printing, html.is-printing body { height: auto; overflow: visible; background: #fff; color: #000; }
-html.is-printing :is(.rail, .tabbar, .action-bar, .page > .navbar, .wheel-fab, .wheel, .wheel-scrim, .no-print, .toasts, .scrim) { display: none !important; }
+html.is-printing :is(.rail, .tabbar, .action-bar, .page > .navbar, .wheel-fab, .wheel, .wheel-scrim, .no-print, .toasts, .scrim, .page-head .actions, .page-search, .search-field) { display: none !important; }
 html.is-printing .app { position: static; display: block; height: auto; overflow: visible; }
 html.is-printing .main { position: static; overflow: visible; padding: 0 !important; }
 html.is-printing .print-only { display: block; }

@@ -477,7 +477,20 @@ try {
     // 4 breakers $52.40 + the cable $363.75 = $416.15, and that share of the $31.18 GST.
     for (const w of ['$416.15', '$20.81', '$436.96', '7704512']) if (!t.includes(w)) throw new Error(`missing ${w}: ${t.slice(0, 1000)}`);
     await own.shot('16-job');
-    await own.evaluate('window.print = () => { window.__printed = document.querySelector(".doc-print")?.innerText; }; true');
+    // On paper the page is the report, in dark ink even from dark mode, with or without the Print button.
+    const dark = await own.evaluate('document.documentElement.dataset.theme || ""');
+    await own.evaluate('document.documentElement.dataset.theme = "dark"; true');
+    await own.waitFor('/Total cost/.test(document.querySelector(".pt-report")?.textContent || "")', 'the report');
+    await own.send('Emulation.setEmulatedMedia', { media: 'print' });
+    const paper = await own.evaluate(`(() => { const r = document.querySelector('.pt-report'); const lum = (el) => { const [a, b, c] = getComputedStyle(el).color.match(/[\\d.]+/g).map(Number); return 0.2126 * a + 0.7152 * b + 0.0722 * c; };
+      const texts = [...r.querySelectorAll('h1, h2, th, td, span, small, strong, p')].filter((e) => e.textContent.trim() && !e.querySelector('*')); return { seen: r.getClientRects().length > 0, screen: document.querySelector('.pt-job').getClientRects().length, rail: document.querySelector('.rail')?.getClientRects().length || 0, light: texts.filter((e) => lum(e) > 130).map((e) => e.textContent).slice(0, 5), text: r.innerText }; })()`);
+    const pdf = await own.send('Page.printToPDF', { printBackground: true, paperWidth: 8.5, paperHeight: 11 });
+    writeFileSync(join(SCRATCH, '16-report.pdf'), Buffer.from(pdf.data, 'base64'));
+    await own.send('Emulation.setEmulatedMedia', { media: '' });
+    await own.evaluate(`document.documentElement.dataset.theme = ${J(dark)}; if (!${J(dark)}) delete document.documentElement.dataset.theme; true`);
+    if (!paper.seen || paper.screen || paper.rail || paper.light.length) throw new Error(`on paper: ${J({ ...paper, text: undefined })}`);
+    for (const w of ['Project cost report', 'J-9002', 'How it adds up', 'By supplier', '$416.15', '$20.81', '$436.96', '7704512', 'Invoices (1)']) if (!paper.text.includes(w)) throw new Error(`the report is missing ${w}: ${paper.text.slice(0, 1500)}`);
+    await own.evaluate('window.print = () => { window.__printed = document.querySelector(".pt-report")?.textContent; }; true');
     await tap(own, 'Print');
     await own.waitFor('/Total cost/.test(window.__printed || "")', 'the printed page');
   });

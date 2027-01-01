@@ -22,6 +22,7 @@ import { liveDictationSupported, startLiveDictation, appendPhrase, aiTranscripti
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
 import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/walkthroughs.css"]')) return;
@@ -614,13 +615,5 @@ function printReport(w, ctx) {
       h('h2', null, sec.group ? (sec.group.name || 'Group') : (sections.length > 1 ? 'Ungrouped' : 'Photos')),
       h('div', { class: 'wt-print-photos' }, sec.captures.map((c) => h('figure', null, h('img', { src: c.photo, alt: c.label || '' }), c.label ? h('figcaption', null, c.label) : null)))) : null)));
 
-  document.body.append(node);
-  document.body.classList.add('printing-walkthrough');
-  const done = () => {
-    node.remove();
-    document.body.classList.remove('printing-walkthrough');
-    window.removeEventListener('afterprint', done);
-  };
-  window.addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 50);
+  printCopy(node, 'printing-walkthrough');
 }

@@ -13,6 +13,7 @@ import { store as appStore } from '../store.js';
 import { auth } from '../auth.js';
 import { emailDocAction } from '../modules/integrations.js';
 import { noteUse, rankByUse } from './usage-rank.js';
+import { printCopy } from './print-copy.js';
 
 const PST_PROVINCES = ['MB', 'BC', 'SK'];
 const EXEMPT_TREATMENTS = ['gst-only', 'none'];
@@ -684,14 +685,9 @@ export function documentNode({ kind, doc, store, paidCents = null, extra }) {
     h('footer', { class: 'doc-foot doc-small' }, `Thank you for choosing ${co.name || 'us'}.`));
 }
 
-/** Print one node alone: mounts it on body, prints, then cleans up. */
+/** Print one node alone (lib/print-copy.js puts it on the page and takes it away). */
 export function printNode(content) {
-  const node = h('div', { class: 'doc-print' }, content);
-  document.body.append(node);
-  document.body.classList.add('printing-doc');
-  const done = () => { node.remove(); document.body.classList.remove('printing-doc'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 500); }, 50);
+  printCopy(h('div', { class: 'doc-print' }, content), 'printing-doc');
 }
 
 /** Print only the document. */

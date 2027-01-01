@@ -15,6 +15,7 @@ import {
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, focusFilter } from '../lib/job-focus.js';
 import { jobScope, group, more, choice, dangerRow, sheetFoot, dayLabel, monthLabel, groupBy, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/irinspection.css"]')) return;
@@ -295,9 +296,5 @@ function printReport(ctx, r) {
     r.notes ? [h('h2', null, 'Notes'), h('p', null, r.notes)] : null,
     h('p', { class: 'ir-doc-foot' }, 'Severity bands are NETA-style ΔT guidance; the governing standard and the authority having jurisdiction determine the required action.')));
 
-  document.body.append(node);
-  document.body.classList.add('ir-printing');
-  const done = () => { node.remove(); document.body.classList.remove('ir-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'ir-printing');
 }

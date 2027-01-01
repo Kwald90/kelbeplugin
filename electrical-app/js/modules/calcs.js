@@ -22,6 +22,7 @@ import { sizeGenerator, PHASES as GEN_PHASES } from '../lib/generator.js';
 import { art } from '../lib/calc-art.js';
 import { noteUse, rankByUse, topUsed } from '../lib/usage-rank.js';
 import { resultPeek } from '../lib/result-peek.js';
+import { printCopy } from '../lib/print-copy.js';
 
 const FT2 = M_PER_FT * M_PER_FT; // m² per ft²
 const ML_PER_IN3 = 16.387064;
@@ -1077,12 +1078,7 @@ const mmTxt = (mm) => (mm == null ? '—' : imperial() ? `${num(mm / MM_PER_IN_L
 // the app's native-print hook. Mirrors lib/doc-view.js printNode so the arc-flash label prints the
 // same way as the invoice / wire-run PDFs.
 function printLabel(node) {
-  const wrap = h('div', { class: 'doc-print' }, node);
-  document.body.append(wrap);
-  document.body.classList.add('printing-doc');
-  const done = () => { wrap.remove(); document.body.classList.remove('printing-doc'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 50); }, 50);
+  printCopy(h('div', { class: 'doc-print' }, node), 'printing-doc');
 }
 
 // A CSA Z462-style arc-flash warning label built from a screening result. Mirrors the printable

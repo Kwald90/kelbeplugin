@@ -21,6 +21,7 @@ import { getArSupport, measurePath, isCancelled, AR_TIPS } from '../lib/ar-measu
 import { jobFocus, onJobFocus } from '../lib/job-focus.js';
 import { isNativeApp } from '../lib/native.js';
 import { BRAND } from '../brand.js';
+import { printCopy } from '../lib/print-copy.js';
 
 // Icons drawn for this screen (24px grid, stroke), passed to ui.icon() as markup.
 const ICON_AR = '<rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M12 8.5v7M8.5 12h7"/><circle cx="12" cy="12" r="1"/>';
@@ -1394,11 +1395,7 @@ function printRun(ui, run, { store, units, job }) {
     run.wiringMethod === 'conduit' ? h('p', null, `Conduit ${W.conduitLabel(run)}: ${W.fmtTotal(t.conduitM, units)} with waste, about ${t.conduitSticks} sticks.`) : null,
     run.notes ? [h('h2', null, 'Notes'), h('p', { class: 'wr-doc-notes' }, run.notes)] : null,
     run.photos.length ? [h('h2', null, 'Photos'), h('div', { class: 'wr-doc-photos' }, run.photos.map((p) => h('figure', null, h('img', { src: p.dataUrl, alt: '' }), p.caption ? h('figcaption', null, p.caption) : null)))] : null));
-  document.body.append(node);
-  document.body.classList.add('wr-printing');
-  const done = () => { node.remove(); document.body.classList.remove('wr-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'wr-printing');
 }
 
 // ---------- trace on a drawing ----------

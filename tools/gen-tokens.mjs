@@ -41,8 +41,9 @@ export function buildCss(t) {
   out.push('  ' + Object.entries(t.layout).map(([k, v]) => `--${k}: ${px(v)};`).join(' '));
   out.push('  color-scheme: light;', '}', '');
   const dark = (indent) => [...colorLines(t.dark, indent), ...Object.entries(t.shadowDark || {}).map(([k, v]) => `${indent}--shadow-${k}: ${v};`), `${indent}color-scheme: dark;`];
-  out.push('@media (prefers-color-scheme: dark) {', '  :root:not([data-theme="light"]) {', ...dark('    '), '  }', '}');
-  out.push(':root[data-theme="dark"] {', ...dark('  '), '}', '');
+  // Dark is for screens: paper is white, so print (and the iPhone app's print sheet, .is-printing) stays light.
+  out.push('@media screen and (prefers-color-scheme: dark) {', '  :root:not([data-theme="light"]):not(.is-printing) {', ...dark('    '), '  }', '}');
+  out.push('@media screen {', '  :root[data-theme="dark"]:not(.is-printing) {', ...dark('    '), '  }', '}', '');
   return out.join('\n');
 }
 

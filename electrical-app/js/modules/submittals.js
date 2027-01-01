@@ -10,6 +10,7 @@ import { newSubmittal, submitPatch, reviewPatch, revisePatch, isDraft, isOutstan
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { jobScope, group, more, dangerRow, sheetFoot, dayLabel, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/submittals.css"]')) return;
@@ -263,9 +264,5 @@ function printRegister(ctx, { jobId, jobById }) {
         h('td', null, s.reviewer || '—'),
         h('td', null, statusLabel(s.status)))))) : h('p', null, 'No submittals logged.')));
 
-  document.body.append(node);
-  document.body.classList.add('sub-printing');
-  const done = () => { node.remove(); document.body.classList.remove('sub-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'sub-printing');
 }

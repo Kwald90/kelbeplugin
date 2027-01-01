@@ -9,6 +9,7 @@ import { newDailyLog, findForDay, filterLogs, sortLogs, summarize, crewCount, WE
 import { photoStrip } from '../lib/safety-capture.js';
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { jobScope, group, more, choice, dangerRow, sheetFoot, dayLabel, monthLabel, groupBy, matches, loadKitCss } from './fielddocs/kit.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/dailylog.css"]')) return;
@@ -251,9 +252,5 @@ function printReport(ctx, { jobId, jobById }) {
       (l.photos || []).length ? h('div', { class: 'dl-doc-photos' }, l.photos.map((p) => h('figure', null, h('img', { src: p.dataUrl, alt: '' }), p.caption ? h('figcaption', null, p.caption) : null))) : null))
       : h('p', null, 'No daily log entries yet.')));
 
-  document.body.append(node);
-  document.body.classList.add('dl-printing');
-  const done = () => { node.remove(); document.body.classList.remove('dl-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'dl-printing');
 }

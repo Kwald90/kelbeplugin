@@ -13,6 +13,7 @@ import {
 import { jobFocus, onJobFocus, rankJobs } from '../lib/job-focus.js';
 import { focusNote } from '../lib/job-focus-ui.js';
 import { pickSheet, filterButton, jobItems, grouped } from '../lib/pick-sheet.js';
+import { printCopy } from '../lib/print-copy.js';
 
 function loadCss() {
   if (typeof document === 'undefined' || document.querySelector('link[href$="css/drawingrevisions.css"]')) return;
@@ -302,9 +303,5 @@ function printRegister(ctx, { jobId, jobById }) {
         })))]) : h('p', null, 'No current drawings in the register.'),
     sum.superseded || sum.void ? h('p', { class: 'dr-doc-small dr-doc-note' }, `${sum.superseded} superseded and ${sum.void} void drawing(s) are not listed above.`) : null));
 
-  document.body.append(node);
-  document.body.classList.add('dr-printing');
-  const done = () => { node.remove(); document.body.classList.remove('dr-printing'); removeEventListener('afterprint', done); };
-  addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(done, 800); }, 60);
+  printCopy(node, 'dr-printing');
 }

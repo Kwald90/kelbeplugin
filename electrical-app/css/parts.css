@@ -181,7 +181,40 @@ button.pt-chip:not(:disabled) { cursor: pointer; }
 .pt-all { display: inline-flex; align-items: center; gap: var(--s2); min-height: 32px; font-size: var(--fs-subhead); cursor: pointer; }
 .pt-all input { width: 20px; height: 20px; accent-color: var(--accent-fill); }
 
-/* ---- a job's breakdown on paper ---- */
+/* ---- the project cost report: only on paper, instead of the screen (lib/parts-report.js) ---- */
+@media print { .pt-paper > .page { display: none !important; } }
+html.is-printing .pt-paper > .page { display: none !important; }
+.pt-report { padding: 0 1pt; color: var(--text); font-size: 9pt; line-height: 1.35; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.pt-rep-top { display: flex; justify-content: space-between; gap: 24pt; padding-bottom: 8pt; border-bottom: 2.5pt solid var(--accent-fill); }
+.pt-rep-top > div { display: grid; align-content: end; } .pt-rep-top > :last-child { text-align: right; flex: none; }
+.pt-rep-top img { max-width: 130pt; max-height: 44pt; margin-bottom: 5pt; object-fit: contain; object-position: left center; }
+.pt-rep-top strong { font-size: 11pt; } .pt-rep-top span { color: var(--text-muted); }
+.pt-report h1 { margin: 14pt 0 2pt; font-size: 21pt; line-height: 1.15; letter-spacing: -.01em; }
+.pt-rep-about { margin: 0 0 12pt; color: var(--text-muted); font-size: 10pt; }
+.pt-rep-figs { display: flex; gap: 6pt; break-inside: avoid; }
+.pt-rep-fig { display: grid; align-content: start; flex: 1 1 0; min-width: 0; padding: 7pt 8pt; border: .75pt solid var(--border); border-radius: 5pt; }
+.pt-rep-fig.is-main { flex-grow: 1.35; border-color: var(--accent-fill); background: var(--accent-soft); }
+.pt-rep-fig strong { font-size: 11.5pt; line-height: 1.3; font-variant-numeric: tabular-nums; } .pt-rep-fig.is-main strong { font-size: 15pt; }
+.pt-rep-fig span { font-size: 8pt; font-weight: 600; } .pt-rep-fig small { color: var(--text-muted); font-size: 7.5pt; }
+.pt-rep-section { margin-top: 16pt; }
+.pt-rep-section h2 { margin: 0 0 4pt; font-size: 13pt; line-height: 1.25; break-after: avoid; }
+.pt-rep-note { margin: -2pt 0 4pt; color: var(--text-muted); font-size: 8.5pt; break-after: avoid; }
+.pt-rep-table, .pt-rep-bars { width: 100%; border-collapse: collapse; }
+.pt-rep-table th { padding: 3pt 5pt; border-bottom: 1pt solid var(--text); text-align: left; font-size: 8pt; font-weight: 700; }
+.pt-rep-table td { padding: 3pt 5pt; border-bottom: .5pt solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.pt-rep-table tbody tr:nth-child(even) td { background: var(--surface-2); }
+.pt-report .num { text-align: right; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.pt-rep-table .is-sub td { font-weight: 600; }
+.pt-rep-table tbody .is-total:nth-child(n) td { font-weight: 700; border-top: 1pt solid var(--text); border-bottom: 0; background: none; break-before: avoid; }
+.pt-rep-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 0 20pt; }
+.pt-rep-two > :only-child { grid-column: 1 / -1; }
+.pt-rep-table.is-parts td:nth-child(2) { width: 24%; }
+.pt-rep-bars td { padding: .9pt 5pt; } .pt-rep-bars td:first-child { padding-left: 0; white-space: nowrap; } .pt-rep-bars td:last-child { padding-right: 0; color: var(--text-muted); }
+.pt-rep-bars .pt-rep-bar { width: 65%; } .pt-rep-two .pt-rep-bars .pt-rep-bar { width: 32%; } .pt-rep-two .pt-rep-bars td:first-child { white-space: normal; } .pt-rep-two .pt-rep-bars td { padding-top: 3pt; padding-bottom: 3pt; }
+.pt-rep-bar i { display: block; height: 8pt; border-radius: 1.5pt; background: var(--tile-blue); }
+.pt-rep-table tr, .pt-rep-bars tr { break-inside: avoid; }
+
+/* ---- a list on paper (the shopping list) ---- */
 .pt-print h1 { margin: 0 0 4pt; font-size: 18pt; } .pt-print p { margin: 0 0 12pt; font-size: 9pt; }
 .pt-print-table { width: 100%; margin: 0 0 14pt; border-collapse: collapse; font-size: 9pt; }
 .pt-print-table th, .pt-print-table td { padding: 3pt 6pt; border-bottom: .5pt solid #999; text-align: left; vertical-align: top; }
