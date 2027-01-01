@@ -25,6 +25,7 @@ Small patch series (v0.11.x, v0.14.x) are grouped into one entry.
   screen: dark mode printed near-white text on white paper (dark colours are now `@media screen` only, in `tools/gen-tokens.mjs`), and on
   iPhone, iPad and Android browsers the print copy was taken away after half a second, before the phone had laid it out, so the screen was
   printed instead. All print copies now go through `lib/print-copy.js`. The breakdown also shows labour and travel apart from parts.
+  Live 2027-01-01 20:09 UTC (`0b79a7d11`), on TestFlight as build 20270101.2009. Open: not yet printed from a real iPhone or iPad.
 
 ## 2026-12-31
 
